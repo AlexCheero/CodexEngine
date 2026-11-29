@@ -495,3 +495,11 @@ there) instead of working around it per game; a game-side stand-in is acceptable
 | `SimulationLoop` captures the whole registry every tick | a single-player or server world with thousands of entities pays the copy with no rollback to use it; a way to capture only when a history is wanted |
 | Physics bodies are outside `CaptureState` | predicted entities cannot own a Jolt body unless its state is mirrored in components and pushed back after a restore |
 | `DynamicFlowField.StartFlee` publishes from `Task.Run` | results depend on thread timing (8.5) |
+
+Fixed since:
+
+- `JobScheduler` made a `Job` object (and its dependents list) on every `Schedule`, `ScheduleRange`, `Run`, `Combine` and
+  filter `ScheduleParallel`, so every batch group cost a world with workers about 170 bytes a tick; job objects are
+  pooled now and handles carry a version (a kept handle reads complete after its object is reused).
+  `EntityCommandBuffer` playback made a sort delegate each time (64 bytes); cached. With both, a tick of batch groups
+  and command buffers allocates nothing, and an `alloc` gate needs no allowance for jobs.

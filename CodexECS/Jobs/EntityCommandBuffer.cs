@@ -111,11 +111,12 @@ namespace CodexECS
             }
         }
 
-        private sealed class Order : IComparer<Command>
+        private static class Order
         {
-            public static readonly Order Instance = new Order();
+            // Cached: Array.Sort with an IComparer makes a Comparison delegate on every call.
+            public static readonly Comparison<Command> Compare = CompareCommands;
 
-            public int Compare(Command x, Command y)
+            private static int CompareCommands(Command x, Command y)
             {
                 if (x.SortKey != y.SortKey)
                     return x.SortKey < y.SortKey ? -1 : 1;
@@ -248,7 +249,7 @@ namespace CodexECS
             }
             // One lane whose keys never went down is already in playback order.
             if (recording > 1 || !ordered)
-                Array.Sort(_merged, 0, total, Order.Instance);
+                _merged.AsSpan(0, total).Sort(Order.Compare);
             var world = _world;
             try
             {
