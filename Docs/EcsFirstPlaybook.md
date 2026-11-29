@@ -492,7 +492,7 @@ there) instead of working around it per game; a game-side stand-in is acceptable
 | `PipelineStep` drops `resimulating` | systems need the flag (10.5); a game must write its own `ISimulationStep` and a service to expose it |
 | No entity-indexed view table | every client needs 12.3 |
 | `MultipleComponents<T>` is managed | cannot be simulation state (3) |
-| `SimulationLoop` captures the whole registry every tick | a single-player or server world with thousands of entities pays the copy with no rollback to use it; a way to capture only when a history is wanted |
+| A history captures its whole `SimulationRegistry` | a state-sync server needs only the replicated components plus what relevance and lag compensation read (`Position`/`Facing`); a predicting client only its predicted subset. N1/N2 build per-use filtered registries and give each `StateHistory` its own (the capture cost and memory then scale with the subset, not with every simulation component) |
 | Physics bodies are outside `CaptureState` | predicted entities cannot own a Jolt body unless its state is mirrored in components and pushed back after a restore |
 
 Fixed since:
@@ -507,6 +507,17 @@ Fixed since:
   range, snapshot). Per-chunk buffers and scratch are pooled, `FlowIntegrator.Integrate` takes a reusable `FlowQueue`
   (a radix heap, about 3x the `PriorityQueue`), and both `Sample`s blend through a struct: start, job and sampling allocate
   nothing once the pools have grown. The old `StartFlee(danger, radius)` is unchanged.
+- `SimulationLoop` captured the whole registry every tick into dense snapshots (`StorageState<T>` held one
+  `T[pages × 64]` per component, so every component type × every slot × the history: one GTA-Like run peaked at
+  22.9 GB). Now snapshots are sparse: a `WorldState` keeps one `T[64]` buffer per page with owners per component (none
+  for empty pages), taken from and given back to a `WorldStatePool` free list per component type; a `StateHistory`'s
+  snapshots share one pool (`StateHistory.Pool`, or pass one in), so a warm ring allocates nothing per tick. The byte
+  format of `Serialize` and the readers (`WorldState.Payload<T>`, which reads a page without owners as defaults) are
+  unchanged; the live world's layout is untouched. `StateHistory` capacity 0 turns the history off (`Save` does nothing,
+  lookups and `SimulationLoop.Rollback` fail), and `WorldHash.Compute(EcsWorld, SimulationRegistry)` hashes the live world
+  bit for bit as a capture of it would hash (through `EcsWorld.LiveAliveWords`, `LiveVersions`, `LiveMembershipWords`,
+  `LivePayload<T>`), so `SimulationLoop.HashCurrent` needs no snapshot. GTA-Like's busy scene: 2.48 ms a tick to 1.85
+  on one thread with the history off; a ring of 64 of it holds about 290 MB.
 - `JobScheduler` made a `Job` object (and its dependents list) on every `Schedule`, `ScheduleRange`, `Run`, `Combine` and
   filter `ScheduleParallel`, so every batch group cost a world with workers about 170 bytes a tick; job objects are
   pooled now and handles carry a version (a kept handle reads complete after its object is reused).

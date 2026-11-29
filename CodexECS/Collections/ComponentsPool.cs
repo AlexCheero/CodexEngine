@@ -95,7 +95,7 @@ namespace CodexECS
 
         // ---- state capture and restore (EcsWorld.CaptureState / RestoreState) ----
 
-        internal virtual StorageState CreateState() => new StorageState();
+        internal virtual StorageState CreateState(WorldStatePool pool, int componentId) => new StorageState();
 
         internal void CaptureMembership(StorageState state, int pages)
         {
@@ -219,9 +219,10 @@ namespace CodexECS
             Unset(id);
         }
 
-        internal override StorageState CreateState() => new StorageState<T>();
+        internal override StorageState CreateState(WorldStatePool pool, int componentId) => new StorageState<T>(pool.For<T>(componentId));
 
-        // Only pages with owners are copied; payload entries of slots without the component are stale.
+        // Only pages with owners are copied, each into a page buffer of its own; pages without owners give
+        // their buffer back. Payload entries of slots without the component are stale.
         internal override void CapturePayload(StorageState state, int pages)
         {
 #if DEBUG && !ECS_PERF_TEST
@@ -232,10 +233,13 @@ namespace CodexECS
             for (int p = 0; p < pages; p++)
             {
                 if (Words[p] == 0)
+                {
+                    typed.ReleasePage(p);
                     continue;
+                }
                 T[] segment = Segments[p >> (Layout.SegmentShift - Layout.PageShift)];
                 int offset = (p << Layout.PageShift) & Layout.SegmentMask;
-                Array.Copy(segment, offset, typed.Payload, p << Layout.PageShift, 1 << Layout.PageShift);
+                Array.Copy(segment, offset, typed.Acquire(p), 0, 1 << Layout.PageShift);
             }
         }
 
@@ -251,7 +255,7 @@ namespace CodexECS
                 if (segment == null)
                     segment = new T[Layout.SegmentSize];
                 int offset = (p << Layout.PageShift) & Layout.SegmentMask;
-                Array.Copy(typed.Payload, p << Layout.PageShift, segment, offset, 1 << Layout.PageShift);
+                Array.Copy(typed.Buffers[p], 0, segment, offset, 1 << Layout.PageShift);
             }
         }
 

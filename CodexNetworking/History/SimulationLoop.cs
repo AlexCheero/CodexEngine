@@ -35,7 +35,8 @@ namespace CodexNetworking.History
     /// built on this: input sync rolls back when a late input differs from its prediction, state sync
     /// rolls back to the last acknowledged server tick before replaying local inputs.
     /// Convention: the snapshot stored under tick T is the world at the start of tick T, that is after
-    /// T ticks have run.
+    /// T ticks have run. With a history capacity of 0 nothing is snapshotted: the loop only advances,
+    /// <see cref="Rollback"/> returns false and <see cref="HashCurrent"/> hashes the live world.
     /// </summary>
     public sealed class SimulationLoop
     {
@@ -43,6 +44,7 @@ namespace CodexNetworking.History
         private readonly ISimulationStep _step;
         private readonly StateHistory _history;
 
+        /// <param name="historyCapacity">Snapshots kept (a power of two), or 0 for none.</param>
         public SimulationLoop(EcsWorld world, ISimulationStep step, SimulationRegistry registry, int historyCapacity)
         {
             _world = world ?? throw new ArgumentNullException(nameof(world));
@@ -122,14 +124,19 @@ namespace CodexNetworking.History
             return true;
         }
 
-        /// <summary>Hash of the snapshot stored for the current tick.</summary>
+        /// <summary>
+        /// Hash of the current tick: of its stored snapshot when there is one, else of the live world
+        /// (<see cref="WorldHash.Compute(EcsWorld, SimulationRegistry)"/>, equal to the hash of a capture
+        /// of it), so hashing needs no history.
+        /// </summary>
         public ulong HashCurrent()
         {
-            if (!_history.TryGet(Tick, out WorldState state))
-                throw new InvalidOperationException("no snapshot for the current tick; call Start first");
-            return WorldHash.Compute(state, _history.Registry);
+            if (_history.TryGet(Tick, out WorldState state))
+                return WorldHash.Compute(state, _history.Registry);
+            return WorldHash.Compute(_world, _history.Registry);
         }
 
+        /// <summary>Hash of a stored snapshot; false when the tick is not in the history (always with capacity 0).</summary>
         public bool TryHash(int tick, out ulong hash)
         {
             if (_history.TryGet(tick, out WorldState state))

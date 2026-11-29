@@ -69,6 +69,50 @@ namespace CodexECS
             state.Captured = true;
         }
 
+        // ---- live views: what CaptureState would copy, read in place (hashing the world without a capture) ----
+
+        /// <summary>
+        /// Alive words of the live world, one per handed-out page: what <see cref="CaptureState"/> copies into
+        /// <see cref="WorldState.AliveWords"/>. Call <see cref="FlushReactives"/> first (CaptureState does);
+        /// valid until the next structural change.
+        /// </summary>
+        public ReadOnlySpan<ulong> LiveAliveWords => new ReadOnlySpan<ulong>(Alive.Words, 0, _pagesUsed);
+
+        /// <summary>Versions of every handed-out slot, as <see cref="WorldState.Versions"/>.</summary>
+        public ReadOnlySpan<uint> LiveVersions => new ReadOnlySpan<uint>(Versions, 0, _pagesUsed << Layout.PageShift);
+
+        /// <summary>
+        /// Membership words of a component in the live world, one per handed-out page, as
+        /// <see cref="WorldState.MembershipWords"/>. Empty when the component was never used in this world
+        /// (a capture would hold zero words for it: read the missing pages as 0).
+        /// </summary>
+        public ReadOnlySpan<ulong> LiveMembershipWords(int componentId)
+        {
+            ComponentStorage storage = FindStorage(componentId);
+            if (storage == null)
+                return ReadOnlySpan<ulong>.Empty;
+            return new ReadOnlySpan<ulong>(storage.Words, 0, Math.Min(_pagesUsed, storage.Words.Length));
+        }
+
+        /// <summary>
+        /// The 64 live values of one page of a data component, as <see cref="WorldState.Payload{T}"/> reads them
+        /// from a capture of this world. Entries whose membership bit is clear are stale; a page whose storage
+        /// segment was never allocated reads as default values. Throws when T is not the component's type.
+        /// </summary>
+        public ReadOnlySpan<T> LivePayload<T>(int componentId, int page)
+        {
+            ComponentStorage storage = FindStorage(componentId);
+            if (storage == null)
+                return new ReadOnlySpan<T>(StorageState<T>.EmptyPage);
+            if (!(storage is ComponentsPool<T> pool))
+                throw new EcsException($"component {componentId} is not a data component of type {typeof(T).Name}");
+            int segmentIndex = page >> (Layout.SegmentShift - Layout.PageShift);
+            T[] segment = (uint)segmentIndex < (uint)pool.Segments.Length ? pool.Segments[segmentIndex] : null;
+            if (segment == null)
+                return new ReadOnlySpan<T>(StorageState<T>.EmptyPage);
+            return new ReadOnlySpan<T>(segment, (page << Layout.PageShift) & Layout.SegmentMask, 1 << Layout.PageShift);
+        }
+
         /// <summary>
         /// Puts the world back into a captured state. Listed storages are restored exactly. Storages
         /// outside the state keep their components only on slots that are alive after the restore with

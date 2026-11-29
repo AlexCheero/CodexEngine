@@ -19,12 +19,19 @@ namespace CodexNetworking.History
         /// <summary>Hashes the payload of the slots set in <paramref name="bits"/> on one page.</summary>
         public delegate void PayloadHasher(WorldState state, int componentId, int page, ulong bits, ref StateHasher hasher);
 
+        /// <summary>
+        /// Hashes the live payload of the slots set in <paramref name="bits"/> on one page, the same bytes
+        /// <see cref="PayloadHasher"/> hashes from a capture of the world.
+        /// </summary>
+        public delegate void LivePayloadHasher(EcsWorld world, int componentId, int page, ulong bits, ref StateHasher hasher);
+
         private struct Entry
         {
             public int ComponentId;
             public string Name;
             public bool IsTag;
             public PayloadHasher HashPayload;
+            public LivePayloadHasher HashLivePayload;
         }
 
         private readonly List<Entry> _entries = new List<Entry>();
@@ -62,6 +69,7 @@ namespace CodexNetworking.History
                 Name = typeof(T).FullName,
                 IsTag = ComponentMeta<T>.IsTag,
                 HashPayload = ComponentMeta<T>.IsTag ? null : HashPayload<T>,
+                HashLivePayload = ComponentMeta<T>.IsTag ? null : HashLivePayload<T>,
             });
         }
 
@@ -143,27 +151,24 @@ namespace CodexNetworking.History
         /// <summary>Null for tags.</summary>
         public PayloadHasher HasherAt(int index) => _entries[index].HashPayload;
 
+        /// <summary>Null for tags. The live counterpart of <see cref="HasherAt"/>.</summary>
+        public LivePayloadHasher LiveHasherAt(int index) => _entries[index].HashLivePayload;
+
         private static void HashPayload<T>(WorldState state, int componentId, int page, ulong bits, ref StateHasher hasher) where T : unmanaged
+            => HashSlots(MemoryMarshal.AsBytes(state.Payload<T>(componentId, page)), bits, ref hasher);
+
+        private static void HashLivePayload<T>(EcsWorld world, int componentId, int page, ulong bits, ref StateHasher hasher) where T : unmanaged
+            => HashSlots(MemoryMarshal.AsBytes(world.LivePayload<T>(componentId, page)), bits, ref hasher);
+
+        private static void HashSlots(ReadOnlySpan<byte> bytes, ulong bits, ref StateHasher hasher)
         {
-            ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(state.Payload<T>(componentId, page));
             int size = bytes.Length >> 6; // 64 slots per page
             while (bits != 0)
             {
-                int slot = TrailingZeros(bits);
+                int slot = System.Numerics.BitOperations.TrailingZeroCount(bits);
                 bits &= bits - 1;
                 hasher.Add(bytes.Slice(slot * size, size));
             }
-        }
-
-        private static int TrailingZeros(ulong value)
-        {
-            int count = 0;
-            while ((value & 1) == 0)
-            {
-                value >>= 1;
-                count++;
-            }
-            return count;
         }
     }
 }

@@ -909,7 +909,8 @@ namespace CodexECS
         // Scratch copies of the pending-entity sets. Callbacks run under Lock, so a flush never
         // re-enters these methods and one copy per purpose replaces a fresh BitMask per reaction.
         private BitMask _reactScratch, _matchScratch, _markedScratch;
-        internal bool IsLocked => _lockCounter != 0;
+        /// <summary>True between Lock and the matching Unlock: structural changes are deferred, captures refused.</summary>
+        public bool IsLocked => _lockCounter != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Lock() { _lockCounter++; }

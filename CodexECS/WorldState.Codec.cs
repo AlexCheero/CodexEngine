@@ -195,7 +195,10 @@ namespace CodexECS
                     for (int p = 0; p < pages; p++)
                     {
                         if (storage.Words[p] == 0)
+                        {
+                            storage.ReleasePage(p);
                             continue;
+                        }
                         storage.CopyPageIn(p, source.Slice(offset, pageBytes));
                         offset += pageBytes;
                     }
