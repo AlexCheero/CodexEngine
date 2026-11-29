@@ -38,6 +38,15 @@ nearest refuge and replaces the chunks' directions. `Sample`, `Ready`, `ChunksDo
 `TotalMilliseconds` report progress; on GTA-Like's downtown (17 chunks of 80 x 80 cells) the first chunk is published in
 about 10 ms and all of them in about 140 ms.
 
+For a simulation that replays or must run the same on any number of threads, use the deterministic mode:
+`StartFlee(jobs, danger, dangerRadius, range = 150, stamp)` snapshots the chunks within `range` metres of the danger, runs
+the same two passes on the `JobScheduler` (chunks in a fixed order, each pass level by level so chunks that do not border
+each other run in parallel; the result does not depend on the thread count), and shows nothing until `TryTake()` or
+`Take()` (waits) at a tick the caller picks. `Taken`, `Pending`, `Stamp`, `Range`, `Levels`, `RefugeCount` / `RefugeAt`
+describe it; `Sample` allocates nothing. On GTA-Like's downtown: 6 chunks within 150 m, 8 levels, about 14 ms on 1 thread
+and 10 ms on 12 (all 18 loaded chunks: 62 / 25 ms; the task-based mode's code took about 175 ms for those).
+`FlowIntegrator.Integrate` has an overload taking a reusable `FlowQueue` (a monotone radix heap).
+
 ## RigidBody additions (`Runtime/Physics/Dynamics.cs`)
 
 `AngularVelocity`, `PointVelocity(point)`, `AddAngularImpulse`, `Teleport(position, rotation, linear, angular)` and

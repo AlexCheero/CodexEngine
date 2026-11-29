@@ -494,10 +494,19 @@ there) instead of working around it per game; a game-side stand-in is acceptable
 | `MultipleComponents<T>` is managed | cannot be simulation state (3) |
 | `SimulationLoop` captures the whole registry every tick | a single-player or server world with thousands of entities pays the copy with no rollback to use it; a way to capture only when a history is wanted |
 | Physics bodies are outside `CaptureState` | predicted entities cannot own a Jolt body unless its state is mirrored in components and pushed back after a restore |
-| `DynamicFlowField.StartFlee` publishes from `Task.Run` | results depend on thread timing (8.5) |
 
 Fixed since:
 
+- `DynamicFlowField.StartFlee` published from `Task.Run` chunk by chunk, so what an agent read depended on thread timing
+  (8.5); it also sorted its chunks unstably on distance alone, and `Sample` (like `ChunkedFlowGrid.Sample`) made a delegate
+  per call. Now (GTA-Like's P8 stand-in moved into the engine) `StartFlee(jobs, danger, radius, range, stamp)` is a
+  deterministic mode: a snapshot of the streamed chunks within `range` (default 150 m) at the start, fixed orders (chunks by
+  distance, then coordinates; in the refuge pass nearest refuge chunk, then nearest its cell), each pass run level by level
+  on a `JobScheduler` (a level's chunks border none of each other, so the result is the one-at-a-time order's on any
+  thread count), nothing visible until `TryTake` / `Take` at a tick the caller picks, a pure function of (danger, radius,
+  range, snapshot). Per-chunk buffers and scratch are pooled, `FlowIntegrator.Integrate` takes a reusable `FlowQueue`
+  (a radix heap, about 3x the `PriorityQueue`), and both `Sample`s blend through a struct: start, job and sampling allocate
+  nothing once the pools have grown. The old `StartFlee(danger, radius)` is unchanged.
 - `JobScheduler` made a `Job` object (and its dependents list) on every `Schedule`, `ScheduleRange`, `Run`, `Combine` and
   filter `ScheduleParallel`, so every batch group cost a world with workers about 170 bytes a tick; job objects are
   pooled now and handles carry a version (a kept handle reads complete after its object is reused).

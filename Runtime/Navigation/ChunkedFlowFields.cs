@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -82,19 +83,35 @@ public sealed class ChunkedFlowGrid
         return c.Fields[field][(cz - z * ChunkSize) * ChunkSize + cx - x * ChunkSize];
     }
 
-    /// <summary>A baked field's direction at a point, blended over the four nearest cells so agents turn smoothly.</summary>
-    public Vector2 Sample(int field, Vector3 p) => Blend(p, (x, z) => Baked(field, x, z));
+    /// <summary>A baked field's direction at a point, blended over the four nearest cells so agents turn smoothly.
+    /// Allocates nothing.</summary>
+    public Vector2 Sample(int field, Vector3 p) => Blend(p, new BakedCodes(this, field));
 
-    internal Vector2 Blend(Vector3 p, Func<int, int, byte> code)
+    readonly struct BakedCodes : ICellCodes
+    {
+        readonly ChunkedFlowGrid grid;
+        readonly int field;
+        public BakedCodes(ChunkedFlowGrid grid, int field) { this.grid = grid; this.field = field; }
+        public byte Code(int cx, int cz) => grid.Baked(field, cx, cz);
+    }
+
+    // Generic over a struct source of codes: the blend calls it with no delegate and no boxing.
+    internal Vector2 Blend<T>(Vector3 p, in T codes) where T : struct, ICellCodes
     {
         float fx = (p.X - Origin.X) / CellSize - .5f, fz = (p.Z - Origin.Y) / CellSize - .5f;
         int x0 = (int)MathF.Floor(fx), z0 = (int)MathF.Floor(fz);
         float tx = fx - x0, tz = fz - z0;
-        var sum = FlowDirections.Vector(code(x0, z0)) * (1 - tx) * (1 - tz) + FlowDirections.Vector(code(x0 + 1, z0)) * tx * (1 - tz)
-                + FlowDirections.Vector(code(x0, z0 + 1)) * (1 - tx) * tz + FlowDirections.Vector(code(x0 + 1, z0 + 1)) * tx * tz;
+        var sum = FlowDirections.Vector(codes.Code(x0, z0)) * (1 - tx) * (1 - tz) + FlowDirections.Vector(codes.Code(x0 + 1, z0)) * tx * (1 - tz)
+                + FlowDirections.Vector(codes.Code(x0, z0 + 1)) * (1 - tx) * tz + FlowDirections.Vector(codes.Code(x0 + 1, z0 + 1)) * tx * tz;
         float len = sum.Length();
-        return len > 1e-4f ? sum / len : FlowDirections.Vector(code((int)MathF.Round(fx), (int)MathF.Round(fz)));
+        return len > 1e-4f ? sum / len : FlowDirections.Vector(codes.Code((int)MathF.Round(fx), (int)MathF.Round(fz)));
     }
+}
+
+/// <summary>Direction codes by global cell, read by <see cref="ChunkedFlowGrid"/>'s blend.</summary>
+internal interface ICellCodes
+{
+    byte Code(int cx, int cz);
 }
 
 /// <summary>
@@ -112,8 +129,16 @@ public static class FlowIntegrator
     /// <paramref name="penalty"/>, when given, adds a price per cell (danger nearby, say).
     /// </summary>
     public static void Integrate(int w, int h, ReadOnlySpan<byte> cost, Span<int> distance, ReadOnlySpan<int> penalty = default)
+        => Integrate(w, h, cost, distance, penalty, new FlowQueue());
+
+    /// <summary>
+    /// The same with a queue the caller keeps (cleared here), so integrating again allocates nothing once the queue has
+    /// grown. The distances do not depend on the queue's history or on the order equal costs come out.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void Integrate(int w, int h, ReadOnlySpan<byte> cost, Span<int> distance, ReadOnlySpan<int> penalty, FlowQueue queue)
     {
-        var queue = new PriorityQueue<int, int>();
+        queue.Clear();
         for (int i = 0; i < w * h; i++) if (distance[i] != Unreached && cost[i] != 0) queue.Enqueue(i, distance[i]);
         while (queue.TryDequeue(out int i, out int d))
         {
@@ -134,6 +159,7 @@ public static class FlowIntegrator
     }
 
     /// <summary>For each cell the neighbour to step to: downhill toward the seeds, or uphill (away) with <paramref name="ascend"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Directions(int w, int h, ReadOnlySpan<byte> cost, ReadOnlySpan<int> distance, Span<byte> directions, bool ascend = false)
     {
         for (int z = 0; z < h; z++)
@@ -159,6 +185,80 @@ public static class FlowIntegrator
 }
 
 /// <summary>
+/// The integrator's priority queue: a radix heap of (cell, cost) on non-negative costs, monotone (a cost enqueued is never
+/// below the last one taken out, as in Dijkstra). Several times quicker than <see cref="PriorityQueue{TElement, TPriority}"/>
+/// on a chunk's cells; equal costs come out in no particular order. Reuse one to allocate nothing once it has grown.
+/// </summary>
+public sealed class FlowQueue
+{
+    // Bucket 0 holds costs equal to the last taken; bucket b > 0 those whose highest bit differing from it is b - 1.
+    readonly int[][] costs = new int[33][], cells = new int[33][];
+    readonly int[] counts = new int[33];
+    uint last;
+    int size;
+
+    public int Count => size;
+
+    public void Clear()
+    {
+        Array.Clear(counts);
+        last = 0;
+        size = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int BucketOf(uint cost, uint last) => cost == last ? 0 : 32 - BitOperations.LeadingZeroCount(cost ^ last);
+
+    public void Enqueue(int cell, int cost)
+    {
+        if (cost < 0 || (uint)cost < last) throw new ArgumentOutOfRangeException(nameof(cost), "A FlowQueue is monotone: no cost below the last taken.");
+        Push(BucketOf((uint)cost, last), (uint)cost, cell);
+        size++;
+    }
+
+    void Push(int b, uint cost, int cell)
+    {
+        int n = counts[b];
+        var c = costs[b];
+        if (c == null || n == c.Length)
+        {
+            int grown = Math.Max(64, n * 2);
+            Array.Resize(ref costs[b], grown);
+            Array.Resize(ref cells[b], grown);
+            c = costs[b];
+        }
+        c[n] = (int)cost;
+        cells[b][n] = cell;
+        counts[b] = n + 1;
+    }
+
+    /// <summary>Takes a cell of the lowest cost; false when empty.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public bool TryDequeue(out int cell, out int cost)
+    {
+        if (size == 0) { cell = 0; cost = 0; return false; }
+        if (counts[0] == 0)
+        {
+            int b = 1;
+            while (counts[b] == 0) b++;
+            var bc = costs[b]; var bv = cells[b];
+            int n = counts[b];
+            uint min = uint.MaxValue;
+            for (int i = 0; i < n; i++) min = Math.Min(min, (uint)bc[i]);
+            last = min;
+            counts[b] = 0;
+            // Every entry of the bucket now differs from the new last in a lower bit: they all move down.
+            for (int i = 0; i < n; i++) Push(BucketOf((uint)bc[i], min), (uint)bc[i], bv[i]);
+        }
+        int k = --counts[0];
+        cell = cells[0][k];
+        cost = (int)last;
+        size--;
+        return true;
+    }
+}
+
+/// <summary>
 /// A flowfield computed at runtime over the chunks loaded now, one chunk at a time on a worker, nearest chunks to
 /// its source first: agents near the source get their directions within a frame or two, farther ones as the
 /// wave reaches them. Each chunk's result is published as soon as it is done and read lock-free.
@@ -170,8 +270,14 @@ public static class FlowIntegrator
 /// place as far from the danger as the loaded world allows on their own side, instead of stopping at the nearest dead
 /// end or crossing past the danger to one common refuge.
 /// </para>
+/// <para>
+/// That mode depends on when the task gets where, so a simulation that must replay, or run the same on any number of
+/// threads, uses the deterministic mode instead (<see cref="StartFlee(CodexECS.JobScheduler, Vector3, float, float, int)"/>,
+/// then <see cref="TryTake"/> or <see cref="Take"/>): the same two passes over the chunks within a range of the danger,
+/// on a <c>JobScheduler</c>, visible only once taken up at a tick the caller picks, a pure function of its inputs.
+/// </para>
 /// </summary>
-public sealed class DynamicFlowField : IDisposable
+public sealed partial class DynamicFlowField : IDisposable
 {
     readonly ChunkedFlowGrid grid;
     readonly ConcurrentDictionary<(int, int), byte[]> published = new();
@@ -179,31 +285,55 @@ public sealed class DynamicFlowField : IDisposable
     Task work;
     int generation;
 
-    public DynamicFlowField(ChunkedFlowGrid grid) => this.grid = grid;
+    public DynamicFlowField(ChunkedFlowGrid grid)
+    {
+        this.grid = grid;
+        runJob = RunDeterministic;
+        levelBody = RunLevel;
+        byDanger = ByDanger;
+        byRefuge = ByRefuge;
+    }
 
     /// <summary>Increases with every start; agents keep the generation they started following.</summary>
     public int Generation => Volatile.Read(ref generation);
     public bool Active { get; private set; }
     /// <summary>Chunks published in the current generation, and how many there are to do.</summary>
-    public int ChunksDone => published.Count;
+    public int ChunksDone => deterministic ? (taken ? ChunksTotal : 0) : published.Count;
     public int ChunksTotal { get; private set; }
     /// <summary>True once the refuge pass has replaced every chunk.</summary>
     public bool Complete { get; private set; }
     public Vector3 Source { get; private set; }
     public Vector3 Refuge { get; private set; }
-    /// <summary>The far points the crowd heads for, one per direction around the danger that has room to run.</summary>
-    public Vector3[] Refuges { get; private set; } = [];
+    /// <summary>The far points the crowd heads for, one per direction around the danger that has room to run.
+    /// In the deterministic mode the array is made on the first read after a take-up (<see cref="RefugeCount"/> and
+    /// <see cref="RefugeAt"/> make nothing).</summary>
+    public Vector3[] Refuges => deterministic ? DeterministicRefuges() : refugeArray;
+    Vector3[] refugeArray = [];
     /// <summary>Wall-clock milliseconds from the start until the first chunk and until everything was done.</summary>
     public double FirstChunkMilliseconds { get; private set; }
     public double TotalMilliseconds { get; private set; }
 
-    /// <summary>Direction at a point (unit X,Z), or zero where the field has not reached yet.</summary>
-    public Vector2 Sample(Vector3 p) => grid.Blend(p, Code);
+    /// <summary>Direction at a point (unit X,Z), or zero where the field has not reached yet (in the deterministic mode:
+    /// before <see cref="Take"/>, and outside the chunks it covers). Allocates nothing. In the deterministic mode it is safe
+    /// on any number of threads at once while nothing starts, takes up or stops the field.</summary>
+    public Vector2 Sample(Vector3 p)
+    {
+        if (deterministic) return taken ? grid.Blend(p, new TakenCodes(this)) : Vector2.Zero;
+        return grid.Blend(p, new PublishedCodes(this));
+    }
 
     public bool Ready(Vector3 p)
     {
         var (cx, cz) = grid.Cell(p);
+        if (deterministic) { var (x, z) = grid.ChunkOf(cx, cz); return taken && SlotOf(x, z) != null; }
         return published.ContainsKey(grid.ChunkOf(cx, cz));
+    }
+
+    readonly struct PublishedCodes : ICellCodes
+    {
+        readonly DynamicFlowField field;
+        public PublishedCodes(DynamicFlowField field) => this.field = field;
+        public byte Code(int cx, int cz) => field.Code(cx, cz);
     }
 
     byte Code(int cx, int cz)
@@ -217,6 +347,7 @@ public sealed class DynamicFlowField : IDisposable
     public void Stop()
     {
         cancel?.Cancel();
+        StopDeterministic();
         Active = false;
         published.Clear();
     }
@@ -292,8 +423,8 @@ public sealed class DynamicFlowField : IDisposable
             }
         var refuges = best.Where(b => b.Value >= farthest / 3).Select(b => (b.X, b.Z)).ToArray();
         if (refuges.Length == 0) { TotalMilliseconds = clock.Elapsed.TotalMilliseconds; Complete = true; return; }
-        Refuges = refuges.Select(r => grid.Center(r.X, r.Z)).ToArray();
-        Refuge = Refuges[0];
+        refugeArray = refuges.Select(r => grid.Center(r.X, r.Z)).ToArray();
+        Refuge = refugeArray[0];
 
         // Pass two: toward the nearest refuge, chunks nearest a refuge first so each chunk is seeded from finished
         // neighbours. Until a chunk is redone its away-from-danger directions stand.
@@ -380,5 +511,5 @@ public sealed class DynamicFlowField : IDisposable
         published[(c.X, c.Z)] = own;
     }
 
-    public void Dispose() { cancel?.Cancel(); try { work?.Wait(1000); } catch { } }
+    public void Dispose() { cancel?.Cancel(); try { StopDeterministic(); } catch { } try { work?.Wait(1000); } catch { } }
 }
