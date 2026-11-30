@@ -38,13 +38,19 @@ nearest refuge and replaces the chunks' directions. `Sample`, `Ready`, `ChunksDo
 `TotalMilliseconds` report progress; on GTA-Like's downtown (17 chunks of 80 x 80 cells) the first chunk is published in
 about 10 ms and all of them in about 140 ms.
 
-For a simulation that replays or must run the same on any number of threads, use the deterministic mode:
-`StartFlee(jobs, danger, dangerRadius, range = 150, stamp)` snapshots the chunks within `range` metres of the danger, runs
-the same two passes on the `JobScheduler` (chunks in a fixed order, each pass level by level so chunks that do not border
-each other run in parallel; the result does not depend on the thread count), and shows nothing until `TryTake()` or
-`Take()` (waits) at a tick the caller picks. `Taken`, `Pending`, `Stamp`, `Range`, `Levels`, `RefugeCount` / `RefugeAt`
-describe it; `Sample` allocates nothing. On GTA-Like's downtown: 6 chunks within 150 m, 8 levels, about 14 ms on 1 thread
-and 10 ms on 12 (all 18 loaded chunks: 62 / 25 ms; the task-based mode's code took about 175 ms for those).
+For a simulation that replays or must run the same on any number of threads, use `DeterministicFlowField`
+(`Runtime/Navigation/DeterministicFlowField.cs`) with the caller's rules as an `IFlowPlan`:
+`Start(jobs, plan, center, range, stamp, spread)` snapshots the chunks within `range` metres of `center` and runs the plan's
+passes (`Passes`, each chunk's place in a pass's order from `Order`, `Seed` filling a chunk's window with prices and
+seeds, `Ascend`, `KeepEarlier`, `ChunkDone` per chunk and `PassDone` between passes). Each pass runs level by level on
+the `JobScheduler` (chunks that do not border each other in parallel; the result does not depend on the thread count),
+and nothing shows until `TryTake()` or `Take()` (waits) at a tick the caller picks. With `spread` and no helper thread
+(no jobs, or one thread) `Advance(callsLeft)` computes it a share a tick instead of all at once. `Taken`, `Pending`,
+`Center`, `Stamp`, `Range`, `Levels`, `ChunksTotal` describe it; `Sample` allocates nothing, and neither do a start, the
+job and the steps once the pools have grown. The plan's `Seed` and `ChunkDone` run on workers, several at once: they
+write only their chunk's slot. GTA-Like's flee field (`Game/Services/FleeField.cs`: `FleeField`, `FleePlan`) is the
+example: the task-based mode's two passes as a plan. On its downtown: 6 chunks within 150 m, 8 levels, about 10-14 ms on
+1 thread and 10 ms on 12, at most about 1 ms a tick spread over 30 ticks.
 `FlowIntegrator.Integrate` has an overload taking a reusable `FlowQueue` (a monotone radix heap).
 
 ## RigidBody additions (`Runtime/Physics/Dynamics.cs`)

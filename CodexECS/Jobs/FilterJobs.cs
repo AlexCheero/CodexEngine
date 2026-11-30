@@ -29,6 +29,9 @@ namespace CodexECS
 
             public Enumerator GetEnumerator() => new Enumerator(_filter, FirstPage, EndPage);
 
+            /// <summary>The batch's pages with a match (FilterChunks.cs); the batch group has the world locked already.</summary>
+            public ChunkRange Chunks() => new ChunkRange(_filter, FirstPage, EndPage, false);
+
             /// <summary>Number of matching entities in the batch.</summary>
             public int Count()
             {
@@ -110,5 +113,12 @@ namespace CodexECS
 
         /// <summary>Number of batches ScheduleParallel makes for this page size at the world's current size.</summary>
         public int BatchCount(int pagesPerBatch = 8) => (World.PageCount + pagesPerBatch - 1) / pagesPerBatch;
+
+        /// <summary>Batch number index of BatchCount(pagesPerBatch), for running one on the calling thread.</summary>
+        public Batch BatchAt(int index, int pagesPerBatch = 8)
+        {
+            int first = index * pagesPerBatch;
+            return new Batch(this, first, Math.Min(World.PageCount, first + pagesPerBatch), index);
+        }
     }
 }

@@ -271,10 +271,8 @@ public sealed class FlowQueue
 /// end or crossing past the danger to one common refuge.
 /// </para>
 /// <para>
-/// That mode depends on when the task gets where, so a simulation that must replay, or run the same on any number of
-/// threads, uses the deterministic mode instead (<see cref="StartFlee(CodexECS.JobScheduler, Vector3, float, float, int)"/>,
-/// then <see cref="TryTake"/> or <see cref="Take"/>): the same two passes over the chunks within a range of the danger,
-/// on a <c>JobScheduler</c>, visible only once taken up at a tick the caller picks, a pure function of its inputs.
+/// It depends on when the task gets where, so a simulation that must replay, or run the same on any number of threads,
+/// uses a <see cref="DeterministicFlowField"/> instead, with its own passes (an <see cref="IFlowPlan"/>).
 /// </para>
 /// </summary>
 public sealed partial class DynamicFlowField : IDisposable
@@ -288,44 +286,31 @@ public sealed partial class DynamicFlowField : IDisposable
     public DynamicFlowField(ChunkedFlowGrid grid)
     {
         this.grid = grid;
-        runJob = RunDeterministic;
-        levelBody = RunLevel;
-        byDanger = ByDanger;
-        byRefuge = ByRefuge;
     }
 
     /// <summary>Increases with every start; agents keep the generation they started following.</summary>
     public int Generation => Volatile.Read(ref generation);
     public bool Active { get; private set; }
     /// <summary>Chunks published in the current generation, and how many there are to do.</summary>
-    public int ChunksDone => deterministic ? (taken ? ChunksTotal : 0) : published.Count;
+    public int ChunksDone => published.Count;
     public int ChunksTotal { get; private set; }
     /// <summary>True once the refuge pass has replaced every chunk.</summary>
     public bool Complete { get; private set; }
     public Vector3 Source { get; private set; }
     public Vector3 Refuge { get; private set; }
-    /// <summary>The far points the crowd heads for, one per direction around the danger that has room to run.
-    /// In the deterministic mode the array is made on the first read after a take-up (<see cref="RefugeCount"/> and
-    /// <see cref="RefugeAt"/> make nothing).</summary>
-    public Vector3[] Refuges => deterministic ? DeterministicRefuges() : refugeArray;
+    /// <summary>The far points the crowd heads for, one per direction around the danger that has room to run.</summary>
+    public Vector3[] Refuges => refugeArray;
     Vector3[] refugeArray = [];
     /// <summary>Wall-clock milliseconds from the start until the first chunk and until everything was done.</summary>
     public double FirstChunkMilliseconds { get; private set; }
     public double TotalMilliseconds { get; private set; }
 
-    /// <summary>Direction at a point (unit X,Z), or zero where the field has not reached yet (in the deterministic mode:
-    /// before <see cref="Take"/>, and outside the chunks it covers). Allocates nothing. In the deterministic mode it is safe
-    /// on any number of threads at once while nothing starts, takes up or stops the field.</summary>
-    public Vector2 Sample(Vector3 p)
-    {
-        if (deterministic) return taken ? grid.Blend(p, new TakenCodes(this)) : Vector2.Zero;
-        return grid.Blend(p, new PublishedCodes(this));
-    }
+    /// <summary>Direction at a point (unit X,Z), or zero where the field has not reached yet. Allocates nothing.</summary>
+    public Vector2 Sample(Vector3 p) => grid.Blend(p, new PublishedCodes(this));
 
     public bool Ready(Vector3 p)
     {
         var (cx, cz) = grid.Cell(p);
-        if (deterministic) { var (x, z) = grid.ChunkOf(cx, cz); return taken && SlotOf(x, z) != null; }
         return published.ContainsKey(grid.ChunkOf(cx, cz));
     }
 
@@ -347,7 +332,6 @@ public sealed partial class DynamicFlowField : IDisposable
     public void Stop()
     {
         cancel?.Cancel();
-        StopDeterministic();
         Active = false;
         published.Clear();
     }
@@ -511,5 +495,5 @@ public sealed partial class DynamicFlowField : IDisposable
         published[(c.X, c.Z)] = own;
     }
 
-    public void Dispose() { cancel?.Cancel(); try { StopDeterministic(); } catch { } try { work?.Wait(1000); } catch { } }
+    public void Dispose() { cancel?.Cancel(); try { work?.Wait(1000); } catch { } }
 }

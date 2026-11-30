@@ -42,6 +42,7 @@ A port is done when all of these hold:
 | Singleton | `ref var c = ref world.GetFirst<T>()`, `world.HasAny<T>()` | `EcsWorld.cs` |
 | Filter | `world.Filter().With<A>().Without<B>().Build()` in the system's constructor; `foreach (int id in filter)` | `Structures/EcsFilter.cs` |
 | Typed rows | `foreach (var row in filter.Rows<A, B>()) { ref var a = ref row.Item1; int id = row.Id; }` (up to 6 types, each a data include of the filter) | `Structures/FilterRows.cs` |
+| Page loops | `foreach (var c in filter.Chunks())` or `batch.Chunks()`: `c.Base`, `c.Mask` (bit i = slot `Base + i` matches), `c.Full`; `pool.Page(c)` = the 64 components of the page as a `Span<T>`, slot i at index i in every pool. Write only slots whose bit is set (all of them on a full page). Kernels over a page: `ChunkMath.Within(points, center, radius)` -> 64 bits, the scalar test's bits (AVX2 or scalar) | `Structures/FilterChunks.cs`, `Structures/ChunkMath.cs` |
 | System | class deriving `EcsSystem`, constructor `(EcsWorld world)`, `Tick(EcsWorld world)`; attribute `[System(ESystemCategory.FixedUpdate)]` | `EcsSystem.cs`, `Pipeline/SystemCatalog.cs` |
 | Batch system | `EcsBatchSystem`: `Entities`, `Begin`, `Run(EcsFilter.Batch batch, EntityCommandBuffer commands)`, `End`, `PagesPerBatch`, `JoinsGroup` | `EcsBatchSystem.cs` |
 | Parallel job | `filter.ScheduleParallel(body, pagesPerBatch, dependsOn)`; declared access `Declare().Read<T>().Write<T>()`, `Dependency`, `CompleteDependency()` | `Jobs/FilterJobs.cs`, `EcsSystem.cs` |
@@ -257,7 +258,13 @@ stay if the system's header comment names it; the allocation gate (section 14) t
    deterministic.
 8. Iteration order is slot order (filters, rows, batches). Never rely on `Dictionary` / `HashSet` enumeration order.
    "First one wins" contests are resolved by an explicit rule (lowest stable id, nearest, highest priority).
-9. Floats are fine for server-authoritative state sync on one CPU architecture. Cross-machine bit-exact determinism
+9. Vector (SIMD) code in the simulation must give the scalar code's bits: element-wise IEEE operations in the scalar
+   code's order, fixed widths (`Vector256` / `Vector128`, never `Vector<T>`, whose width depends on the CPU), no
+   `FusedMultiplyAdd`, no estimates (`ReciprocalSqrtEstimate`), no sums across lanes or pages. A yes/no test over a
+   page (`ChunkMath.Within`) is the best fit: it gives a 64-bit mask, ANDed with the chunk's. Check a new kernel
+   against the scalar code on random and edge inputs (GTA-Like's `--verify --only chunks` does it for `Within`).
+   A page loop only pays where the pages are full: entities created together get neighbouring slots.
+10. Floats are fine for server-authoritative state sync on one CPU architecture. Cross-machine bit-exact determinism
    (input sync, replays across machines) needs `Fix64`; do not promise it for a float simulation.
 
 ## 9. One entity acting on another
@@ -547,6 +554,10 @@ Fixed since:
   range, snapshot). Per-chunk buffers and scratch are pooled, `FlowIntegrator.Integrate` takes a reusable `FlowQueue`
   (a radix heap, about 3x the `PriorityQueue`), and both `Sample`s blend through a struct: start, job and sampling allocate
   nothing once the pools have grown. The old `StartFlee(danger, radius)` is unchanged.
+  (2026-11-30) The flee rules went back to the game: the engine keeps the mechanism as `DeterministicFlowField` with
+  an `IFlowPlan` from the caller (passes, orders, prices and seeds, the kept results between passes), `spread` /
+  `Advance` for a world with no helper thread; GTA-Like's `FleeField` / `FleePlan` hold the danger's price, the eight
+  refuges and the fallback. The field came out bit for bit the same. `DynamicFlowField` is the task-based mode alone.
 - `SimulationLoop` captured the whole registry every tick into dense snapshots (`StorageState<T>` held one
   `T[pages × 64]` per component, so every component type × every slot × the history: one GTA-Like run peaked at
   22.9 GB). Now snapshots are sparse: a `WorldState` keeps one `T[64]` buffer per page with owners per component (none
