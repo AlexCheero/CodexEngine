@@ -21,7 +21,7 @@ namespace CodexNetworking.Serialization.Generation
     /// <summary>
     /// Emits C# source for an <see cref="INetSerializer{T}"/> per replicated struct, from reflection
     /// over the compiled types, applying the field attributes: one change bit per top-level field
-    /// in the delta form, <c>[Quantize]</c> floats and Fix64 values as bounded integers,
+    /// in the delta form (an inline array in a changed field with a change bit per element), <c>[Quantize]</c> floats and Fix64 values as bounded integers,
     /// <c>[NetBits]</c> and <c>[NetRange]</c> integers at their width, bools as one bit, enums as
     /// their underlying integer, <c>Entity</c> fields through the entity map, nested structs field
     /// by field (an attribute on the outer field applies to inner fields without their own),
@@ -160,7 +160,9 @@ namespace CodexNetworking.Serialization.Generation
             s.AppendLine("        }");
             s.AppendLine();
 
-            // Delta form: one change bit per top-level field, changed fields in full.
+            // Delta form: one change bit per top-level field, changed fields in full, except that an inline array (or a
+            // struct holding one, such as a buffer with its count) goes part by part: a change bit per element or field,
+            // the changed ones only.
             s.Append("        public void WriteDelta(ref BitWriter writer, in ").Append(t).Append(" baseline, in ").Append(t).AppendLine(" value, INetEntityMap entities)");
             s.AppendLine("        {");
             for (int i = 0; i < fields.Count; i++)
@@ -175,7 +177,7 @@ namespace CodexNetworking.Serialization.Generation
             {
                 s.Append("            if (changed").Append(i).AppendLine(")");
                 s.AppendLine("            {");
-                EmitWrite(s, fields[i], "value." + fields[i].Name, default(Encoding).Inherit(fields[i]), 16);
+                EmitWriteDelta(s, fields[i].FieldType, fields[i], "baseline." + fields[i].Name, "value." + fields[i].Name, default(Encoding).Inherit(fields[i]), 16);
                 s.AppendLine("            }");
             }
             s.AppendLine("        }");
@@ -189,7 +191,7 @@ namespace CodexNetworking.Serialization.Generation
             {
                 s.Append("            if (changed").Append(i).AppendLine(")");
                 s.AppendLine("            {");
-                EmitReadField(s, fields[i], "value." + fields[i].Name, default(Encoding).Inherit(fields[i]), 16, "f" + i);
+                EmitReadDelta(s, fields[i].FieldType, fields[i], "value." + fields[i].Name, default(Encoding).Inherit(fields[i]), 16, "f" + i);
                 s.AppendLine("            }");
             }
             s.AppendLine("            return true;");
@@ -285,6 +287,103 @@ namespace CodexNetworking.Serialization.Generation
                 s.Append(pad).Append("writer.WriteSignedBits((int)").Append(expr).Append(", ").Append(bits).AppendLine(");");
             else
                 s.Append(pad).Append("writer.WriteBits((uint)").Append(expr).Append(", ").Append(bits).AppendLine(");");
+        }
+
+        // A changed field of a delta: an inline array element by element, a struct holding one field by field (each with
+        // its change bit), anything else in full.
+        private static void EmitWriteDelta(StringBuilder s, Type type, FieldInfo field, string baseline, string expr, Encoding encoding, int indent)
+        {
+            string pad = new string(' ', indent);
+            LeafKind kind = Kind(field, type);
+            if (kind == LeafKind.InlineArray)
+            {
+                InlineArrayShape(type, out int length, out Type element);
+                string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
+                string c = "c" + indent.ToString(CultureInfo.InvariantCulture);
+                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                s.Append(pad).AppendLine("{");
+                s.Append(pad).Append("    bool ").Append(c).Append(" = ");
+                EmitDiffers(s, element, baseline + "[" + i + "]", expr + "[" + i + "]");
+                s.AppendLine(";");
+                s.Append(pad).Append("    writer.WriteBool(").Append(c).AppendLine(");");
+                s.Append(pad).Append("    if (").Append(c).AppendLine(")");
+                s.Append(pad).AppendLine("    {");
+                EmitWriteValue(s, element, null, expr + "[" + i + "]", encoding, indent + 8);
+                s.Append(pad).AppendLine("    }");
+                s.Append(pad).AppendLine("}");
+                return;
+            }
+            if (kind == LeafKind.Struct && DeltaByParts(type))
+            {
+                int n = 0;
+                foreach (FieldInfo inner in Fields(type))
+                {
+                    string c = "c" + indent.ToString(CultureInfo.InvariantCulture) + "_" + (n++).ToString(CultureInfo.InvariantCulture);
+                    s.Append(pad).Append("bool ").Append(c).Append(" = ");
+                    EmitDiffers(s, inner.FieldType, baseline + "." + inner.Name, expr + "." + inner.Name);
+                    s.AppendLine(";");
+                    s.Append(pad).Append("writer.WriteBool(").Append(c).AppendLine(");");
+                    s.Append(pad).Append("if (").Append(c).AppendLine(")");
+                    s.Append(pad).AppendLine("{");
+                    EmitWriteDelta(s, inner.FieldType, inner, baseline + "." + inner.Name, expr + "." + inner.Name, encoding.Inherit(inner), indent + 4);
+                    s.Append(pad).AppendLine("}");
+                }
+                return;
+            }
+            EmitWriteValue(s, type, field, expr, encoding, indent);
+        }
+
+        // The reading side of EmitWriteDelta, into a target that holds the baseline.
+        private static void EmitReadDelta(StringBuilder s, Type type, FieldInfo field, string target, Encoding encoding, int indent, string local)
+        {
+            string pad = new string(' ', indent);
+            LeafKind kind = Kind(field, type);
+            if (kind == LeafKind.InlineArray)
+            {
+                InlineArrayShape(type, out int length, out Type element);
+                string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
+                string c = local + "_c";
+                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                s.Append(pad).AppendLine("{");
+                s.Append(pad).Append("    if (!reader.ReadBool(out bool ").Append(c).AppendLine(")) return false;");
+                s.Append(pad).Append("    if (").Append(c).AppendLine(")");
+                s.Append(pad).AppendLine("    {");
+                EmitReadValue(s, element, null, target + "[" + i + "]", encoding, indent + 8, local + "_e");
+                s.Append(pad).AppendLine("    }");
+                s.Append(pad).AppendLine("}");
+                return;
+            }
+            if (kind == LeafKind.Struct && DeltaByParts(type))
+            {
+                int n = 0;
+                foreach (FieldInfo inner in Fields(type))
+                {
+                    string part = local + "_" + (n++).ToString(CultureInfo.InvariantCulture);
+                    s.Append(pad).Append("if (!reader.ReadBool(out bool ").Append(part).AppendLine("c)) return false;");
+                    s.Append(pad).Append("if (").Append(part).AppendLine("c)");
+                    s.Append(pad).AppendLine("{");
+                    EmitReadDelta(s, inner.FieldType, inner, target + "." + inner.Name, encoding.Inherit(inner), indent + 4, part);
+                    s.Append(pad).AppendLine("}");
+                }
+                return;
+            }
+            EmitReadValue(s, type, field, target, encoding, indent, local);
+        }
+
+        // A struct whose delta goes field by field: its fields can be assigned one by one and one of them, at any depth,
+        // is an inline array.
+        private static bool DeltaByParts(Type type)
+        {
+            List<FieldInfo> fields = Fields(type);
+            if (fields.Count == 0 || !AllAssignable(fields))
+                return false;
+            foreach (FieldInfo inner in fields)
+            {
+                LeafKind kind = Kind(inner, inner.FieldType);
+                if (kind == LeafKind.InlineArray || kind == LeafKind.Struct && DeltaByParts(inner.FieldType))
+                    return true;
+            }
+            return false;
         }
 
         // ---- reading -------------------------------------------------------------------------------

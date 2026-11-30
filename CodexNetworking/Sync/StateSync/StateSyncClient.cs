@@ -73,6 +73,8 @@ namespace CodexNetworking.Sync.StateSync
             _registry = replication;
             _client = new NetClient(netConfig, socket, random, this);
             _loop = new SimulationLoop(world, new StepAdapter { Owner = this }, simulation, config.ClientHistoryCapacity);
+            // (a rollback re-predicts component values; ghosts are made and deleted by snapshots, never by a restore)
+            _loop.History.ValuesOnly = true;
             _map = new GhostMap(world);
             _reader = new SnapshotReader(replication);
             _inputs = new InputBuffer<TInput>(config.InputBufferCapacity);

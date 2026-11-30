@@ -11,6 +11,15 @@ namespace CodexNetworking.Sync.StateSync
     }
 
     /// <summary>
+    /// A priority weight that depends on who is looking (nearer first): used by the writer in place of
+    /// <see cref="IPriorityWeight"/> when <see cref="SnapshotWriter.Weight"/> also implements it.
+    /// </summary>
+    public interface IViewerWeight
+    {
+        int WeightOf(int client, WorldState state, int slot, uint netId);
+    }
+
+    /// <summary>
     /// Priority accumulator (the Halo and Tribes scheme): every relevant ghost gains its weight per
     /// tick and is reset when sent. The writer sends the highest priorities first, so a packet
     /// budget starves nobody: a ghost left out keeps growing until it wins.

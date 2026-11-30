@@ -494,8 +494,40 @@ there) instead of working around it per game; a game-side stand-in is acceptable
 | `MultipleComponents<T>` is managed | cannot be simulation state (3) |
 | A history captures its whole `SimulationRegistry` | a state-sync server needs only the replicated components plus what relevance and lag compensation read (`Position`/`Facing`); a predicting client only its predicted subset. N1/N2 build per-use filtered registries and give each `StateHistory` its own (the capture cost and memory then scale with the subset, not with every simulation component; GTA-Like builds them game-side, `Game/Core/Registries.cs` `Server` and `Client`, by the replication flags) |
 | Physics bodies are outside `CaptureState` | predicted entities cannot own a Jolt body unless its state is mirrored in components and pushed back after a restore |
+| A delta's baseline is the server's world history, at most `ReplicationRegistry.ReceivedHistoryLength` (32) ticks old | every ghost in sight must reach the client at least every ~20 ticks (with a 12-tick round trip): a busy city (870 ghosts) needs two datagrams a tick to keep its baselines (GTA-Like N2, 152 KB/s). A per-client store of acknowledged values would let baselines age without the server keeping 32 ticks of its world (33 MB there with shared pages, most of it moving vehicles' per-wheel arrays on partly filled pages) |
+| The client's prediction history captures every ghost's predicted components | the `SimulationRegistry` is per type, not per entity, so a client keeps 32 ticks of every ghost's pose where only its own avatar is predicted (3 MB in GTA-Like's busy scene with shared pages, 25 MB without) |
 
 Fixed since:
+
+- Snapshot memory and the client's entities (GTA-Like's N2, second pass): a capture whose page has the same bytes as
+  the pool's newest capture of that page shares its buffer (`SharedPage<T>`, counted references; `WorldStatePool.LiveBytes`
+  counts each once, `LiveBytesOf(component)`), so a ring's memory follows what changes between ticks: GTA-Like's server
+  window 116 -> 33 MB, its client's 25 -> 3 MB. `EcsWorld.RestoreValues` puts back only the listed components on
+  entities alive then and now (`StateHistory.ValuesOnly`, set by `StateSyncClient`): a full restore deleted the ghosts a
+  client made since the restored tick and brought despawned ones back with their old versions, so a handle a received
+  value kept could come back naming another ghost. `GhostTable` reuses released ids once its `Gate` allows
+  (`StateSyncServer` answers: every connected client has forgotten the id, `SnapshotWriter.HasForgotten`), and
+  `ReleaseDead` releases the ids of deleted entities; every table indexed by id stops growing (GTA-Like: allocation per
+  frame 20 KB -> about 1 KB once the pools are warm). `SimulatedNetwork.Update` made a comparer and, through `Array.Sort` with a comparer, a delegate per call:
+  it sorts the due packets with an insertion sort now.
+
+- State sync at scale (GTA-Like's N2, a server and a client over `SimulatedNetwork` with 870 ghosts in sight): the
+  snapshot writer wrote every `Entity` field as absent (its map knew no ghost); now it writes the net id the entity has
+  in the state being encoded, and `GhostMap.ShellsForReferences` lets a client map an id it has not received yet to an
+  empty ghost the snapshot fills. Tag components threw in the writer and in event writing (no payload): presence only.
+  The writer stopped at the first ghost that did not fit, so one ghost larger than a datagram starved every packet: the
+  budget is soft (`WriteSnapshot(..., budget)`, `StateSyncConfig.SnapshotBudget`), the first ghost of a packet that is
+  not a refresh may fill a fragmented one, later misses are skipped. A delta whose ghost has its baseline's components
+  sends its component mask as one bit (`CompactMasks`; the client reads it from what it received for that tick).
+  `SnapshotWriter.RefreshAge` sends a ghost whose baseline is getting old ahead of all, so with more ghosts than a
+  packet carries in the baseline window sends stay deltas. A fragmented message was acknowledged by the transport on its
+  first fragment, so the server took baselines the client never had: a sequence is acknowledged once the message is
+  whole (`Connection.HandleSessionPacket`). `IViewerWeight`: a priority weight per client (nearness). The client's
+  received values were a 32-tick ring of every component per net id ever seen (531 MB after 20 s): rows only for ghosts
+  that have the component, reused after a despawn. `NetSerializerGenerator` sent a changed inline array whole: a delta
+  has a change bit per element (and per field of a struct holding one). The writer's ring of sent ids was sized for 64 ghosts a
+  packet on average over the ack window; `SentIdsPerPacket` (256) now, as cheap deltas fill packets with more. Diagnostics: `SnapshotWriter.FullGhosts`, `DeltaGhosts`, `SameMasks`,
+  `ExpiredFulls`, `Refreshes`, `OversizedSent`; `SnapshotReader.Despawns`; `GhostMap.Lost`, `ShellsMade`.
 
 - `NetSerializerGenerator` threw on a component holding a game's generic buffer (`Buffer16<Trick>`: the generic name came
   out as the CLR's) or an `[InlineArray]` (its one private field), and on a nested struct with a non-public field; a

@@ -169,14 +169,20 @@ namespace CodexNetworking.Transport
 
             if (header.Type == PacketType.Fragment)
             {
-                if (Acks.HasReceived(header.Sequence))
-                    Acks.AddReceivedBytes(datagram.Length, now);
-                else if (!Acks.OnReceive(header.Sequence, now, datagram.Length))
-                    return true; // stale
+                // The sequence is registered as received (and so acknowledged to the sender) only when the message is
+                // whole: a message with a lost fragment is a lost message on both ends, or the sender's acked callback
+                // would vouch for data that never arrived (a snapshot baseline the reader does not have). Every
+                // fragment still carries the sender's acks.
+                if (Acks.IsStale(header.Sequence))
+                    return true;
+                Acks.AddReceivedBytes(datagram.Length, now);
                 Acks.ProcessAcks(header.Ack, header.AckBits, now, listener, index);
                 if (State != ConnectionState.Connected)
                     return true; // listener disconnected us from a callback
-                if (Fragments.TryAdd(header.Sequence, header.FragmentIndex, header.FragmentCount, body, out ReadOnlySpan<byte> message))
+                if (Acks.HasReceived(header.Sequence))
+                    return true; // a duplicate fragment of a message already delivered
+                if (Fragments.TryAdd(header.Sequence, header.FragmentIndex, header.FragmentCount, body, out ReadOnlySpan<byte> message) &&
+                    Acks.OnReceive(header.Sequence, now, 0))
                     listener.OnPacket(index, header.Sequence, message);
                 return true;
             }

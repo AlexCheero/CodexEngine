@@ -131,11 +131,21 @@ namespace CodexNetworking.History
         }
 
         /// <summary>Restores the world to <paramref name="tick"/> and forgets every newer snapshot.</summary>
+        /// <summary>
+        /// Restores with <see cref="EcsWorld.RestoreValues"/> (the components' values on entities alive then and now)
+        /// instead of <see cref="EcsWorld.RestoreState"/> (the whole entity set): a state-sync client's history, whose
+        /// entities come and go with snapshots, not with what it predicts.
+        /// </summary>
+        public bool ValuesOnly;
+
         public bool TryRestore(EcsWorld world, int tick)
         {
             if (!TryGet(tick, out WorldState state))
                 return false;
-            world.RestoreState(state);
+            if (ValuesOnly)
+                world.RestoreValues(state);
+            else
+                world.RestoreState(state);
             for (int t = tick + 1; t <= _newestTick; t++)
             {
                 int slot = t & _mask;

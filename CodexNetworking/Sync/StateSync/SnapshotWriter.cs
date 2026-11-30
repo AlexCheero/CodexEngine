@@ -44,6 +44,8 @@ namespace CodexNetworking.Sync.StateSync
             // Per net id: tick of the last despawn or hide record sent, or -1. Snapshots from that
             // tick or earlier are no baseline any more: the client drops what they carried.
             public int[] GoneAt = Array.Empty<int>();
+            // Per net id: tick of the last snapshot that carried the ghost to this client, or -1.
+            public int[] LastSent = Array.Empty<int>();
             public readonly SequenceBuffer<SentRecord> Sent;
             public readonly uint[] SentIds;
             public readonly int SentIdMask;
@@ -72,10 +74,12 @@ namespace CodexNetworking.Sync.StateSync
                 Array.Resize(ref LastAcked, size);
                 Array.Resize(ref DespawnPending, size);
                 Array.Resize(ref GoneAt, size);
+                Array.Resize(ref LastSent, size);
                 for (int i = old; i < size; i++)
                 {
                     LastAcked[i] = -1;
                     GoneAt[i] = -1;
+                    LastSent[i] = -1;
                 }
             }
         }
@@ -154,6 +158,9 @@ namespace CodexNetworking.Sync.StateSync
 
         private const uint DespawnFlag = 0x80000000u;
         public const int MaxGhostsPerPacket = 1024;
+        /// <summary>Ghost records per packet the ring of sent ids is sized for, on average over the transport's ack window
+        /// (cheap deltas put a few hundred in a packet; the ring is <c>ackBuffer x this</c> ids per client).</summary>
+        public const int SentIdsPerPacket = 256;
         /// <summary>tick(32) client(16) inputLead(8) ghostCount(16) idBits(6).</summary>
         public const int HeaderBits = 32 + 16 + 8 + 16 + IdBitsBits;
 
@@ -180,6 +187,7 @@ namespace CodexNetworking.Sync.StateSync
         private int _idBits = 1;
         private int _tick = -1;
         private WorldState _state;
+        private readonly StateEntityMap _entities;
 
         /// <summary>Filters ghosts per client; null sends everything.</summary>
         public IRelevance Relevance;
@@ -192,6 +200,24 @@ namespace CodexNetworking.Sync.StateSync
         /// or in id order when false.
         /// </summary>
         public bool UsePriority = true;
+
+        /// <summary>
+        /// Baseline age, in ticks, at which a ghost the client holds is sent ahead of every other (oldest first), so a
+        /// delta reaches the client before its baseline leaves the window (<see cref="ReplicationRegistry.ReceivedHistoryLength"/>):
+        /// with more ghosts in view than a packet carries in that window, priority alone would come back to a ghost after its
+        /// baseline expired, and every send would be a full one. Not repeated while such a delta is on its way (sent after
+        /// the acknowledged tick, less than <see cref="RefreshAge"/> ago). 0 turns it off. Keep it below the window by more
+        /// than a round trip in ticks.
+        /// </summary>
+        public int RefreshAge = ReplicationRegistry.ReceivedHistoryLength / 2;
+
+        /// <summary>A delta whose ghost has the components of its baseline sends its mask as that one bit (the bit is
+        /// always there; false sends every mask in full).</summary>
+        public bool CompactMasks = true;
+
+        /// <summary>Ghosts sent first by <see cref="RefreshAge"/> (diagnostics).</summary>
+        public long Refreshes => System.Threading.Interlocked.Read(ref _refreshes);
+        private long _refreshes;
 
         /// <summary>
         /// What happens to a ghost a client knows once <see cref="Relevance"/> stops including it.
@@ -217,10 +243,11 @@ namespace CodexNetworking.Sync.StateSync
             _simulation = simulation;
             _clients = new ClientState[maxClients];
             for (int i = 0; i < maxClients; i++)
-                _clients[i] = new ClientState(packetHistory, 64);
+                _clients[i] = new ClientState(packetHistory, SentIdsPerPacket);
             _priority = new PriorityAccumulator(maxClients);
             _networkIdComponent = ComponentMeta<NetworkId>.Id;
             _ownerComponent = simulation.Contains(ComponentMeta<NetworkOwner>.Id) ? ComponentMeta<NetworkOwner>.Id : -1;
+            _entities = new StateEntityMap(this);
         }
 
         public int Tick => _tick;
@@ -270,6 +297,7 @@ namespace CodexNetworking.Sync.StateSync
                 state.LastAcked[i] = -1;
                 state.DespawnPending[i] = false;
                 state.GoneAt[i] = -1;
+                state.LastSent[i] = -1;
             }
             state.Sent.Clear();
             state.StagedPending = false;
@@ -279,19 +307,47 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Accumulated send priority of a ghost for a client (diagnostics).</summary>
         public int PriorityOf(int client, uint netId) => _priority.Get(client, netId);
 
+        /// <summary>Candidates that did not fit before a packet with less than <see cref="MinGhostBits"/> left is closed;
+        /// while more room is left every candidate is tried, so smaller ghosts behind a big one still go.</summary>
+        public const int FitAttempts = 8;
+
+        /// <summary>About the smallest ghost record (an id, its kind, an unchanged delta), in bits.</summary>
+        public const int MinGhostBits = 64;
+
+        /// <summary>Ghosts written in full and as deltas against a baseline, and of those deltas the ones whose component
+        /// mask went as one bit (diagnostics).</summary>
+        public long FullGhosts => System.Threading.Interlocked.Read(ref _fullGhosts);
+        public long DeltaGhosts => System.Threading.Interlocked.Read(ref _deltaGhosts);
+        public long SameMasks => System.Threading.Interlocked.Read(ref _sameMasks);
+        private long _fullGhosts, _deltaGhosts, _sameMasks, _expiredFulls;
+
+        /// <summary>Full ghosts sent to a client that had acknowledged the ghost before: its baseline had left the window
+        /// (diagnostics; <see cref="RefreshAge"/> keeps it low).</summary>
+        public long ExpiredFulls => System.Threading.Interlocked.Read(ref _expiredFulls);
+
+        /// <summary>Ghosts that went alone over the soft budget (diagnostics): see <see cref="WriteSnapshot"/>.</summary>
+        public long OversizedSent => System.Threading.Interlocked.Read(ref _oversizedSent);
+        private long _oversizedSent;
+
         /// <summary>
         /// Writes a snapshot for the client into <paramref name="buffer"/>. Returns the byte count, or
         /// 0 when nothing needs sending. Follow with <see cref="OnPacketSent"/> or <see cref="DiscardStaged"/>.
+        /// <paramref name="budget"/> (bytes, 0 or more than the buffer: the whole buffer) is soft: ghosts are added
+        /// while they fit in it, except that the first ghost of a packet may fill the whole buffer, so a ghost larger
+        /// than the budget (a full vehicle with its damage) still goes, in a packet the transport fragments: the first ghost
+        /// of a packet that is not a <see cref="RefreshAge"/> delta may go over (refreshes come first and stay inside it).
+        /// A candidate that does not fit is skipped for the next ones (see <see cref="FitAttempts"/>).
         /// </summary>
-        public int WriteSnapshot(int client, StateHistory history, sbyte inputLead, Span<byte> buffer)
+        public int WriteSnapshot(int client, StateHistory history, sbyte inputLead, Span<byte> buffer, int budget = 0)
         {
+            int budgetBits = (budget > 0 && budget < buffer.Length ? budget : buffer.Length) * 8;
             if (_state == null)
                 throw new InvalidOperationException("BeginTick first");
             ClientState cs = _clients[client];
             if (cs.StagedPending)
                 throw new InvalidOperationException("OnPacketSent or DiscardStaged must follow WriteSnapshot");
             cs.Ensure(_maxNetId);
-            INetEntityMap map = IdentityMapForWriter.Instance;
+            INetEntityMap map = _entities;
 
             var writer = new BitWriter(buffer);
             writer.WriteInt32(_tick);
@@ -331,6 +387,7 @@ namespace CodexNetworking.Sync.StateSync
 
             // 2. Live ghosts: collect the relevant ones, order by priority, write until the budget is spent.
             int candidateCount = 0;
+            IViewerWeight viewer = Weight as IViewerWeight;
             for (uint netId = 1; netId <= _maxNetId; netId++)
             {
                 if (_slotStamp[netId] != _tick)
@@ -369,23 +426,55 @@ namespace CodexNetworking.Sync.StateSync
                 }
                 if (candidateCount == cs.Candidates.Length)
                     Array.Resize(ref cs.Candidates, cs.Candidates.Length * 2);
-                int priority = UsePriority ? _priority.Accumulate(client, netId, Weight == null ? 1 : Weight.WeightOf(_state, slot, netId)) : 0;
+                int weight = viewer != null ? viewer.WeightOf(client, _state, slot, netId) : Weight == null ? 1 : Weight.WeightOf(_state, slot, netId);
+                int priority = UsePriority ? _priority.Accumulate(client, netId, weight) : 0;
+                int acked = cs.LastAcked[netId];
+                if (RefreshAge > 0 && acked >= 0 && !cs.DespawnPending[netId] && _tick - acked >= RefreshAge &&
+                    (cs.LastSent[netId] <= acked || _tick - cs.LastSent[netId] >= RefreshAge))
+                    priority = int.MaxValue - ReplicationRegistry.ReceivedHistoryLength + Math.Min(ReplicationRegistry.ReceivedHistoryLength - 1, _tick - acked);
                 cs.Candidates[candidateCount++] = new Candidate { NetId = netId, Priority = priority };
             }
             if (UsePriority && candidateCount > 1)
                 SortCandidates(cs.Candidates, 0, candidateCount - 1);
 
+            int ghosts = 0, misses = 0;
+            const int refreshFloor = int.MaxValue - ReplicationRegistry.ReceivedHistoryLength;
             for (int c = 0; c < candidateCount && count < MaxGhostsPerPacket; c++)
             {
                 uint netId = cs.Candidates[c].NetId;
                 int slot = _slotByNetId[netId];
                 int owner = OwnerOf(slot);
                 int before = writer.BitsWritten;
-                if (!WriteGhost(ref writer, cs, netId, slot, owner == client, history, map) || writer.Overflowed)
+                bool fits = WriteGhost(ref writer, cs, netId, slot, owner == client, history, map, out int form) && !writer.Overflowed;
+                bool refresh = cs.Candidates[c].Priority >= refreshFloor;
+                if (fits && writer.BitsWritten > budgetBits && (ghosts > 0 || refresh))
+                    fits = false; // over the soft budget: only the first ghost that is not a refresh may be
+                if (!fits)
                 {
                     writer.Rewind(before);
-                    break;
+                    if (++misses >= FitAttempts && before >= budgetBits - MinGhostBits)
+                        break;
+                    continue;
                 }
+                if (!refresh)
+                    ghosts++;
+                if (writer.BitsWritten > budgetBits)
+                    System.Threading.Interlocked.Increment(ref _oversizedSent);
+                if (refresh)
+                    System.Threading.Interlocked.Increment(ref _refreshes);
+                if (form == 0)
+                {
+                    System.Threading.Interlocked.Increment(ref _fullGhosts);
+                    if (cs.LastAcked[netId] >= 0)
+                        System.Threading.Interlocked.Increment(ref _expiredFulls);
+                }
+                else
+                {
+                    System.Threading.Interlocked.Increment(ref _deltaGhosts);
+                    if (form == 2)
+                        System.Threading.Interlocked.Increment(ref _sameMasks);
+                }
+                cs.LastSent[netId] = _tick;
                 Stage(cs, netId);
                 _priority.Reset(client, netId);
                 count++;
@@ -460,6 +549,23 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Route the transport's lost callback here.</summary>
         public void OnPacketLost(int client, ushort sequence) => _clients[client].Sent.Remove(sequence);
 
+        /// <summary>Ticks after a ghost was last sent to a client before its id counts as forgotten by it (a packet still
+        /// on its way, a late one).</summary>
+        public int ForgetTicks = 2 * ReplicationRegistry.ReceivedHistoryLength;
+
+        /// <summary>
+        /// The client holds nothing of the ghost with this id: it never acknowledged it or acknowledged its despawn, and
+        /// nothing of it was sent in the last <see cref="ForgetTicks"/> ticks. A released id may be reused once this is
+        /// true for every connected client (<see cref="IGhostIdGate"/>).
+        /// </summary>
+        public bool HasForgotten(int client, uint netId)
+        {
+            ClientState cs = _clients[client];
+            if (netId >= cs.LastAcked.Length)
+                return true;
+            return cs.LastAcked[netId] < 0 && !cs.DespawnPending[netId] && (cs.LastSent[netId] < 0 || _tick - cs.LastSent[netId] > ForgetTicks);
+        }
+
         /// <summary>Newest tick the client acknowledged for a ghost, or -1.</summary>
         public int LastAckedTick(int client, uint netId)
         {
@@ -467,8 +573,9 @@ namespace CodexNetworking.Sync.StateSync
             return netId < cs.LastAcked.Length ? cs.LastAcked[netId] : -1;
         }
 
-        private bool WriteGhost(ref BitWriter writer, ClientState cs, uint netId, int slot, bool isOwner, StateHistory history, INetEntityMap map)
+        private bool WriteGhost(ref BitWriter writer, ClientState cs, uint netId, int slot, bool isOwner, StateHistory history, INetEntityMap map, out int written)
         {
+            written = 0;
             int baselineTick = cs.LastAcked[netId];
             WorldState baseline = null;
             int baselineSlot = -1;
@@ -498,8 +605,20 @@ namespace CodexNetworking.Sync.StateSync
 
             int componentCount = _registry.Count;
             ulong currentBit = 1UL << (slot & 63);
-            for (int i = 0; i < componentCount; i++)
-                writer.WriteBool(IsSent(i, slot, currentBit, isOwner));
+            // The component mask: against a baseline, one bit when the ghost has the same components it had then (the
+            // client knows which from what it received for that tick), else the mask in full.
+            bool sameMask = baseline != null;
+            if (sameMask)
+            {
+                sameMask = CompactMasks;
+                for (int i = 0; i < componentCount && sameMask; i++)
+                    sameMask = IsSent(i, slot, currentBit, isOwner) == WasSent(baseline, i, baselineSlot, isOwner);
+                writer.WriteBool(sameMask);
+            }
+            written = baseline == null ? 0 : sameMask ? 2 : 1;
+            if (!sameMask)
+                for (int i = 0; i < componentCount; i++)
+                    writer.WriteBool(IsSent(i, slot, currentBit, isOwner));
             if (writer.Overflowed)
                 return false;
             for (int i = 0; i < componentCount; i++)
@@ -544,6 +663,17 @@ namespace CodexNetworking.Sync.StateSync
             return (_state.MembershipWords(_registry.ComponentIdAt(index))[slot >> 6] & currentBit) != 0;
         }
 
+        // The same test against the baseline's state.
+        private bool WasSent(WorldState baseline, int index, int slot, bool isOwner)
+        {
+            ReplicationFlags flags = _registry.FlagsAt(index);
+            if ((flags & (ReplicationFlags.ServerOnly | ReplicationFlags.Event)) != 0)
+                return false;
+            if ((flags & ReplicationFlags.OwnerOnly) != 0 && !isOwner)
+                return false;
+            return (baseline.MembershipWords(_registry.ComponentIdAt(index))[slot >> 6] & (1UL << (slot & 63))) != 0;
+        }
+
         /// <summary>
         /// Queues one reliable message per live entity owning an Event component (relevance applied)
         /// into the client's channel. Call once per tick per client after <see cref="BeginTick"/>.
@@ -554,7 +684,7 @@ namespace CodexNetworking.Sync.StateSync
             for (int i = 0; i < _registry.Count; i++)
             {
                 if (_registry.IsEventAt(i))
-                    sent += _registry.EventWriterAt(i)(world, i, _tick, Relevance, client, _state, channel, scratch, IdentityMapForWriter.Instance);
+                    sent += _registry.EventWriterAt(i)(world, i, _tick, Relevance, client, _state, channel, scratch, _entities);
             }
             return sent;
         }
@@ -609,19 +739,32 @@ namespace CodexNetworking.Sync.StateSync
         }
 
         /// <summary>
-        /// Server-side entity map for serializers: entity handles inside snapshots are written as the
-        /// ghost's network id, which the writer resolves from the state it is encoding.
+        /// Server-side entity map for serializers: an entity field inside a snapshot or an event is
+        /// written as the network id its entity has in the state being encoded (alive, same version,
+        /// carrying a <see cref="NetworkId"/>); anything else (a dead or reused slot, an entity that is
+        /// not a ghost) is written as absent and reads back as the null entity. Read-only over the
+        /// prepared state, so encoding lanes may share it.
         /// </summary>
-        private sealed class IdentityMapForWriter : INetEntityMap
+        private sealed class StateEntityMap : INetEntityMap
         {
-            public static readonly IdentityMapForWriter Instance = new IdentityMapForWriter();
+            private readonly SnapshotWriter _writer;
 
-            // Hand-written serializers on the server should use a GhostTable; the default blit path
-            // never calls this. Returning false writes entity fields as absent.
+            public StateEntityMap(SnapshotWriter writer) => _writer = writer;
+
             public bool TryToNet(Entity entity, out uint netId)
             {
                 netId = 0;
-                return false;
+                WorldState state = _writer._state;
+                int slot = (int)(uint)entity.Val;
+                if (state == null || slot <= 0 || slot >= state.SlotCount)
+                    return false;
+                ulong bit = 1UL << (slot & 63);
+                if ((state.AliveWords[slot >> 6] & bit) == 0 || state.Versions[slot] != (uint)((ulong)entity.Val >> 32))
+                    return false;
+                if ((state.MembershipWords(_writer._networkIdComponent)[slot >> 6] & bit) == 0)
+                    return false;
+                netId = state.Payload<NetworkId>(_writer._networkIdComponent, slot >> 6)[slot & 63].Value;
+                return netId != 0;
             }
 
             public bool TryToLocal(uint netId, out Entity entity)

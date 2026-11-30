@@ -114,6 +114,49 @@ namespace CodexECS
         }
 
         /// <summary>
+        /// Puts back the values of the state's components, and only those, on the entities that are alive both now and
+        /// in the capture with the same version: such an entity gets each listed component it had then (its captured
+        /// value) and loses each it did not have. Every other entity, the alive set, versions and every storage outside
+        /// the state are left as they are, so entities made or deleted since the capture stay made or deleted. For a
+        /// state-sync client, whose entities come and go with snapshots and whose rollback only re-predicts component
+        /// values: a full <see cref="RestoreState"/> there would delete the ghosts made since the restored tick and
+        /// bring despawned ones back with their old versions, so a handle to one could come back naming another.
+        /// No reactions run. The world must not be locked.
+        /// </summary>
+        public void RestoreValues(WorldState state)
+        {
+            if (state == null)
+                throw new ArgumentNullException(nameof(state));
+            if (!state.Captured)
+                throw new EcsException("RestoreValues: the state was never captured");
+            if (IsLocked)
+                throw new EcsException("RestoreValues: the world is locked");
+            FlushReactives();
+            int pages = Math.Min(state.PagesUsed, _pagesUsed);
+            StateArrays.EnsureLength(ref _restoreKeep, pages);
+            for (int p = 0; p < pages; p++)
+            {
+                ulong alive = Alive.Words[p] & state.AliveWordsArray[p];
+                ulong keep = 0;
+                while (alive != 0)
+                {
+                    int bit = Bits.TrailingZeros(alive);
+                    alive &= alive - 1;
+                    int id = (p << Layout.PageShift) | bit;
+                    if (Versions[id] == state.VersionsArray[id])
+                        keep |= 1UL << bit;
+                }
+                _restoreKeep[p] = keep;
+            }
+            for (int i = 0; i < state.ComponentCount; i++)
+                GetStorage(state.ComponentIdArray[i]).RestoreValues(state.StorageStates[i], _restoreKeep, pages);
+        }
+
+        internal void NoteComponentAdded(int id, int typeId) => OnComponentAdded(id, typeId);
+
+        internal void NoteComponentRemoved(int id) => _componentCounts[id]--;
+
+        /// <summary>
         /// Puts the world back into a captured state. Listed storages are restored exactly. Storages
         /// outside the state keep their components only on slots that are alive after the restore with
         /// an unchanged version; on dead or reused slots they are removed with Cleanup, without

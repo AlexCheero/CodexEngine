@@ -116,6 +116,40 @@ namespace CodexECS
 
         internal virtual void CapturePayload(StorageState state, int pages) { }
 
+        // EcsWorld.RestoreValues: on the slots of keep, membership as captured (added with the default value or removed with
+        // Cleanup, counted, without reactions), then the captured values.
+        internal void RestoreValues(StorageState state, ulong[] keep, int pages)
+        {
+            int limit = Math.Min(pages, Math.Min(Words.Length, state.Words.Length));
+            for (int p = 0; p < limit; p++)
+            {
+                ulong k = keep[p];
+                if (k == 0)
+                    continue;
+                ulong captured = state.Words[p] & k;
+                ulong current = Words[p] & k;
+                ulong remove = current & ~captured;
+                while (remove != 0)
+                {
+                    int id = (p << Layout.PageShift) | Bits.TrailingZeros(remove);
+                    remove &= remove - 1;
+                    Remove(id);
+                    World.NoteComponentRemoved(id);
+                }
+                ulong add = captured & ~current;
+                while (add != 0)
+                {
+                    int id = (p << Layout.PageShift) | Bits.TrailingZeros(add);
+                    add &= add - 1;
+                    AddDefault(id);
+                    World.NoteComponentAdded(id, TypeId);
+                }
+                RestoreSlotValues(state, p, captured);
+            }
+        }
+
+        internal virtual void RestoreSlotValues(StorageState state, int page, ulong slots) { }
+
         internal virtual void RestorePayload(StorageState state, int pages) { }
 
         // Removes (with Cleanup, without reactions) every owner whose bit is clear in keep[page];
@@ -221,8 +255,9 @@ namespace CodexECS
 
         internal override StorageState CreateState(WorldStatePool pool, int componentId) => new StorageState<T>(pool.For<T>(componentId));
 
-        // Only pages with owners are copied, each into a page buffer of its own; pages without owners give
-        // their buffer back. Payload entries of slots without the component are stale.
+        // Only pages with owners are captured, into a page buffer shared with the pool's newest capture of the
+        // page when the bytes are the same; pages without owners give their buffer back. Payload entries of
+        // slots without the component are stale.
         internal override void CapturePayload(StorageState state, int pages)
         {
 #if DEBUG && !ECS_PERF_TEST
@@ -239,7 +274,22 @@ namespace CodexECS
                 }
                 T[] segment = Segments[p >> (Layout.SegmentShift - Layout.PageShift)];
                 int offset = (p << Layout.PageShift) & Layout.SegmentMask;
-                Array.Copy(segment, offset, typed.Acquire(p), 0, 1 << Layout.PageShift);
+                typed.Capture(p, segment, offset);
+            }
+        }
+
+        internal override void RestoreSlotValues(StorageState state, int page, ulong slots)
+        {
+            if (slots == 0)
+                return;
+            T[] source = ((StorageState<T>)state).Buffers[page].Data;
+            T[] segment = Segments[page >> (Layout.SegmentShift - Layout.PageShift)];
+            int offset = (page << Layout.PageShift) & Layout.SegmentMask;
+            while (slots != 0)
+            {
+                int bit = Bits.TrailingZeros(slots);
+                slots &= slots - 1;
+                segment[offset + bit] = source[bit];
             }
         }
 
@@ -255,7 +305,7 @@ namespace CodexECS
                 if (segment == null)
                     segment = new T[Layout.SegmentSize];
                 int offset = (p << Layout.PageShift) & Layout.SegmentMask;
-                Array.Copy(typed.Buffers[p], 0, segment, offset, 1 << Layout.PageShift);
+                Array.Copy(typed.Buffers[p].Data, 0, segment, offset, 1 << Layout.PageShift);
             }
         }
 

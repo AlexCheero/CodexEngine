@@ -47,6 +47,9 @@ namespace CodexNetworking.Sync.StateSync
         /// </summary>
         public int MissingBaselines { get; private set; }
 
+        /// <summary>Despawn and hide records applied (diagnostics).</summary>
+        public long Despawns { get; private set; }
+
         /// <summary>
         /// Deltas in out-of-order snapshots (recorded, not applied) whose baseline was already
         /// forgotten: the ghost was despawned or hidden by a newer snapshot in the meantime. Normal
@@ -130,9 +133,15 @@ namespace CodexNetworking.Sync.StateSync
                         return false;
                     baselineTick = header.Tick - (int)age;
                 }
+                // The component mask, or (against a baseline) one bit saying it is the baseline's: what was received for that tick.
+                bool sameMask = false;
+                if (kind == 2 && !reader.ReadBool(out sameMask))
+                    return false;
                 for (int i = 0; i < componentCount; i++)
                 {
-                    if (!reader.ReadBool(out _mask[i]))
+                    if (sameMask)
+                        _mask[i] = _registry.HolderAt(i)(_history.Stores[i], netId, baselineTick);
+                    else if (!reader.ReadBool(out _mask[i]))
                         return false;
                 }
 
@@ -199,6 +208,7 @@ namespace CodexNetworking.Sync.StateSync
             // baselines of the deltas to come, must stay.
             if (!apply)
                 return;
+            Despawns++;
             _registry.ForgetGhost(_history, netId);
             if (map.TryGetEntity(netId, out Entity entity))
             {

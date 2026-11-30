@@ -9,6 +9,10 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Server: ticks between snapshots to each client (1 = every tick).</summary>
         public int SnapshotInterval = 1;
 
+        /// <summary>Server: bytes of ghosts a snapshot carries (a soft limit, see <see cref="SnapshotWriter.WriteSnapshot"/>);
+        /// 0 is one datagram (<see cref="Transport.NetConfig.MaxPayloadSize"/>). More is sent fragmented.</summary>
+        public int SnapshotBudget;
+
         /// <summary>Maximum encoding lanes including the caller. Above one, serializers, relevance and priority
         /// callbacks must support concurrent reads of the prepared tick. Transport callbacks stay on the caller.</summary>
         public int SnapshotEncodingLanes = 1;
@@ -55,6 +59,8 @@ namespace CodexNetworking.Sync.StateSync
         {
             if (SnapshotInterval < 1)
                 throw new ArgumentOutOfRangeException(nameof(SnapshotInterval));
+            if (SnapshotBudget < 0)
+                throw new ArgumentOutOfRangeException(nameof(SnapshotBudget));
             if (SnapshotEncodingLanes < 1)
                 throw new ArgumentOutOfRangeException(nameof(SnapshotEncodingLanes));
             if (!IsPowerOfTwo(ServerHistoryCapacity) || !IsPowerOfTwo(ClientHistoryCapacity) || !IsPowerOfTwo(InputBufferCapacity))

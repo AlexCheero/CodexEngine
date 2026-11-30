@@ -100,7 +100,7 @@ namespace CodexECS
         {
             if (!(StateFor(componentId) is StorageState<T> typed))
                 throw new EcsException($"component {componentId} is not a data component of type {typeof(T).Name}");
-            T[] buffer = (uint)page < (uint)PagesUsed ? typed.Buffers[page] : null;
+            T[] buffer = (uint)page < (uint)PagesUsed ? typed.Buffers[page]?.Data : null;
             return new ReadOnlySpan<T>(buffer ?? StorageState<T>.EmptyPage);
         }
 
@@ -228,8 +228,9 @@ namespace CodexECS
         private readonly PageFreeList<T> _free;
         private int _held;
 
-        /// <summary>One 64-slot buffer per captured page with owners; null for pages without.</summary>
-        internal T[][] Buffers = Array.Empty<T[]>();
+        /// <summary>One 64-slot buffer per captured page with owners, perhaps shared with other states of the pool (read
+        /// only); null for pages without.</summary>
+        internal SharedPage<T>[] Buffers = Array.Empty<SharedPage<T>>();
 
         internal StorageState(PageFreeList<T> free)
         {
@@ -244,24 +245,53 @@ namespace CodexECS
 
         internal override int HeldPages => _held;
 
-        /// <summary>The page's buffer, taken from the pool when it has none. Contents are stale until written.</summary>
-        internal T[] Acquire(int page)
+        /// <summary>A buffer of the page's own to write (none shared), taken from the pool. Contents are stale until written.</summary>
+        internal T[] Own(int page)
         {
-            ref T[] buffer = ref Buffers[page];
-            if (buffer == null)
+            ReleasePage(page);
+            SharedPage<T> own = _free.Rent();
+            Buffers[page] = own;
+            _held++;
+            return own.Data;
+        }
+
+        /// <summary>
+        /// Captures 64 values of world page <paramref name="page"/> from <paramref name="segment"/> at
+        /// <paramref name="offset"/>: when they are the bytes of the pool's newest capture of that page, that buffer is
+        /// shared; else a buffer of its own is filled and becomes the newest.
+        /// </summary>
+        internal void Capture(int page, T[] segment, int offset)
+        {
+            int bytes = Stride << Layout.PageShift;
+            ref SharedPage<T> slot = ref Buffers[page];
+            SharedPage<T> last = page < _free.Last.Length ? _free.Last[page] : null;
+            if (last != null && BytesOf(last.Data, bytes).SequenceEqual(BytesOf(segment, offset, bytes)))
             {
-                buffer = _free.Rent();
-                _held++;
+                if (slot == last)
+                    return;
+                last.Refs++;
+                if (slot != null)
+                    _free.Release(slot);
+                else
+                    _held++;
+                slot = last;
+                return;
             }
-            return buffer;
+            if (slot != null)
+                _free.Release(slot);
+            else
+                _held++;
+            slot = _free.Rent();
+            Array.Copy(segment, offset, slot.Data, 0, 1 << Layout.PageShift);
+            _free.Remember(page, slot);
         }
 
         internal override void ReleasePage(int page)
         {
-            ref T[] buffer = ref Buffers[page];
+            ref SharedPage<T> buffer = ref Buffers[page];
             if (buffer != null)
             {
-                _free.Return(buffer);
+                _free.Release(buffer);
                 buffer = null;
                 _held--;
             }
@@ -278,13 +308,13 @@ namespace CodexECS
         internal override void CopyPageOut(int page, Span<byte> destination)
         {
             int bytes = Stride << Layout.PageShift;
-            BytesOf(Buffers[page], bytes).CopyTo(destination.Slice(0, bytes));
+            BytesOf(Buffers[page].Data, bytes).CopyTo(destination.Slice(0, bytes));
         }
 
         internal override void CopyPageIn(int page, ReadOnlySpan<byte> source)
         {
             int bytes = Stride << Layout.PageShift;
-            source.Slice(0, bytes).CopyTo(BytesOf(Acquire(page), bytes));
+            source.Slice(0, bytes).CopyTo(BytesOf(Own(page), bytes));
         }
 
         // The raw bytes of a page buffer (T is a plain value type: captured components are unmanaged).
@@ -292,6 +322,10 @@ namespace CodexECS
             System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
                 ref System.Runtime.CompilerServices.Unsafe.As<T, byte>(
                     ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer)), bytes);
+
+        private static Span<byte> BytesOf(T[] buffer, int offset, int bytes) =>
+            System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
+                ref System.Runtime.CompilerServices.Unsafe.As<T, byte>(ref buffer[offset]), bytes);
 
         // Managed stride of T without a generic constraint: the distance between two pinned elements.
         private static int ComputeStride()

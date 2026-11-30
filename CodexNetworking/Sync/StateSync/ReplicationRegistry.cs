@@ -52,6 +52,10 @@ namespace CodexNetworking.Sync.StateSync
         /// </summary>
         public delegate bool Interpolator(EcsWorld world, int entityId, uint netId, double renderTick, object store);
 
+        /// <summary>Whether a value of the ghost's component was received (or carried) for that tick: the client's view of
+        /// which components the ghost had in a snapshot it acknowledged, the baseline of a delta's component mask.</summary>
+        public delegate bool Holder(object store, uint netId, int tick);
+
         /// <summary>Server: queues one reliable event message per entity that currently owns the Event component.</summary>
         public delegate int EventWriter(EcsWorld world, int componentIndex, int tick, IRelevance relevance, int client, WorldState state, ReliableChannel channel, byte[] scratch, INetEntityMap map);
 
@@ -92,6 +96,7 @@ namespace CodexNetworking.Sync.StateSync
             public Presence Has;
             public Carrier Carry;
             public Interpolator Interpolate;
+            public Holder Held;
             public EventWriter WriteEvents;
             public EventApplier ApplyEvent;
             public EventClearer ClearEvents;
@@ -136,6 +141,7 @@ namespace CodexNetworking.Sync.StateSync
                 Has = TypedEntry<T>.Has,
                 Carry = TypedEntry<T>.Carry,
                 Interpolate = TypedEntry<T>.Interpolate,
+                Held = TypedEntry<T>.Held,
                 WriteEvents = TypedEntry<T>.WriteEvents,
                 ApplyEvent = TypedEntry<T>.ApplyEvent,
                 ClearEvents = TypedEntry<T>.ClearEvents,
@@ -198,6 +204,7 @@ namespace CodexNetworking.Sync.StateSync
         public Presence PresenceAt(int index) => _entries[index].Has;
         public Carrier CarrierAt(int index) => _entries[index].Carry;
         public Interpolator InterpolatorAt(int index) => _entries[index].Interpolate;
+        public Holder HolderAt(int index) => _entries[index].Held;
         public EventWriter EventWriterAt(int index) => _entries[index].WriteEvents;
         public EventApplier EventApplierAt(int index) => _entries[index].ApplyEvent;
         public EventClearer EventClearerAt(int index) => _entries[index].ClearEvents;
@@ -231,28 +238,54 @@ namespace CodexNetworking.Sync.StateSync
                 public bool Used;
             }
 
+            /// <summary>A ring of <see cref="ReceivedHistoryLength"/> per row; a row per ghost that has had this component
+            /// (not per net id: ids are never reused, and most components are on few ghosts), given back on despawn.</summary>
             public Received[] Entries = Array.Empty<Received>();
+            private int[] _rowOf = Array.Empty<int>(); // by net id: row + 1, 0 for none
+            private int[] _free = Array.Empty<int>();
+            private int _freeCount, _rows;
 
             public void EnsureGhostCapacity(int netId)
             {
-                int needed = (netId + 1) * ReceivedHistoryLength;
+                if (netId >= _rowOf.Length)
+                    Array.Resize(ref _rowOf, Math.Max(netId + 1, Math.Max(256, _rowOf.Length * 2)));
+            }
+
+            /// <summary>The ghost's row, or -1 when it has none.</summary>
+            public int RowOf(uint netId) => netId < _rowOf.Length ? _rowOf[netId] - 1 : -1;
+
+            private int RowFor(uint netId)
+            {
+                EnsureGhostCapacity((int)netId);
+                int row = _rowOf[netId] - 1;
+                if (row >= 0)
+                    return row;
+                row = _freeCount > 0 ? _free[--_freeCount] : _rows++;
+                int needed = (row + 1) * ReceivedHistoryLength;
                 if (Entries.Length < needed)
-                    Array.Resize(ref Entries, Math.Max(needed, Entries.Length * 2));
+                    Array.Resize(ref Entries, Math.Max(needed, Math.Max(16 * ReceivedHistoryLength, Entries.Length * 2)));
+                for (int i = 0; i < ReceivedHistoryLength; i++)
+                    Entries[row * ReceivedHistoryLength + i].Used = false;
+                _rowOf[netId] = row + 1;
+                return row;
             }
 
             public void Forget(uint netId)
             {
-                int start = (int)netId * ReceivedHistoryLength;
-                if (start >= Entries.Length)
+                int row = RowOf(netId);
+                if (row < 0)
                     return;
                 for (int i = 0; i < ReceivedHistoryLength; i++)
-                    Entries[start + i].Used = false;
+                    Entries[row * ReceivedHistoryLength + i].Used = false;
+                _rowOf[netId] = 0;
+                if (_freeCount == _free.Length)
+                    Array.Resize(ref _free, Math.Max(16, _free.Length * 2));
+                _free[_freeCount++] = row;
             }
 
             public void Store(uint netId, int tick, in T value)
             {
-                EnsureGhostCapacity((int)netId);
-                int start = (int)netId * ReceivedHistoryLength;
+                int start = RowFor(netId) * ReceivedHistoryLength;
                 ref Received slot = ref Entries[start + (tick & (ReceivedHistoryLength - 1))];
                 slot.Tick = tick;
                 slot.Value = value;
@@ -261,10 +294,10 @@ namespace CodexNetworking.Sync.StateSync
 
             public bool TryGet(uint netId, int tick, out T value)
             {
-                int start = (int)netId * ReceivedHistoryLength;
-                if (start + ReceivedHistoryLength <= Entries.Length)
+                int row = RowOf(netId);
+                if (row >= 0)
                 {
-                    ref Received slot = ref Entries[start + (tick & (ReceivedHistoryLength - 1))];
+                    ref Received slot = ref Entries[row * ReceivedHistoryLength + (tick & (ReceivedHistoryLength - 1))];
                     if (slot.Used && slot.Tick == tick)
                     {
                         value = slot.Value;
@@ -279,17 +312,26 @@ namespace CodexNetworking.Sync.StateSync
         private static class TypedEntry<T> where T : unmanaged, IComponent
         {
             private static readonly int ComponentId = ComponentMeta<T>.Id;
+            // A tag has no payload in a captured state or the world: its presence (the ghost's mask bit) is all it sends.
+            private static readonly bool IsTag = ComponentMeta<T>.IsTag;
 
             public static object CreateStore() => new ReceivedStore<T>();
 
             public static void WriteFull(ref BitWriter writer, WorldState state, int slot, INetEntityMap map)
             {
+                if (IsTag)
+                {
+                    NetSerializer<T>.Instance.Write(ref writer, default, map);
+                    return;
+                }
                 ReadOnlySpan<T> page = state.Payload<T>(ComponentId, slot >> 6);
                 NetSerializer<T>.Instance.Write(ref writer, page[slot & 63], map);
             }
 
             public static bool WriteDelta(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, INetEntityMap map)
             {
+                if (IsTag)
+                    return false;
                 T before = baseline.Payload<T>(ComponentId, baselineSlot >> 6)[baselineSlot & 63];
                 T after = current.Payload<T>(ComponentId, slot >> 6)[slot & 63];
                 if (SameBytes(before, after))
@@ -345,12 +387,15 @@ namespace CodexNetworking.Sync.StateSync
 
             public static void ForgetGhost(object store, uint netId) => ((ReceivedStore<T>)store).Forget(netId);
 
+            public static bool Held(object store, uint netId, int tick) => ((ReceivedStore<T>)store).TryGet(netId, tick, out _);
+
             public static bool Interpolate(EcsWorld world, int entityId, uint netId, double renderTick, object store)
             {
                 var received = (ReceivedStore<T>)store;
-                int start = (int)netId * ReceivedHistoryLength;
-                if (start + ReceivedHistoryLength > received.Entries.Length)
+                int row = received.RowOf(netId);
+                if (row < 0)
                     return false;
+                int start = row * ReceivedHistoryLength;
                 // The two samples around the render time: newest at or below, oldest at or above.
                 int fromTick = int.MinValue;
                 int toTick = int.MaxValue;
@@ -422,7 +467,7 @@ namespace CodexNetworking.Sync.StateSync
                         writer.WriteUInt32(netId);
                         writer.WriteBits((uint)componentIndex, 8);
                         writer.WriteInt32(tick);
-                        NetSerializer<T>.Instance.Write(ref writer, world.Get<T>(slot), map);
+                        NetSerializer<T>.Instance.Write(ref writer, IsTag ? default : world.Get<T>(slot), map);
                         if (writer.Overflowed)
                             continue;
                         if (channel.TrySend(new ReadOnlySpan<byte>(scratch, 0, writer.Flush())))
@@ -444,6 +489,12 @@ namespace CodexNetworking.Sync.StateSync
 
             private static void Write(EcsWorld world, int entityId, in T value)
             {
+                if (IsTag)
+                {
+                    if (!world.Have<T>(entityId))
+                        world.Add(entityId, value);
+                    return;
+                }
                 if (world.Have<T>(entityId))
                     world.Get<T>(entityId) = value;
                 else

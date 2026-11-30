@@ -35,7 +35,7 @@ namespace CodexNetworking.Sync.StateSync
     /// simulation tick. Event components added during a tick are delivered reliably once and
     /// removed from the server world at the start of the next tick.
     /// </summary>
-    public sealed class StateSyncServer<TInput> : NetListener, IDisposable where TInput : unmanaged
+    public sealed class StateSyncServer<TInput> : NetListener, IGhostIdGate, IDisposable where TInput : unmanaged
     {
         private sealed class StepAdapter : ISimulationStep
         {
@@ -56,6 +56,7 @@ namespace CodexNetworking.Sync.StateSync
         private readonly TInput[] _frame;
         private readonly sbyte[] _lead;
         private readonly byte[] _scratch;
+        private readonly int _maxMessage;
         private readonly byte[] _eventScratch;
         private readonly SnapshotPacket[] _packets;
         private readonly int[] _recipients;
@@ -114,6 +115,7 @@ namespace CodexNetworking.Sync.StateSync
             _frame = new TInput[netConfig.MaxClients];
             _lead = new sbyte[netConfig.MaxClients];
             _scratch = new byte[netConfig.MaxPayloadSize];
+            _maxMessage = netConfig.MaxMessageSize;
             _eventScratch = new byte[config.EventChannel.MaxMessageSize];
             _packets = new SnapshotPacket[netConfig.MaxClients];
             _recipients = new int[netConfig.MaxClients];
@@ -175,7 +177,8 @@ namespace CodexNetworking.Sync.StateSync
             if (!_loop.History.TryGet(_loop.Tick, out WorldState state))
                 return;
             _writer.BeginTick(state, _loop.Tick);
-            int congestedBudget = Math.Max(64, (int)(_scratch.Length * _config.CongestedBudgetFraction));
+            int budget = _config.SnapshotBudget > 0 ? Math.Min(_config.SnapshotBudget, _maxMessage) : _scratch.Length;
+            int congestedBudget = Math.Max(64, (int)(budget * _config.CongestedBudgetFraction));
             _recipientCount = 0;
             for (int client = 0; client < _connected.Length; client++)
             {
@@ -184,8 +187,9 @@ namespace CodexNetworking.Sync.StateSync
                 // A congested link gets a smaller packet; the priority accumulator spreads the rest over later ticks.
                 _recipients[_recipientCount++] = client;
                 ref SnapshotPacket packet = ref _packets[client];
-                packet.Data ??= new byte[_scratch.Length];
-                packet.Budget = (_host.IsCongested(client) ? congestedBudget : _scratch.Length) - 1;
+                // (room for a fragmented packet: a ghost larger than the budget goes alone, see SnapshotWriter.WriteSnapshot)
+                packet.Data ??= new byte[_maxMessage];
+                packet.Budget = (_host.IsCongested(client) ? congestedBudget : budget) - 1;
             }
             _laneCount = Math.Min(_recipientCount, _lanes.Length);
             if (_laneCount == 0)
@@ -243,7 +247,7 @@ namespace CodexNetworking.Sync.StateSync
                 int client = _recipients[index];
                 ref SnapshotPacket packet = ref _packets[client];
                 packet.Data[0] = StateSyncPacket.Primary;
-                packet.Size = _writer.WriteSnapshot(client, _loop.History, _lead[client], new Span<byte>(packet.Data, 1, packet.Budget));
+                packet.Size = _writer.WriteSnapshot(client, _loop.History, _lead[client], new Span<byte>(packet.Data, 1, packet.Data.Length - 1), packet.Budget);
             }
         }
 
@@ -317,6 +321,17 @@ namespace CodexNetworking.Sync.StateSync
         {
             _writer.OnPacketLost(connection, sequence);
             _events[connection].OnPacketLost(sequence);
+        }
+
+        /// <summary>A released ghost id may be handed out again: every connected client has forgotten it (<see cref="SnapshotWriter.HasForgotten"/>).</summary>
+        public bool CanReuse(uint netId)
+        {
+            for (int client = 0; client < _connected.Length; client++)
+            {
+                if (_connected[client] && !_writer.HasForgotten(client, netId))
+                    return false;
+            }
+            return true;
         }
 
         public void Dispose() => _host.Dispose();

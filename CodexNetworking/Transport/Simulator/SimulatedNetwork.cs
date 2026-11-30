@@ -28,7 +28,7 @@ namespace CodexNetworking.Transport.Simulator
         private readonly int[] _due;
         private readonly List<SimulatedSocket> _sockets = new List<SimulatedSocket>();
         private readonly XorShiftRandom _random;
-        private readonly Comparison<int> _byDeliveryTime;
+
         private readonly int _maxDatagramSize;
         private int _freeCount;
         private int _inFlightCount;
@@ -44,7 +44,7 @@ namespace CodexNetworking.Transport.Simulator
             _free = new int[capacity];
             _inFlight = new int[capacity];
             _due = new int[capacity];
-            _byDeliveryTime = CompareDelivery;
+
             for (int i = 0; i < capacity; i++)
             {
                 _packets[i].Data = new byte[maxDatagramSize];
@@ -91,7 +91,19 @@ namespace CodexNetworking.Transport.Simulator
             if (dueCount == 0)
                 return;
             // Jitter makes later sends due earlier; sort so the receiver sees real reordering.
-            Array.Sort(_due, 0, dueCount, Comparer<int>.Create(_byDeliveryTime));
+            // Insertion sort by delivery time then serial: few are due at once, and Array.Sort with a comparer makes a
+            // delegate on every call.
+            for (int i = 1; i < dueCount; i++)
+            {
+                int item = _due[i];
+                int j = i - 1;
+                while (j >= 0 && CompareDelivery(_due[j], item) > 0)
+                {
+                    _due[j + 1] = _due[j];
+                    j--;
+                }
+                _due[j + 1] = item;
+            }
             for (int k = 0; k < dueCount; k++)
                 Deliver(_due[k]);
         }
