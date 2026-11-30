@@ -10,7 +10,8 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 | `Rendering` | FNA static and skinned mesh rendering, GPU assets, shader sources and FXC compilation |
 | `Godot` | Editor-authored presets and components, content baking and integration with the consuming Godot project |
 | `ThirdParty` | FNA framework sources and native libraries, plus BRUTAL notices and attribution |
-| `Tools` | Installation and configuration of the pinned Godot .NET and .NET SDK toolchain |
+| `Ui` | Screens authored in the Gum tool, drawn by Gum's FNA runtime: host, screen lookups, a standalone preview |
+| `Tools` | Installation and configuration of the pinned Godot .NET and .NET SDK toolchain, and of the pinned Gum tool |
 
 The runtime consumes the Ahwoo BRUTAL Jolt package pinned in `Runtime/CodexEngine.Runtime.csproj`. The ECS and networking directories track their upstream repositories, [Codex ECS](https://github.com/AlexCheero/ECS) and [CodexNetworking](https://github.com/AlexCheero/CodexNetworking).
 
@@ -56,6 +57,20 @@ On Windows x64, build the engine with `dotnet build CodexEngine.sln -c Release` 
 
 `IndirectLightBake.Write` bakes visible skylight and one diffuse bounce from textured static scene geometry. Supply the same sun direction and colours as the player, and the horizontal bounds where moving objects need probes. The resulting `.brgi` contains a world-space colour mesh and six directional irradiance values per probe. Load it with `BakedSceneLight.Read`. Use `StaticMeshRenderer.CreateBatch(light)` to draw the refined surface with vertex irradiance in `COLOR1`, and keep the original scene mesh for shadow casters. For moving objects, create `IrradianceProbes`, call `Bind(material)` and sample `ProbeIrradiance(worldPosition, unitNormal)` from `Rendering/Shaders/IrradianceProbes.hlsl`. It reserves pixel sampler 2 unless the effect defines `PROBE_SAMPLER` before the include. `IrradianceProbes.Read` loads light probes baked at arbitrary points from a `.lightprobes` file and resamples them onto a grid.
 
+
+## UI
+
+`Ui/CodexEngine.Ui.csproj` (namespace `CodexEngine.Ui`) wraps Gum's FNA runtime, built from the source in `ThirdParty/Gum/src` (a pinned release with the engine's changes, listed in `ThirdParty/Gum/ORIGIN.md`). A game adds a project reference to it from its presentation project only, keeps its Gum project (`.gumx` and the tool's files, fonts baked into `FontCache/`) in its content, and lays screens out in the Gum tool: `Tools/EditUi.ps1 -Project <file.gumx> -ToolDirectory <dir>` fetches the pinned release into the tool folder (checked by SHA256) and opens the project. Gum's `gumcli` in that folder needs a .NET 10 runtime (`DOTNET_ROOT`). Licences of Gum and what it brings in are in `ThirdParty/Gum/Notices` and ship to `Content/Licenses`.
+
+`UiHost` owns Gum for the process (one per process; a second Gum `Initialize` throws). It loads the project, keeps the canvas `DesignHeight` units high (1080 by default; `Zoom` is backbuffer pixels per unit, clamped to `MinZoom`..`MaxZoom`, so a wide screen gets a wider canvas and screens anchor to edges), and with `HotReload` watches the project and shows every screen again after a change (`Reloaded`, and each `UiScreen.Rebound`, tell presenters to fetch their references again). `Show(name, modal)` shows a screen; a modal one takes all input and focuses its first control. `InputEnabled = false` makes the UI react to no mouse, key or pad (set it from the window's focus; Gum itself ignores input while the window is not active). `PointerOverUi`, `HasModal` and `KeyboardCaptured` tell the game what the UI is using. `SimulateMouse`, `SimulateKeys` and `SimulatePad` stand in for the devices, for previews and checks.
+
+A frame: draw the scene and post-processing, then on the backbuffer what sits under the UI (a minimap into its `UiRegion`), `UiHost.Draw()`, then what sits over it (a crosshair). `Update` runs once a frame after the game read its own input. `Draw` puts back the blend, depth-stencil and rasterizer states, sampler 0 and the scissor rectangle that Gum changes.
+
+`UiScreen.Visual<T>(path)` and `Control<T>(path)` find an element by dotted path (into components) and cache it; `Region(path)` gives a placeholder's pixel rectangle for content the game draws itself.
+
+`UiPreview.Run(UiPreview.Parse(args, options, demo))` is a window with only the UI, for checking a screen without the game: `--ui Screen [--size WxH] [--background r,g,b | picture.png] [--set Path.Property=value] [--demo name] [--modal] [--project file] [--markers] [--capture out.png --capture-at N [--watch]] [--frames N --alloc] [--input script]`. A game's `UiDemo` fills a screen with canned values (`--demo`) and draws its code-drawn parts. `--alloc` prints the bytes a frame allocates in the demo and in Gum and Gum's Update and Draw time; `--input "40:key:Tab;80:pad:A;120:click:Element;150:deaf"` scripts input and prints focus and pointer changes. No audio device is opened.
+
+On FNA Gum draws containers, sprites, nine-slices, text and filled or stroked rectangles; rounded corners, gradients, drop shadows, circles and polygons are not drawn, so plates are nine-slice textures. Fonts are bitmap fonts baked before the game runs (`gumcli fonts`). Setting a `RectangleRuntime.FillColor` allocates; a sprite's or text's `Color` does not, so colours that change every frame go there. With those changes Gum allocates nothing a frame, with or without a focused control; the released package allocated about 330 bytes a frame in its input pass.
 
 ## Pipelines and jobs
 

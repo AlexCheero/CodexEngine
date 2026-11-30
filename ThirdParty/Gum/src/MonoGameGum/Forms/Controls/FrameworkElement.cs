@@ -1,0 +1,2859 @@
+using Gum.Wireframe;
+
+
+using RenderingLibrary.Graphics;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading.Tasks;
+using ToolsUtilities;
+using System.Threading;
+using Gum.DataTypes.Variables;
+
+
+
+
+#if FRB
+using Keys = Microsoft.Xna.Framework.Input.Keys;
+using Microsoft.Xna.Framework.Input;
+using static FlatRedBall.Input.Xbox360GamePad;
+using FlatRedBall.Forms.GumExtensions;
+using FlatRedBall.Forms.Input;
+using FlatRedBall.Forms.Data;
+using FlatRedBall.Gui;
+using FlatRedBall.Input;
+using FlatRedBall.Instructions;
+using InteractiveGue = global::Gum.Wireframe.GraphicalUiElement;
+using BindableGue = global::Gum.Wireframe.GraphicalUiElement;
+using Buttons = FlatRedBall.Input.Xbox360GamePad.Button;
+using GamepadButton = FlatRedBall.Input.Xbox360GamePad.Button;
+// Duck-typed alias (same trick as GamepadButton/Buttons above) so gamepad-handling method
+// bodies can be written once instead of duplicated per platform under #if FRB.
+using GamePadForNavigation = FlatRedBall.Input.Xbox360GamePad;
+using RepositionDirections = FlatRedBall.Math.Geometry.RepositionDirections;
+namespace FlatRedBall.Forms.Controls;
+#else
+// Non-FRB branch. These Forms control files compile exactly once — into GumCommon
+// (net8.0), which defines none of XNALIKE/RAYLIB/SOKOL/SKIA. Every runtime
+// (MonoGame/KNI/FNA/Raylib/Sokol) compile-Removes them and consumes them from that
+// GumCommon reference, so the former per-platform #elif branches were dead code and
+// were removed; only FRB compiles these files separately and keeps its own branch above.
+// The Forms abstraction lives in Gum.Input / Gum.Forms.Input.
+using Gum.Input;
+using Keys = Gum.Forms.Input.Keys;
+using GamePadForNavigation = Gum.Input.IGamePad;
+#endif
+
+
+#if !FRB
+using Gum.Forms.Data;
+namespace Gum.Forms.Controls;
+#endif
+
+#region Enums
+
+public enum TabDirection
+{
+    Up,
+    Down
+}
+
+public enum TabbingFocusBehavior
+{
+    FocusableIfInputReceiver,
+    SkipOnTab
+}
+
+
+public enum SizeMode
+{
+    Fixed,
+    Auto
+}
+
+#if !FRB
+/// <summary>
+/// How gamepad D-pad/stick input navigates focus among a <see cref="FrameworkElement"/>'s
+/// focusable descendants. See <see cref="FrameworkElement.GamepadNavigationMode"/>.
+/// </summary>
+public enum GamepadNavigationMode
+{
+    /// <summary>Index-based navigation (<see cref="FrameworkElement.HandleTab(TabDirection, FrameworkElement?, bool)"/>) — the default.</summary>
+    TabOrder,
+    /// <summary>On-screen-position-based navigation (<see cref="Gum.Forms.SpatialNavigationService"/>).</summary>
+    Spatial
+}
+#endif
+
+#endregion
+
+#region Events
+
+#if !FRB
+public class KeyEventArgs : EventArgs
+{
+    public Keys Key { get; set; }
+}
+#endif
+
+public delegate void KeyEventHandler(object? sender, KeyEventArgs e);
+
+#endregion
+
+
+
+/// <remarks>
+/// The type annotation makes the trimmer keep the public properties of every derived control.
+/// Binding, behavior-driven property application, and <see cref="RegisterRuntimeProperty(string)"/>
+/// all resolve those properties by name through reflection.
+/// </remarks>
+[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
+public class FrameworkElement : INotifyPropertyChanged
+{
+    #region Fields/Properties
+
+
+#if FRB
+    public static Cursor MainCursor => GuiManager.Cursor;
+
+    public static FlatRedBall.Input.Keyboard MainKeyboard => FlatRedBall.Input.Keyboard.Main;
+
+    public static List<Xbox360GamePad> GamePadsForUiControl => GuiManager.GamePadsForUiControl;
+#else
+    // The static members below are facades over the current GumContext (#6066): the context that adopted
+    // the process statics uses the fields, every other service uses its own.
+    // The process-wide slots (the first service adopts them), internal so a service can read its own.
+    internal static ICursor _mainCursor = null!;
+
+    public static ICursor MainCursor
+    {
+        get { GumContext? own = GumContext.Own; return own != null ? own.MainCursor! : _mainCursor; }
+        set { GumContext? own = GumContext.Own; if (own != null) { own.MainCursor = value; } else { _mainCursor = value; } }
+    }
+
+    internal static IInputReceiverKeyboard _mainKeyboard = null!;
+
+    public static IInputReceiverKeyboard MainKeyboard
+    {
+        get { GumContext? own = GumContext.Own; return own != null ? own.MainKeyboard! : _mainKeyboard; }
+        set { GumContext? own = GumContext.Own; if (own != null) { own.MainKeyboard = value; } else { _mainKeyboard = value; } }
+    }
+
+#if !FRB
+    public Cursors? CustomCursor { get; set; }
+#endif
+
+    static readonly List<IGamePad> _gamePadsForUiControl = new List<IGamePad>();
+
+    public static List<IGamePad> GamePadsForUiControl => GumContext.Own?.GamePadsForUiControl ?? _gamePadsForUiControl;
+
+#if !FRB
+
+    static readonly List<IInputReceiverKeyboard> _keyboardsForUiControl = new ();
+
+    public static List<IInputReceiverKeyboard> KeyboardsForUiControl => GumContext.Own?.KeyboardsForUiControl ?? _keyboardsForUiControl;
+
+#endif
+
+#endif
+
+#if !FRB
+    // March 15, 2025 - should these be a part of FrameworkElement?
+    // Or instead should they be moved to GumService
+
+    /// <summary>
+    /// Container used to hold popups such as the ListBox which appears when clicking on a combo box.
+    /// </summary>
+    public static InteractiveGue PopupRoot
+    {
+        get { GumContext? own = GumContext.Own; return own != null ? own.PopupRoot! : _popupRoot; }
+        set { GumContext? own = GumContext.Own; if (own != null) { own.PopupRoot = value; } else { _popupRoot = value; } }
+    }
+
+    internal static InteractiveGue _popupRoot = null!;
+
+    /// <summary>
+    /// Container used to hold modal objects. If any object is added to this container, then all other
+    /// UI does not receive events.
+    /// </summary>
+    public static InteractiveGue ModalRoot
+    {
+        get { GumContext? own = GumContext.Own; return own != null ? own.ModalRoot! : _modalRoot; }
+        set { GumContext? own = GumContext.Own; if (own != null) { own.ModalRoot = value; } else { _modalRoot = value; } }
+    }
+
+    internal static InteractiveGue _modalRoot = null!;
+
+    /// <summary>
+    /// Additional popup/modal root pairs, beyond the global <see cref="PopupRoot"/>/<see cref="ModalRoot"/>,
+    /// that should receive the same automatic z-order raising, canvas sizing, and modal-exclusivity
+    /// handling that FormsUtilities.Update gives the global roots. A host that resolves custom roots via
+    /// <see cref="GraphicalUiElement.ResolvePopupRoots"/> (for example, one root pair per camera/viewport)
+    /// should register that pair here to opt into this behavior.
+    /// Registering a pair here forces its size to the full canvas every frame (matching the global roots),
+    /// which is undesirable for a root that should instead track a specific camera/viewport. A host with
+    /// that requirement should not register the pair here, and should instead manage its root's z-order
+    /// and sizing itself while still adding its content to the list of roots passed into Update.
+    /// </summary>
+    public static List<(InteractiveGue popupRoot, InteractiveGue modalRoot)> AdditionalPopupRootPairs { get; } = new();
+
+#endif
+
+    protected bool isFocused;
+    protected double timeFocused;
+
+    /// <summary>
+    /// Whether this element can take focus while <see cref="IsEnabled"/> is false. Defaults to false.
+    /// When true, setting <see cref="IsFocused"/> from code, tab order, and gamepad and keyboard
+    /// spatial navigation all include this element, and it shows its DisabledFocused state. It still
+    /// ignores confirm and other input, and a disabled parent container still keeps it out of
+    /// navigation.
+    /// </summary>
+    public bool AllowFocusWhenDisabled { get; set; }
+
+    /// <summary>
+    /// Whether this element has input focus. If true, the element shows its focused
+    /// state and receives input from keyboards and gamepads.
+    /// </summary>
+    public virtual bool IsFocused
+    {
+        get { return isFocused; }
+        set
+        {
+            // A control that is not visible, itself or through an ancestor, refuses focus (#6956).
+            if (value && !isFocused && Visual?.AbsoluteVisible == false)
+            {
+                return;
+            }
+
+            if (value != isFocused)
+            {
+                isFocused = value && (IsEnabled || AllowFocusWhenDisabled);
+
+#if !FRB
+                if (isFocused) { WatchVisibilityWhileFocused(); } else { StopWatchingVisibility(); }
+#endif
+
+                if (isFocused && this is IInputReceiver inputReceiver)
+                {
+                    InteractiveGue.CurrentInputReceiver = inputReceiver;
+                }
+
+                UpdateState();
+
+                PushValueToViewModel();
+
+                if (isFocused)
+                {
+                    timeFocused = InteractiveGue.CurrentGameTime;
+                    GotFocus?.Invoke(this, EventArgs.Empty);
+#if !FRB
+                    ScrollAncestorViewersToShowThis();
+#endif
+                }
+                else
+                {
+                    LostFocus?.Invoke(this, EventArgs.Empty);
+
+                    if (this is IInputReceiver inputReceiver2 && InteractiveGue.CurrentInputReceiver == inputReceiver2)
+                    {
+                        InteractiveGue.CurrentInputReceiver = null;
+                    }
+                }
+            }
+            // this resolves possible stale states:
+            else
+            {
+                if (isFocused && this is IInputReceiver inputReceiver)
+                {
+                    InteractiveGue.CurrentInputReceiver = inputReceiver;
+                }
+            }
+
+        }
+    }
+
+#if !FRB
+    // Focus moved by gamepad, keyboard, tab or code scrolls each ScrollViewer holding this element,
+    // innermost first. Focus the mouse itself caused does not: while the cursor is pushing, holding or
+    // clicking, an element the cursor is over (this one, or related to it by its visuals) is already
+    // under the cursor. Code or Tab focusing some other element during a click still scrolls (#6939).
+    void ScrollAncestorViewersToShowThis()
+    {
+        // A render-only host has no cursor (#5406), so nothing is mouse-caused.
+        ICursor? cursor = MainCursor;
+        if (cursor != null && (cursor.PrimaryPush || cursor.PrimaryDown || cursor.PrimaryClick) && IsCursorOverThisOrRelated(cursor))
+        {
+            return;
+        }
+
+        for (GraphicalUiElement? current = Visual.Parent; current != null; current = current.Parent)
+        {
+            if (current is InteractiveGue { FormsControlAsObject: ScrollViewer viewer } && viewer != this)
+            {
+                viewer.ScrollDescendantIntoView(Visual);
+            }
+        }
+    }
+
+    bool IsCursorOverThisOrRelated(ICursor cursor)
+    {
+        GraphicalUiElement? target = cursor.WindowPushed ?? cursor.VisualOver;
+        if (target == null)
+        {
+            return false;
+        }
+        for (GraphicalUiElement? current = target; current != null; current = current.Parent)
+        {
+            if (current == Visual) return true;
+        }
+        for (GraphicalUiElement? current = Visual; current != null; current = current.Parent)
+        {
+            if (current == target) return true;
+        }
+        return false;
+    }
+#endif
+
+#if !FRB
+    // A focused control that becomes hidden, itself or through any ancestor, loses focus like one removed
+    // from a root (#6934). Event based: while focused, the Visual and each ancestor are listened to for
+    // visibility and parent changes, so nothing runs per frame.
+    List<GraphicalUiElement>? _visibilityWatched;
+
+    void WatchVisibilityWhileFocused()
+    {
+        StopWatchingVisibility();
+        _visibilityWatched ??= new List<GraphicalUiElement>();
+        GraphicalUiElement? current = Visual;
+        while (current != null)
+        {
+            current.VisibleChanged += HandleFocusedVisibilityChanged;
+            current.ParentChanged += HandleFocusedParentChanged;
+            _visibilityWatched.Add(current);
+            current = current.Parent;
+        }
+    }
+
+    void StopWatchingVisibility()
+    {
+        if (_visibilityWatched == null) return;
+        for (int i = 0; i < _visibilityWatched.Count; i++)
+        {
+            _visibilityWatched[i].VisibleChanged -= HandleFocusedVisibilityChanged;
+            _visibilityWatched[i].ParentChanged -= HandleFocusedParentChanged;
+        }
+        _visibilityWatched.Clear();
+    }
+
+    void HandleFocusedVisibilityChanged(object? sender, EventArgs args)
+    {
+        if (isFocused && Visual?.AbsoluteVisible == false)
+        {
+            IsFocused = false;
+        }
+    }
+
+    void HandleFocusedParentChanged(object? sender, GraphicalUiElement.ParentChangedEventArgs args)
+    {
+        if (!isFocused) return;
+        if (Visual?.AbsoluteVisible == false)
+        {
+            IsFocused = false;
+        }
+        else
+        {
+            // Moved to another parent: the ancestors to listen to changed.
+            WatchVisibilityWhileFocused();
+        }
+    }
+#endif
+
+    [Obsolete] 
+    protected Dictionary<string, string> vmPropsToUiProps = null!;
+
+    internal PropertyRegistry PropertyRegistry { get; }
+
+    public object? BindingContext
+    {
+        get => Visual?.BindingContext;
+        [RequiresUnreferencedCode(
+            "Assigning a new BindingContext re-resolves every existing binding's VM member by name on " +
+            "the new context's type. Those members may be removed under PublishTrimmed if nothing else " +
+            "in the app references them.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2112",
+            Justification = "The DynamicallyAccessedMembers annotation on FrameworkElement preserves " +
+                "this setter without calling it. The trim risk is surfaced at the caller instead.")]
+        set
+        {
+            if (Visual != null)
+            {
+                Visual.BindingContext = value;
+            }
+        }
+    }
+
+    public event EventHandler<BindingContextChangedEventArgs>? BindingContextChanged;
+    internal event EventHandler<BindingContextChangedEventArgs>? InheritedBindingContextChanged;
+
+    /// <summary>
+    /// The height in pixels. This is a calculated value considering HeightUnits and Height.
+    /// </summary>
+    public float ActualHeight => Visual.AbsoluteHeight;
+    /// <summary>
+    /// The width in pixels. This is a calculated value considering WidthUnits and Width;
+    /// </summary>
+    public float ActualWidth => Visual.AbsoluteWidth;
+
+    /// <summary>
+    /// Returns the left of this element in absolute (screen) coordinates
+    /// </summary>
+    public float AbsoluteLeft => Visual.AbsoluteLeft;
+    /// <summary>
+    /// Returns the top of this element in absolute (screen) coordinates
+    /// </summary>
+    public float AbsoluteTop => Visual.AbsoluteTop;
+
+
+#if FRB
+    /// <summary>
+    /// The X position of the left side of the element in pixels.
+    /// </summary>
+    [Obsolete("Use AbsoluteLeft")]
+    public float ActualX => Visual.GetLeft();
+
+    /// <summary>
+    /// The Y position of the top of the element in pixels (positive Y is down).
+    /// </summary>
+    [Obsolete("Use AbsoluteTop")]
+    public float ActualY => Visual.GetTop();
+#endif
+
+    public float X
+    {
+        get => Visual.X; 
+        set => Visual.X = value;
+    }
+
+    public global::Gum.Converters.GeneralUnitType XUnits
+    {
+        get => Visual.XUnits;
+        set => Visual.XUnits = value;
+    }
+
+    public float Y
+    {
+        get => Visual.Y;
+        set => Visual.Y = value;
+    }
+
+    public global::Gum.Converters.GeneralUnitType YUnits
+    {
+        get => Visual.YUnits;
+        set => Visual.YUnits = value;
+    }
+
+    public HorizontalAlignment XOrigin
+    {
+        get => Visual.XOrigin;
+        set => Visual.XOrigin = value;
+    }
+
+    public VerticalAlignment YOrigin
+    {
+        get => Visual.YOrigin;
+        set => Visual.YOrigin = value;
+    }
+
+
+    public float Height
+    {
+        get => Visual.Height;
+        set
+        {
+#if FULL_DIAGNOSTICS
+            if (float.IsNaN(value))
+            {
+                throw new Exception("NaN value not supported for FrameworkElement Height");
+            }
+            if (float.IsPositiveInfinity(value) || float.IsNegativeInfinity(value))
+            {
+                throw new Exception();
+            }
+#endif
+            Visual.Height = value;
+        }
+    }
+    public global::Gum.DataTypes.DimensionUnitType HeightUnits
+    {
+        get => Visual.HeightUnits;
+        set => Visual.HeightUnits = value;
+    }
+
+    public float? MinHeight
+    {
+        get => Visual.MinHeight;
+        set => Visual.MinHeight = value;
+    }
+
+    public float? MaxHeight
+    {
+        get => Visual.MaxHeight;
+        set => Visual.MaxHeight = value;
+    }
+
+    public float Width
+    {
+        get => Visual.Width;
+        set
+        {
+#if FULL_DIAGNOSTICS
+            if (float.IsNaN(value))
+            {
+                throw new Exception("NaN value not supported for FrameworkElement Width");
+            }
+            if (float.IsPositiveInfinity(value) || float.IsNegativeInfinity(value))
+            {
+                throw new Exception();
+            }
+            if (Visual == null)
+            {
+                throw new NullReferenceException($"Cannot set Width because Visual hasn't yet been set on this {GetType()}");
+            }
+#endif
+            Visual.Width = value;
+        }
+    }
+
+    public global::Gum.DataTypes.DimensionUnitType WidthUnits
+    {
+        get => Visual.WidthUnits;
+        set => Visual.WidthUnits = value;
+    }
+
+    public float? MinWidth
+    {
+        get => Visual.MinWidth;
+        set => Visual.MinWidth = value;
+    }
+
+    public float? MaxWidth
+    {
+        get => Visual.MaxWidth;
+        set => Visual.MaxWidth = value;
+    }
+
+    /// <inheritdoc cref="Gum.Wireframe.GraphicalUiElement.Anchor(Gum.Wireframe.Anchor)" />
+    public void Anchor(Anchor anchor) => Visual.Anchor(anchor);
+    public void Dock(Dock dock) => Visual.Dock(dock);
+
+    bool isEnabled = true;
+    /// <summary>
+    /// Whether the element is enabled or not. When disabled, the element does
+    /// not respond to user input, and displays a disabled state.
+    /// </summary>
+
+    public virtual bool IsEnabled
+    {
+        get => isEnabled;
+        set
+        {
+            if (isEnabled != value)
+            {
+                if (value == false && IsFocused)
+                {
+                    // If we disabled this, then unfocus it, and select next tab
+                    //this.HandleTab(TabDirection.Down, this);
+                    // Update 10/2/2020
+                    // Actually this is causing
+                    // some annoying behavior. If
+                    // a button is used to buy items
+                    // which can be bought multiple times,
+                    // the button may become disabled after
+                    // the user has no more money, automatically
+                    // focusing on the next button which may result
+                    // in unintended actions.
+                }
+                isEnabled = value;
+                Visual.IsEnabled = value;
+
+                UpdateState();
+            }
+        }
+    }
+
+    public bool IsVisible
+    {
+        get { return Visual.Visible; }
+        set { Visual.Visible = value; }
+    }
+
+    public string? Name
+    {
+        get { return Visual.Name; }
+        set { Visual.Name = value; }
+    }
+
+    private object? _toolTip;
+    /// <summary>
+    /// The tooltip content to display when the cursor hovers this element. Mirrors WPF's
+    /// <c>FrameworkElement.ToolTip</c>. In v1 only <see cref="string"/> content is supported;
+    /// other types throw <see cref="NotSupportedException"/>. Setting a non-null value materializes
+    /// a <see cref="Tooltip"/> instance (using <see cref="DefaultFormsTemplates"/>) and registers it
+    /// with <see cref="ToolTipService"/>. Setting to null removes the tooltip.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Thrown when a non-null, non-string value is assigned.</exception>
+    public object? ToolTip
+    {
+        get => _toolTip;
+        set
+        {
+            if (value != null && value is not string && value is not Tooltip)
+            {
+                throw new NotSupportedException(
+                    $"FrameworkElement.ToolTip currently supports only string (or Tooltip) values. " +
+                    $"Got {value.GetType().FullName}. Non-string content is reserved for a future release.");
+            }
+
+            _toolTip = value;
+
+            if (value == null)
+            {
+                ToolTipService.RegisterTooltip(this, null);
+                return;
+            }
+
+            Tooltip tooltip;
+            if (value is Tooltip existing)
+            {
+                tooltip = existing;
+            }
+            else
+            {
+                tooltip = new Tooltip();
+                tooltip.Content = value;
+            }
+
+            ToolTipService.RegisterTooltip(this, tooltip);
+        }
+    }
+
+    /// <summary>
+    /// Raised just before the tooltip associated with this element opens. WPF parity with
+    /// <c>FrameworkElement.ToolTipOpening</c>.
+    /// </summary>
+    public event EventHandler? ToolTipOpening;
+
+    /// <summary>
+    /// Raised just before the tooltip associated with this element closes. WPF parity with
+    /// <c>FrameworkElement.ToolTipClosing</c>.
+    /// </summary>
+    public event EventHandler? ToolTipClosing;
+
+    internal void RaiseToolTipOpening() => ToolTipOpening?.Invoke(this, EventArgs.Empty);
+    internal void RaiseToolTipClosing() => ToolTipClosing?.Invoke(this, EventArgs.Empty);
+
+    public FrameworkElement? ParentFrameworkElement
+    {
+        get
+        {
+            var parent = this.Visual.Parent;
+
+            while (parent is InteractiveGue parentGue)
+            {
+                var parentForms = parentGue.FormsControlAsObject as FrameworkElement;
+
+                if (parentForms != null)
+                {
+                    return parentForms;
+                }
+                else
+                {
+                    parent = parent.Parent;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    InteractiveGue? visual;
+    /// <summary>
+    /// The Gum visual which renders and receives input for this control. Every working control has one;
+    /// it is assigned to null only when the control is being detached from its visual.
+    /// </summary>
+    [AllowNull]
+    public InteractiveGue Visual
+    {
+        get => visual!;
+        set
+        {
+#if FULL_DIAGNOSTICS
+            // allow the visual to be un-assigned if it was assigned before, like if a forms control is getting removed.
+            if (value == null && visual == null)
+            {
+                throw new ArgumentNullException("Visual cannot be assigned to null");
+            }
+#endif
+            InteractiveGue? oldVisual = visual;
+            if (visual != value)
+            {
+#if FULL_DIAGNOSTICS
+                if (value?.FormsControlAsObject != null)
+                {
+                    var message =
+                        $"Cannot set the {this.GetType().Name}'s Visual to {value.Name} because the assigned Visual is already the Visual for another framework element of type {value.FormsControlAsObject}";
+                    throw new InvalidOperationException(message);
+                }
+
+#endif
+
+
+                if (visual != null)
+                {
+                    // unsubscribe:
+                    visual.BindingContextChanged -= OnVisualBindingContextChanged;
+                    visual.InheritedBindingContextChanged -= OnVisualInheritedBindingContextChanged;
+                    visual.EnabledChange -= HandleEnabledChanged;
+                    visual.ParentChanged -= HandleParentChanged;
+#if !FRB
+                    StopWatchingVisibility();
+#endif
+                    ReactToVisualRemoved();
+
+                    // The detached Visual no longer belongs to this control, so it can be assigned again later.
+                    if (ReferenceEquals(visual.FormsControlAsObject, this))
+                    {
+                        visual.FormsControlAsObject = null;
+                    }
+                }
+
+
+                visual = value;
+
+                if (visual != null)
+                {
+
+                    if(visual is InteractiveGue newVisualInteractiveGue)
+                    {
+                        newVisualInteractiveGue.FormsControlAsObject = this;
+                    }
+
+                    // Before the handlers below subscribe, so the carry is not seen as a context change.
+                    if (oldVisual != null)
+                    {
+                        CarryExplicitBindingContext(oldVisual, visual);
+                    }
+
+                    visual.BindingContextChanged += OnVisualBindingContextChanged;
+                    visual.InheritedBindingContextChanged += OnVisualInheritedBindingContextChanged;
+                    visual.EnabledChange += HandleEnabledChanged;
+                    visual.ParentChanged += HandleParentChanged;
+#if !FRB
+                    if (isFocused) { WatchVisibilityWhileFocused(); }
+#endif
+
+                    // A disabled control stays disabled when its visual is replaced. Only disable
+                    // here: an enabled control must not override a visual authored as disabled.
+                    if (!isEnabled)
+                    {
+                        visual.IsEnabled = false;
+                    }
+                }
+
+                if (oldVisual?.BindingContext != value?.BindingContext)
+                {
+                    OnVisualBindingContextChanged(this, new()
+                    {
+                        OldBindingContext = oldVisual?.BindingContext,
+                        NewBindingContext = value?.BindingContext
+                    });
+                }
+
+                // Overrides look up named children on the new visual, so there is nothing to react
+                // to when the visual is only being detached. ReactToVisualRemoved already ran above.
+                if (visual != null)
+                {
+                    ReactToVisualChanged();
+
+                    // The new Visual's authored values (such as text) now sit under bound properties,
+                    // so show the view model's values instead.
+                    PropertyRegistry.RefreshTargets();
+                }
+            }
+
+        }
+    }
+
+
+    /// <summary>
+    /// The BindingContext is stored on the Visual, so a replacement Visual starts without the control's
+    /// context and every SetBinding would detach. A context assigned on the old Visual is copied to the
+    /// new one. A context the old Visual only inherited from its parent is not: the new Visual picks
+    /// that up when it is parented.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Re-applies the context the control already had, so the trim risk was surfaced " +
+            "where that BindingContext or SetBinding was originally assigned.")]
+    private static void CarryExplicitBindingContext(InteractiveGue oldVisual, InteractiveGue newVisual)
+    {
+        object? context = oldVisual.BindingContext;
+        object? inheritedContext = oldVisual.EffectiveParentGue?.BindingContext;
+
+        if (context != null && context != inheritedContext && newVisual.BindingContext != context)
+        {
+            newVisual.BindingContext = context;
+        }
+    }
+
+    private void OnVisualBindingContextChanged(object? sender, BindingContextChangedEventArgs args)
+    {
+        BindingContextChanged?.Invoke(sender, args);
+        OnPropertyChanged(nameof(BindingContext));
+        OnBindingContextChanged(sender, args);
+    }
+
+    internal void OnVisualInheritedBindingContextChanged(object? sender, BindingContextChangedEventArgs args) =>
+        InheritedBindingContextChanged?.Invoke(sender, args);
+
+    /// <summary>
+    /// Contains the default association between Forms Controls and Gum Runtime Types. 
+    /// This dictionary enabled forms controls (like TextBox) to automatically create their own visuals.
+    /// The key in the dictionary is the type of Forms control.
+    /// </summary>
+    /// <remarks>
+    /// This dictionary simplifies working with FlatRedBall.Forms in code. It allows one piece of code 
+    /// (which may be generated by Glue) to associate the Forms controls with a Gum runtime type. Once 
+    /// this association is made, controls can be created without specifying a gum runtime. For example:
+    /// var button = new Button();
+    /// button.AddToRoot();
+    /// button.Click += HandleButtonClick;
+    /// 
+    /// Note that this association is used when instantiating a new Forms type in code, but it is not used when instantiating
+    /// a new Gum runtime type - the Gum runtime must instantiate and associate its Forms object in its own code.
+    /// </remarks>
+    /// <example>
+    /// FrameworkElement.DefaultFormsComponents[typeof(FlatRedBall.Forms.Controls.Button)] = 
+    ///     typeof(ProjectName.GumRuntimes.LargeMenuButtonRuntime);
+    /// </example>
+    [Obsolete("Use DefaultFormsTemplates")]
+    public static Dictionary<Type, Type> DefaultFormsComponents { get; private set; } = new Dictionary<Type, Type>();
+
+    /// <summary>
+    /// Contains the default association from a Forms type (such as Button) to the visual template used
+    /// for that particular forms type (such as the V2 button style, or a Component loaded from the Gum tool).
+    /// This may contain standard Gum types such as Gum.Forms.Controls, as well as derived types, such as
+    /// forms types created from components in generated code.
+    /// </summary>
+#if FRB
+    public static Dictionary<Type, VisualTemplate> DefaultFormsTemplates { get; private set; } = new Dictionary<Type, VisualTemplate>();
+#else
+    public static Dictionary<Type, VisualTemplate> DefaultFormsTemplates => GumContext.Own?.DefaultFormsTemplates ?? _defaultFormsTemplates;
+
+    static readonly Dictionary<Type, VisualTemplate> _defaultFormsTemplates = new Dictionary<Type, VisualTemplate>();
+#endif
+
+    protected static InteractiveGue? GetGraphicalUiElementFor(FrameworkElement element)
+    {
+        var type = element.GetType();
+        return GetGraphicalUiElementForFrameworkElement(type);
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Only the obsolete DefaultFormsComponents branch reflects, and its value type " +
+            "is caller-supplied so Gum cannot preserve it. Callers should use DefaultFormsTemplates, " +
+            "which constructs content without reflection.")]
+    public static InteractiveGue? GetGraphicalUiElementForFrameworkElement(Type type)
+    {
+        if (DefaultFormsTemplates.ContainsKey(type))
+        {
+            return DefaultFormsTemplates[type].CreateContent(null, createFormsInternally:false) as InteractiveGue;
+        }
+#pragma warning disable CS0618 // We need this in place to support existing code which uses DefaultFormsComponents
+        else if (DefaultFormsComponents.ContainsKey(type))
+        {
+            var gumType = DefaultFormsComponents[type];
+            // The bool/bool constructor is required to match the FlatRedBall.Forms functionality
+            // of being able to be Gum-first or forms-first. The 2nd bool in particular tells the runtime
+            // whether to create a forms object. Yes, this is less convenient for the user who is manually
+            // creating runtimes, but it's worth it for the standard behavior of the user creating instances
+            // of Gum objects, and to be able to create Forms objects in Gum tool
+            var boolBoolConstructor = gumType.GetConstructor(new[] { typeof(bool), typeof(bool) });
+            if(boolBoolConstructor != null)
+            {
+                return boolBoolConstructor.Invoke(new object[] { true, false }) as InteractiveGue;
+            }
+            else
+            {
+                throw new Exception($"The Runtime type {gumType} needs to have a two-argument constructor, both bools, where" +
+                    " the second argument controls whether the object should internally create a Forms instance.");
+            }
+
+        }
+#pragma warning restore CS0618 // Type or member is obsolete
+        else
+        {
+            var baseType = type.BaseType;
+            if (baseType == null || baseType == typeof(object) || baseType == typeof(FrameworkElement))
+            {
+                //var message =
+                //    $"Could not find default Gum Component for {type}. You can solve this by adding a Gum type for {type} to " +
+                //    $"{nameof(FrameworkElement)}.{nameof(DefaultFormsTemplates)}, or constructing the Gum object itself.";
+
+                //throw new Exception(message);
+                return null;
+            }
+            else
+            {
+                return GetGraphicalUiElementForFrameworkElement(baseType);
+            }
+        }
+    }
+
+    public TabbingFocusBehavior GamepadTabbingFocusBehavior { get; set; } = TabbingFocusBehavior.FocusableIfInputReceiver;
+
+    #endregion
+
+    #region Events
+
+    public event EventHandler? GotFocus;
+    public event EventHandler? LostFocus;
+    public event EventHandler? Loaded;
+    public event KeyEventHandler? KeyDown;
+
+    #endregion
+
+    #region Constructor
+
+    public FrameworkElement()
+    {
+        PropertyRegistry = new(this);
+        var possibleVisual = GetGraphicalUiElementFor(this);
+        if(possibleVisual != null)
+        {
+            Visual = possibleVisual;
+            Visual.FormsControlAsObject = this;
+        }
+    }
+
+    public FrameworkElement(InteractiveGue visual)
+    {
+        PropertyRegistry = new(this);
+        if (visual != null)
+        {
+            this.Visual = visual;
+            this.Visual.FormsControlAsObject = this;
+        }
+    }
+
+    #endregion
+
+    #region Hide/Show/Add/Remove 
+
+    public virtual void AddChild(FrameworkElement child)
+    {
+        if (child.Visual == null)
+        {
+            throw new InvalidOperationException($"The child of type {child.GetType()} must have a Visual before being added to the parent");
+        }
+        if (this.Visual == null)
+        {
+            throw new InvalidOperationException("This must have its Visual set before having children added");
+        }
+
+        child.Visual.Parent = this.Visual;
+    }
+
+    public virtual void RemoveChild(FrameworkElement child)
+    {
+        if (child.Visual == null)
+        {
+            throw new InvalidOperationException($"The child of type {child.GetType()} must have a Visual before being removed from the parent");
+        }
+        if (this.Visual == null)
+        {
+            throw new InvalidOperationException("This must have its Visual set before having children removed");
+        }
+        if (child.Visual.Parent != this.Visual)
+        {
+            throw new InvalidOperationException("The child being removed is not actually a child of this element");
+        }
+        child.Visual.Parent = null;
+    }
+
+    public virtual void AddChild(GraphicalUiElement child)
+    {
+        if(child == null)
+        {
+            throw new ArgumentNullException(nameof(child));
+        }
+        if (this.Visual == null)
+        {
+            throw new InvalidOperationException("This must have its Visual set before having children added");
+        }
+
+        child.Parent = this.Visual;
+    }
+
+    public virtual void RemoveChild(GraphicalUiElement child)
+    {
+        if (child == null)
+        {
+            throw new ArgumentNullException(nameof(child));
+        }
+        if (this.Visual == null)
+        {
+            throw new InvalidOperationException("This must have its Visual set before having children removed");
+        }
+        if (child.Parent != this.Visual)
+        {
+            throw new InvalidOperationException("The child being removed is not actually a child of this element");
+        }
+        child.Parent = null;
+    }
+
+    public void Close()
+    {
+#if FRB
+        if (!FlatRedBallServices.IsThreadPrimary())
+        {
+
+            InstructionManager.AddSafe(CloseInternal);
+        }
+        else
+#endif
+        {
+            CloseInternal();
+        }
+    }
+
+
+    private void CloseInternal()
+    {
+        var inputReceiver = InteractiveGue.CurrentInputReceiver;
+        if (inputReceiver != null)
+        {
+            if (inputReceiver is InteractiveGue gue)
+            {
+                if (gue.IsInParentChain(this.Visual))
+                {
+                    InteractiveGue.CurrentInputReceiver = null;
+                }
+            }
+            else if (inputReceiver is FrameworkElement frameworkElement)
+            {
+                if (frameworkElement.Visual?.IsInParentChain(this.Visual) == true)
+                {
+                    InteractiveGue.CurrentInputReceiver = null;
+                }
+            }
+        }
+        Visual.RemoveFromManagers();
+    }
+
+    /// <summary>
+    /// Displays this element visually and adds it to the underlying managers for Cursor interaction.
+    /// </summary>
+    /// <remarks>
+    /// This is typically only called if the element is instantiated in code. Elements added
+    /// to a Gum screen in Gum will automatically be displayed when the Screen is created, and calling
+    /// this will result in the object being added twice.</remarks>
+    /// <param name="layer">The layer to add this to, can be null to add it directly to managers</param>
+    [Obsolete("Do not use this method. Either add this to the Root, to a Screen, or to a parent container")]
+#if FRB
+    public void Show(FlatRedBall.Graphics.Layer? layer = null)
+#else
+
+    public void Show(Layer? layer = null)
+#endif
+    {
+#if FULL_DIAGNOSTICS
+        if (Visual == null)
+        {
+            throw new InvalidOperationException("Visual must be set before calling Show");
+        }
+#endif
+
+#if FRB
+        Layer gumLayer = null;
+        if(layer != null)
+        {
+            gumLayer = Gum.GumIdb.Self.GumLayersOnFrbLayer(layer).FirstOrDefault();
+
+#if FULL_DIAGNOSTICS
+            if(gumLayer == null)
+            {
+                throw new InvalidOperationException("Could not find a Gum layer on this FRB layer");
+            }
+#endif
+        }
+
+        if (!FlatRedBallServices.IsThreadPrimary())
+        {
+            InstructionManager.AddSafe(() =>
+            {
+                Visual.AddToManagers(RenderingLibrary.SystemManagers.Default, gumLayer);
+            });
+
+        }
+        else
+#endif
+        {
+            Visual.AddToManagers(global::RenderingLibrary.ISystemManagers.Default,
+#if FRB
+                gumLayer);
+#else
+                layer);
+#endif
+        }
+    }
+
+#if FRB
+    /// <summary>
+    /// Displays this visual element (calls Show), and returns a task which completes once
+    /// the dialog is removed.
+    /// </summary>
+    /// <param name="frbLayer">The FlatRedBall Layer to be used to display the element.</param>
+    /// <returns>A task which will complete once this element is removed from managers.</returns>
+    public async Task<bool?> ShowDialog(FlatRedBall.Graphics.Layer frbLayer = null)
+    {
+#if FULL_DIAGNOSTICS
+        if (Visual == null)
+        {
+            throw new InvalidOperationException("Visual must be set before calling Show");
+        }
+#endif
+        var semaphoreSlim = new SemaphoreSlim(1);
+
+        void HandleRemovedFromManagers(object? sender, EventArgs args) => semaphoreSlim.Release();
+        Visual.RemovedFromGuiManager += HandleRemovedFromManagers;
+
+        semaphoreSlim.Wait();
+        Show(frbLayer);
+        await semaphoreSlim.WaitAsync();
+
+        Visual.RemovedFromGuiManager -= HandleRemovedFromManagers;
+        // for now, return null, todo add dialog results
+
+        semaphoreSlim.Dispose();
+
+        return null;
+    }
+#endif
+
+    #endregion
+
+    #region Cursor Hit Detection
+
+#if FRB
+    protected bool GetIfIsOnThisOrChildVisual(Cursor cursor)
+#else
+    protected bool GetIfIsOnThisOrChildVisual(ICursor cursor)
+#endif
+    {
+        // Null in a render-only host (SkiaGum), where nothing is ever under a pointer.
+        if (cursor == null)
+        {
+            return false;
+        }
+
+        var isOnThisOrChild =
+            cursor.VisualOver == this.Visual ||
+            (cursor.VisualOver != null && cursor.VisualOver.IsInParentChain(this.Visual));
+
+        return isOnThisOrChild;
+    }
+
+    #endregion
+
+    /// <summary>
+    /// Calls the loaded event. This should not be called in custom code, but instead is called by Gum
+    /// </summary>
+    public virtual void CallLoaded() => Loaded?.Invoke(this, EventArgs.Empty);
+
+    protected void RaiseKeyDown(KeyEventArgs e)
+    {
+        KeyDown?.Invoke(this, e);
+    }
+
+#if FRB
+    /// <summary>
+    /// Every-frame logic. This will automatically be called if this element is added to the FrameworkElementManager
+    /// </summary>
+    public virtual void Activity()
+    {
+
+    }
+#endif
+
+    /// <summary>
+    /// Repositions this element so it stays inside <paramref name="boundsRoot"/>'s absolute bounds,
+    /// or the logical Gum canvas (<see cref="GraphicalUiElement.CanvasWidth"/> / <see cref="GraphicalUiElement.CanvasHeight"/>),
+    /// which is the space PopupRoot/ModalRoot are sized to, when <paramref name="boundsRoot"/> is null.
+    /// Clamps all four edges. Used by popups (ListBox dropdown, Tooltip, MenuItem submenu) so they
+    /// don't render past their root's edge regardless of how the camera/screen is sized.
+    /// </summary>
+    /// <param name="boundsRoot">
+    /// The root the popup was (or will be) parented under, used as the clamp bounds instead of the
+    /// global canvas. Pass the root resolved from <see cref="GraphicalUiElement.ResolvePopupRoots"/>
+    /// so a popup routed to a per-camera/viewport root clamps against that root, not the whole window.
+    /// </param>
+    public void RepositionToKeepInScreen(GraphicalUiElement? boundsRoot = null)
+    {
+        if (Visual == null)
+        {
+            return;
+        }
+
+        float originX, originY, canvasWidth, canvasHeight;
+        if (boundsRoot != null)
+        {
+            // AbsoluteLeft/Top/Right/Bottom (unlike AbsoluteX/Y) are origin-independent, so this
+            // stays correct even if boundsRoot has a non-default XOrigin/YOrigin.
+            originX = boundsRoot.AbsoluteLeft;
+            originY = boundsRoot.AbsoluteTop;
+            canvasWidth = boundsRoot.AbsoluteRight;
+            canvasHeight = boundsRoot.AbsoluteBottom;
+        }
+        else
+        {
+            originX = 0;
+            originY = 0;
+            canvasWidth = GraphicalUiElement.CanvasWidth;
+            canvasHeight = GraphicalUiElement.CanvasHeight;
+        }
+
+        var width = Visual.AbsoluteWidth;
+        var height = Visual.AbsoluteHeight;
+
+        // Use Absolute coords for the bounds check so this works even when Visual has
+        // a non-zero-positioned parent. Mutate local X/Y by the same delta — the parent
+        // doesn't move, so a delta in absolute space equals a delta in local space.
+        var right = Visual.AbsoluteX + width;
+        if (right > canvasWidth)
+        {
+            this.X -= (right - canvasWidth);
+        }
+        if (Visual.AbsoluteX < originX)
+        {
+            this.X -= (Visual.AbsoluteX - originX);
+        }
+
+        var bottom = Visual.AbsoluteY + height;
+        if (bottom > canvasHeight)
+        {
+            this.Y -= (bottom - canvasHeight);
+        }
+        if (Visual.AbsoluteY < originY)
+        {
+            this.Y -= (Visual.AbsoluteY - originY);
+        }
+    }
+
+    #region Visual Changed Methods
+
+    /// <summary>
+    /// Method raised after a new, non-null visual is assigned. Overrides typically look up named children here.
+    /// </summary>
+    protected virtual void ReactToVisualChanged() { }
+
+    protected virtual void RefreshInternalVisualReferences() { }
+
+    /// <summary>
+    /// Method raised when the current visual is changed or set to null. If the visual
+    /// is being replaced, this is called before the new visual is assigned.
+    /// </summary>
+    protected virtual void ReactToVisualRemoved()
+    {
+
+    }
+
+    #endregion
+
+    #region GetVisual Methods
+
+    public T? GetVisual<T>(string? name = null) where T : GraphicalUiElement
+    {
+        var currentItem = Visual;
+
+        return GetVisual<T>(name,  currentItem);
+    }
+
+    private T? GetVisual<T>(string? name, GraphicalUiElement currentItem) where T : GraphicalUiElement
+    {
+        if(IsMatch(currentItem))
+        {
+            return currentItem as T;
+        }
+
+        if (currentItem.Children != null)
+        {
+            foreach (var child in currentItem.Children)
+            {
+                var found = GetVisual<T>(name, child);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+        }
+        else
+        {
+            foreach(var item in currentItem.ContainedElements)
+            {
+                var found = GetVisual<T>(name, item);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+
+        bool IsMatch(GraphicalUiElement potentialMatch)
+        {
+            var isNameMatch = string.IsNullOrEmpty(name) || potentialMatch.Name == name;
+            return isNameMatch && currentItem is T;
+        }
+    }
+
+    /// <summary>
+    /// Searches recursively for and returns a GraphicalUiElement (visual) in this instance by name. Returns null
+    /// if not found.
+    /// </summary>
+    /// <param name="name">The case-sensitive name to search for.</param>
+    /// <returns>The found GraphicalUiElement, or null if no match is found.</returns>
+    public GraphicalUiElement? GetVisual(string name) =>
+        Visual.GetGraphicalUiElementByName(name) as GraphicalUiElement;
+
+    #endregion
+
+    public StateSave GetState(string stateName)
+    {
+        foreach (var category in Visual.Categories.Values)
+        {
+            foreach (var state in category.States)
+            {
+                if (state.Name == stateName)
+                {
+                    return state;
+                }
+            }
+        }
+        throw new InvalidOperationException($"Could not find a state named {stateName}");
+    }
+
+    #region Binding/ViewModel
+
+    /// <summary>
+    /// Binds <paramref name="uiProperty"/> to the VM member named by <paramref name="vmProperty"/>,
+    /// resolved by reflection at bind time. Under <c>PublishTrimmed</c>, that member survives only if
+    /// something else in the app references it directly -- prefer the lambda <c>SetBinding</c>
+    /// overload (see <see cref="FrameworkElementExt"/>), whose expression argument keeps the member
+    /// from being trimmed.
+    /// </summary>
+    [RequiresUnreferencedCode(
+        "vmProperty is resolved by name against the BindingContext's own type. That member may be " +
+        "removed under PublishTrimmed if nothing else in the app references it. Prefer the lambda " +
+        "SetBinding overload that takes an expression instead of a string.")]
+    public void SetBinding(string uiProperty, string vmProperty) => SetBinding(uiProperty, new Binding(vmProperty));
+
+    /// <summary>
+    /// Binds <paramref name="uiProperty"/> using <paramref name="binding"/>'s <see cref="Binding.Path"/>,
+    /// resolved by reflection at bind time. Under <c>PublishTrimmed</c>, the bound VM member survives
+    /// only if something else in the app references it directly -- prefer the lambda <c>SetBinding</c>
+    /// overload (see <see cref="FrameworkElementExt"/>), whose expression argument keeps the member
+    /// from being trimmed.
+    /// </summary>
+    [RequiresUnreferencedCode(
+        "binding.Path is resolved by name against the BindingContext's own type. That member may be " +
+        "removed under PublishTrimmed if nothing else in the app references it. Prefer the lambda " +
+        "SetBinding overload that takes an expression instead of a string.")]
+    public void SetBinding(string uiProperty, Binding binding)
+    {
+        PropertyRegistry.SetBinding(uiProperty, binding);
+    }
+    
+    public void ClearBinding(string uiProperty)
+    {
+        PropertyRegistry.ClearBinding(uiProperty);
+    }
+
+    [Obsolete("Use OnBindingContextChanged")]
+    protected virtual void HandleVisualBindingContextChanged(object? sender, BindingContextChangedEventArgs args) =>
+        OnBindingContextChanged(sender, args);
+
+    protected virtual void OnBindingContextChanged(object? sender, BindingContextChangedEventArgs args) { }
+
+    /// <summary>
+    /// Runs the action on the next cursor push, unless this control's Visual has left the tree by then.
+    /// FRB1 has no owner overload, so there the action always runs.
+    /// </summary>
+    protected void AddNextPushAction(Action action)
+    {
+#if FRB
+        InteractiveGue.AddNextPushAction(action);
+#else
+        InteractiveGue.AddNextPushAction(action, Visual);
+#endif
+    }
+
+    protected void PushValueToViewModel([CallerMemberName] string? uiPropertyName = null)
+    {
+        OnPropertyChanged(uiPropertyName ?? string.Empty);
+    }
+
+    #endregion
+
+    #region Tabbing
+
+    /// <summary>
+    /// Whether to use left and right directions as navigation. If false, left and right directions are ignored for navigation.
+    /// </summary>
+    public bool IsUsingLeftAndRightGamepadDirectionsForNavigation { get; set; } = true;
+
+#if !FRB
+    /// <summary>
+    /// Explicitly sets (or clears, if null) how gamepad D-pad/stick input navigates focus among
+    /// this element's focusable descendants — <see cref="Controls.GamepadNavigationMode.TabOrder"/>
+    /// (index-based, the default) or <see cref="Controls.GamepadNavigationMode.Spatial"/>
+    /// (nearest-in-direction by on-screen position, see <see cref="Gum.Forms.SpatialNavigationService"/>).
+    /// An unset element inherits the nearest ancestor's value (an explicit
+    /// <see cref="Controls.GamepadNavigationMode.TabOrder"/> on a nested element opts back out of an
+    /// outer <see cref="Controls.GamepadNavigationMode.Spatial"/> zone); the root default is TabOrder.
+    /// Also resolved for keyboard arrow-key navigation (<see cref="UpKeyCombos"/> etc.) — but never
+    /// for keyboard Tab/Shift+Tab, which is always index-based regardless of this setting.
+    /// </summary>
+    public GamepadNavigationMode? GamepadNavigationMode { get; set; }
+
+    /// <summary>
+    /// Explicit per-direction focus overrides (Unity/UWP-style escape hatch): if set, a D-pad press
+    /// in that direction — or a left-stick push snapped to its nearest cardinal — moves focus
+    /// straight to the assigned element, skipping <see cref="Gum.Forms.SpatialNavigationService"/>
+    /// scoring entirely. Checked independently per held direction, so a diagonal press (two held)
+    /// still honors whichever axis has an override set (priority order: Right, Left, Down, Up, if
+    /// more than one axis has one set). Assigning a control to itself blocks that direction entirely:
+    /// the press is consumed and focus stays put, rather than falling back to automatic scoring the
+    /// way an unset (null) override does.
+    /// Only meaningful while resolved <see cref="GamepadNavigationMode"/> is
+    /// <see cref="Controls.GamepadNavigationMode.Spatial"/>.
+    /// </summary>
+    public FrameworkElement? SpatialNavigationUp { get; set; }
+
+    /// <inheritdoc cref="SpatialNavigationUp"/>
+    public FrameworkElement? SpatialNavigationDown { get; set; }
+
+    /// <inheritdoc cref="SpatialNavigationUp"/>
+    public FrameworkElement? SpatialNavigationLeft { get; set; }
+
+    /// <inheritdoc cref="SpatialNavigationUp"/>
+    public FrameworkElement? SpatialNavigationRight { get; set; }
+
+    private (GamepadNavigationMode Mode, GraphicalUiElement? SpatialRoot) ResolveGamepadNavigationMode()
+    {
+        for (FrameworkElement? current = this; current != null; current = current.ParentFrameworkElement)
+        {
+            if (current.GamepadNavigationMode == Controls.GamepadNavigationMode.Spatial)
+            {
+                return (Controls.GamepadNavigationMode.Spatial, current.Visual);
+            }
+            if (current.GamepadNavigationMode == Controls.GamepadNavigationMode.TabOrder)
+            {
+                // Explicit opt-out wins even when nested under an outer Spatial-marked ancestor.
+                return (Controls.GamepadNavigationMode.TabOrder, null);
+            }
+        }
+        return (Controls.GamepadNavigationMode.TabOrder, null);
+    }
+#endif
+
+    /// <summary>
+    /// Reads one direction from the gamepad's D-pad or left stick, repeating while held, for controls that
+    /// move through their own items (ListBox, Menu). When several are held, Left wins over Up, Up over
+    /// Right, and Right over Down.
+    /// </summary>
+    internal static RepositionDirections? GetRepeatedGamepadDirection(GamePadForNavigation gamepad)
+    {
+        ReadRepeatedGamepadDirections(gamepad, out bool up, out bool down, out bool left, out bool right);
+
+        RepositionDirections? direction = null;
+        if (down)
+        {
+            direction = RepositionDirections.Down;
+        }
+        if (right)
+        {
+            direction = RepositionDirections.Right;
+        }
+        if (up)
+        {
+            direction = RepositionDirections.Up;
+        }
+        if (left)
+        {
+            direction = RepositionDirections.Left;
+        }
+
+        return direction;
+    }
+
+    /// <summary>
+    /// Like <see cref="GetRepeatedGamepadDirection(GamePadForNavigation)"/> for a control that steps along one
+    /// axis only (<paramref name="singleAxis"/>; null steps in every direction). The other axis does not step:
+    /// when it is pushed and the control's own axis is not, <paramref name="leavesList"/> is true and the
+    /// result is null, so the caller moves focus away as the control does at its top level.
+    /// </summary>
+    internal static RepositionDirections? GetRepeatedGamepadDirection(GamePadForNavigation gamepad,
+        Orientation? singleAxis, out bool leavesList)
+    {
+        leavesList = false;
+        if (singleAxis == null)
+        {
+            return GetRepeatedGamepadDirection(gamepad);
+        }
+
+        ReadRepeatedGamepadDirections(gamepad, out bool up, out bool down, out bool left, out bool right);
+
+        bool isVertical = singleAxis == Orientation.Vertical;
+        if (isVertical ? up : left)
+        {
+            return isVertical ? RepositionDirections.Up : RepositionDirections.Left;
+        }
+        if (isVertical ? down : right)
+        {
+            return isVertical ? RepositionDirections.Down : RepositionDirections.Right;
+        }
+
+        leavesList = isVertical ? (left || right) : (up || down);
+        return null;
+    }
+
+    /// <summary>
+    /// Reads which of the four directions the gamepad's D-pad or left stick is pushing this frame, repeating
+    /// while held. Several can be true at once.
+    /// </summary>
+    internal static void ReadRepeatedGamepadDirections(GamePadForNavigation gamepad,
+        out bool up, out bool down, out bool left, out bool right)
+    {
+        down = gamepad.ButtonRepeatRate(GamepadButton.DPadDown) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Down);
+        right = gamepad.ButtonRepeatRate(GamepadButton.DPadRight) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Right);
+        up = gamepad.ButtonRepeatRate(GamepadButton.DPadUp) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Up);
+        left = gamepad.ButtonRepeatRate(GamepadButton.DPadLeft) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Left);
+    }
+
+    protected void HandleGamepadNavigation(GamePadForNavigation gamepad)
+    {
+#if !FRB
+        (GamepadNavigationMode mode, GraphicalUiElement? spatialRoot) = ResolveGamepadNavigationMode();
+        if (mode == Controls.GamepadNavigationMode.Spatial && spatialRoot != null)
+        {
+            HandleGamepadSpatialNavigation(gamepad, spatialRoot);
+            return;
+        }
+#endif
+        if (gamepad.ButtonRepeatRate(GamepadButton.DPadDown) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.ButtonRepeatRate(GamepadButton.DPadRight)) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Down) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Right)))
+        {
+            this.HandleTab(TabDirection.Down, this, loop:true);
+        }
+        else if (gamepad.ButtonRepeatRate(GamepadButton.DPadUp) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.ButtonRepeatRate(GamepadButton.DPadLeft)) ||
+            gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Up) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.LeftStick.AsDPadPushedRepeatRate(DPadDirection.Left)))
+        {
+            this.HandleTab(TabDirection.Up, this, loop: true);
+        }
+    }
+
+#if FRB
+    protected void HandleGamepadNavigation(GenericGamePad gamepad)
+    {
+        AnalogStick leftStick = gamepad.AnalogSticks.Length > 0
+            ? gamepad.AnalogSticks[0]
+            : null;
+
+        if (gamepad.DPadRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Down) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.DPadRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Right)) ||
+            leftStick?.AsDPadPushedRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Down) == true ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && leftStick?.AsDPadPushedRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Right) == true))
+        {
+            this.HandleTab(TabDirection.Down, this, loop: true);
+        }
+        else if (gamepad.DPadRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Up) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && gamepad.DPadRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Left)) ||
+            leftStick?.AsDPadPushedRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Up) == true ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && leftStick?.AsDPadPushedRepeatRate(FlatRedBall.Input.Xbox360GamePad.DPadDirection.Left) == true))
+        {
+            this.HandleTab(TabDirection.Up, this, loop: true);
+        }
+    }
+    protected void HandleInputDeviceNavigation(IInputDevice inputDevice)
+    {
+        var wasUpPressed = inputDevice.DefaultUpPressable.WasJustPressedOrRepeated ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && inputDevice.DefaultLeftPressable.WasJustPressedOrRepeated);
+
+        var wasDownPressed = inputDevice.DefaultDownPressable.WasJustPressedOrRepeated ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && inputDevice.DefaultRightPressable.WasJustPressedOrRepeated);
+
+        if (wasDownPressed)
+        {
+            this.HandleTab(TabDirection.Down, this, loop: true);
+        }
+        else if (wasUpPressed)
+        {
+            this.HandleTab(TabDirection.Up, this, loop: true);
+        }
+    }
+#endif
+
+    public virtual bool IsTabNavigationEnabled => true;
+
+#if !FRB
+
+    /// <summary>
+    /// List of key combinations that will trigger shifting focus
+    /// to the next control (typically called "tabbing").
+    /// </summary>
+    public static List<KeyCombo> TabKeyCombos { get; set; } = new ()
+    {
+        new KeyCombo { PushedKey = Keys.Tab, IsTriggeredOnRepeat = true }
+    };
+
+    /// <summary>
+    /// List of key combinations that will trigger shifting focus
+    /// to the previous control.
+    /// </summary>
+    public static List<KeyCombo> TabReverseKeyCombos { get; set; } = new ()
+    {
+        new KeyCombo { HeldKey = Keys.LeftShift, PushedKey = Keys.Tab, IsTriggeredOnRepeat = true },
+        new KeyCombo { HeldKey = Keys.RightShift, PushedKey = Keys.Tab, IsTriggeredOnRepeat = true },
+    };
+
+    /// <summary>
+    /// List of key combinations that will trigger a click action
+    /// on controls which can be clicked such as Button, ComboBox, and CheckBox
+    /// </summary>
+    public static List<KeyCombo> ClickCombos { get; set; } = new ()
+    {
+        new KeyCombo { PushedKey = Keys.Enter },
+        new KeyCombo { PushedKey = Keys.Space },
+    };
+
+    /// <summary>
+    /// List of key combinations that request focus navigation toward whatever the resolved
+    /// <see cref="Controls.GamepadNavigationMode"/> considers "up" — the previous element in
+    /// <see cref="Controls.GamepadNavigationMode.TabOrder"/> mode, or the nearest candidate above
+    /// in <see cref="Controls.GamepadNavigationMode.Spatial"/> mode (see
+    /// <see cref="Gum.Forms.SpatialNavigationService"/>). Empty by default: unlike
+    /// <see cref="TabKeyCombos"/>, arrow keys are already claimed by several stock controls for
+    /// their own value/selection/caret behavior (Slider, ListBox, TextBox), so wiring them up is
+    /// opt-in per project rather than a default that could silently change existing behavior.
+    /// </summary>
+    public static List<KeyCombo> UpKeyCombos { get; set; } = new ();
+
+    /// <inheritdoc cref="UpKeyCombos"/>
+    public static List<KeyCombo> DownKeyCombos { get; set; } = new ();
+
+    /// <summary>
+    /// <inheritdoc cref="UpKeyCombos"/>
+    /// Only consulted while <see cref="IsUsingLeftAndRightGamepadDirectionsForNavigation"/> is true —
+    /// the same flag that already gates gamepad D-pad/stick Left/Right from double-firing against a
+    /// control (e.g. Slider) that uses Left/Right for its own value instead.
+    /// </summary>
+    public static List<KeyCombo> LeftKeyCombos { get; set; } = new ();
+
+    /// <inheritdoc cref="LeftKeyCombos"/>
+    public static List<KeyCombo> RightKeyCombos { get; set; } = new ();
+
+    protected void HandleKeyboardFocusUpdate()
+    {
+        foreach (var keyboard in KeyboardsForUiControl)
+        {
+            foreach(var tabKeyCombo in TabKeyCombos)
+            {
+                if(tabKeyCombo.IsComboPushed())
+                {
+                    // This allows TextBoes to set AcceptsTab to true
+                    if(IsTabNavigationEnabled == true || tabKeyCombo.PushedKey != Keys.Tab)
+                    {
+                        this.HandleTab(TabDirection.Down, this, loop: true);
+                        break; // one tab per frame
+                    }
+                }
+            }
+
+            foreach(var tabReverseKeyCombo in TabReverseKeyCombos)
+            {
+                if(tabReverseKeyCombo.IsComboPushed())
+                {
+                    // This allows TextBoes to set AcceptsTab to true
+                    if (IsTabNavigationEnabled == true || tabReverseKeyCombo.PushedKey != Keys.Tab)
+                    {
+                        this.HandleTab(TabDirection.Up, this, loop: true);
+                        break;
+                    }
+                }
+            }
+        }
+
+        HandleKeyboardDirectionalNavigation();
+    }
+#endif
+
+    /// <summary>
+    /// Shifts focus to the next or previous element in the tab depending on the tabDirection argument.
+    /// </summary>
+    /// <param name="tabDirection">The direction to tab</param>
+    /// <param name="requestingElement">The element which is requesting the tab. This can be a parent of the current element. If null is passed, then this element is 
+    /// treated as the origin of the tab action.</param>
+    /// <param name="loop">Whether to loop around to the beginning or end if at the last focusable item.</param>
+    public void HandleTab(TabDirection tabDirection = TabDirection.Down, FrameworkElement? requestingElement = null, bool loop = false)
+    {
+        requestingElement = requestingElement ?? this;
+
+        ////////////////////Early Out/////////////////
+        if (((IVisible)requestingElement.Visual).AbsoluteVisible == false)
+        {
+            return;
+        }
+        /////////////////End Early Out/////////////////
+
+        var parentGue = requestingElement.Visual.Parent;
+        var requestingElementVisual = requestingElement.Visual;
+
+        HandleTabCore(tabDirection, requestingElementVisual, parentGue, shouldAskParent: true, loop:loop);
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="tabDirection"></param>
+    /// <param name="requestingVisual">The current element that is either focused, or that has been tested for focus and failed. If this is null
+    /// then the first or last (depending on direction) element is selected.</param>
+    /// <param name="parentVisual"></param>
+    /// <param name="shouldAskParent"></param>
+    /// <param name="loop"></param>
+    /// <returns></returns>
+    // This should stay public so that it can be called with a null requestingVisual to select the first child.
+    public static bool HandleTab(TabDirection tabDirection, InteractiveGue? requestingVisual,
+        InteractiveGue? parentVisual, bool shouldAskParent, bool loop)
+    {
+        return HandleTabCore(tabDirection, requestingVisual, parentVisual, shouldAskParent, loop);
+    }
+
+    // Works on GraphicalUiElement because a screen loaded from a file is a plain GraphicalUiElement (not an
+    // InteractiveGue), and its instances have that screen as their Parent.
+    private static bool HandleTabCore(TabDirection tabDirection, GraphicalUiElement? requestingVisual,
+        GraphicalUiElement? parentVisual, bool shouldAskParent, bool loop)
+    {
+        void UnFocusRequestingVisual()
+        {
+            if ((requestingVisual as InteractiveGue)?.FormsControlAsObject is FrameworkElement requestingFrameworkElement && 
+                // this can happen if the only input receiver requests next tab and it loops back on itself.
+                InteractiveGue.CurrentInputReceiver != requestingFrameworkElement)
+            {
+                requestingFrameworkElement.IsFocused = false;
+            }
+        }
+
+        IList<GraphicalUiElement>? requestingVisualSiblings = parentVisual?.Children;
+        if (requestingVisualSiblings == null && requestingVisual != null)
+        {
+            requestingVisualSiblings = requestingVisual.ElementGueContainingThis?.ContainedElements.Where(item => item.Parent == null).ToList();
+        }
+
+        //// early out/////////////
+        if (requestingVisualSiblings == null)
+        {
+            return false;
+        }
+
+        int newIndex;
+
+        if (requestingVisual == null)
+        {
+            newIndex = tabDirection == TabDirection.Down ? 0 : requestingVisualSiblings.Count - 1;
+        }
+        else
+        {
+            int index = 0;
+
+            if (tabDirection == TabDirection.Down)
+            {
+                index = 0;
+            }
+            else
+            {
+                index = requestingVisualSiblings.Count - 1;
+            }
+
+            for (int i = 0; i < requestingVisualSiblings.Count; i++)
+            {
+                if (requestingVisualSiblings[i] == requestingVisual)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+
+
+            if (tabDirection == TabDirection.Down)
+            {
+                newIndex = index + 1;
+            }
+            else
+            {
+                newIndex = index - 1;
+            }
+        }
+
+        var didChildHandle = false;
+        var didReachEndOfChildren = false;
+        while (true)
+        {
+            if ((newIndex >= requestingVisualSiblings.Count && tabDirection == TabDirection.Down) ||
+                (newIndex < 0 && tabDirection == TabDirection.Up))
+            {
+                didReachEndOfChildren = true;
+                break;
+            }
+            else
+            {
+                var childAtI = requestingVisualSiblings[newIndex];
+                var elementAtI = (childAtI as InteractiveGue)?.FormsControlAsObject as FrameworkElement;
+
+                if (CanElementBeFocused(elementAtI))
+                {
+                    elementAtI!.IsFocused = true;
+
+                    UnFocusRequestingVisual();
+
+                    didChildHandle = true;
+                    break;
+                }
+                else
+                {
+                    if (childAtI.Visible && (childAtI is not InteractiveGue childInteractive || childInteractive.IsEnabled) && (elementAtI == null || elementAtI.IsEnabled))
+                    {
+                        // let this try to handle it:
+                        didChildHandle = HandleTabCore(tabDirection, null, childAtI, shouldAskParent: false, loop:loop);
+
+                        if (didChildHandle)
+                        {
+                            UnFocusRequestingVisual();
+                        }
+                    }
+
+                    if (!didChildHandle)
+                    {
+                        if (tabDirection == TabDirection.Down)
+                        {
+                            newIndex++;
+                        }
+                        else
+                        {
+                            newIndex--;
+                        }
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (didChildHandle == false)
+        {
+            if (didReachEndOfChildren)
+            {
+                bool didFocusNewItem = false;
+                if (shouldAskParent)
+                {
+#if FRB
+                    // if this is a dominant window, don't allow tabbing out
+                    var isDominant = GuiManager.DominantWindows.Contains(parentVisual);
+
+                    if(!isDominant)
+#endif
+                    {
+#if !FRB
+                        if (IsTopMostModal(parentVisual))
+                        {
+                            // The top-most modal traps tab focus: rather than climbing out to
+                            // ModalRoot (which would let focus fall through to a background modal),
+                            // wrap within this modal's own focusable controls. This mirrors mouse
+                            // input, which is routed only to the top-most modal.
+                            if (loop)
+                            {
+                                didFocusNewItem = HandleTabCore(tabDirection, null, parentVisual, shouldAskParent: false, loop: false);
+                            }
+                        }
+                        else
+#endif
+                        if (parentVisual?.Parent != null)
+                        {
+                            var grandparentVisual = parentVisual.Parent;
+                            didFocusNewItem = HandleTabCore(tabDirection, parentVisual, grandparentVisual, shouldAskParent: true, loop:loop);
+                        }
+                        else
+                        {
+                            didFocusNewItem = HandleTabCore(tabDirection, parentVisual, null, shouldAskParent: true, loop: loop);
+
+                            if(didFocusNewItem == false && didReachEndOfChildren && loop)
+                            {
+                                // If we asked the parent and it didn't focus a new item, and if the parent doesn't have its own parent, then we
+                                // start back down the children of the parent:
+                                // requestingVisualSiblings is the parent's children, or the top-level
+                                // contained elements when there is no parent.
+                                // Going Down we enter at the first visible child and going Up at the last, so the search
+                                // continues in the direction of travel when that child holds nothing focusable (for example
+                                // a background).
+                                GraphicalUiElement? entryChild = null;
+                                for (int i = 0; i < requestingVisualSiblings.Count; i++)
+                                {
+                                    int siblingIndex = tabDirection == TabDirection.Down ? i : requestingVisualSiblings.Count - 1 - i;
+                                    if (requestingVisualSiblings[siblingIndex] is { Visible: true } ig && (ig is not InteractiveGue igi || igi.IsEnabled))
+                                    {
+                                        entryChild = ig;
+                                        break;
+                                    }
+                                }
+                                entryChild = entryChild ?? requestingVisual;
+
+                                didFocusNewItem = HandleTabCore(tabDirection, null, entryChild, shouldAskParent: true, loop: false);
+                            }
+                        }
+                    }
+                }
+                if (didFocusNewItem)
+                {
+                    UnFocusRequestingVisual();
+                }
+                return didFocusNewItem;
+            }
+        }
+        return didChildHandle;
+    }
+
+    private static bool AreAncestorsEnabled(InteractiveGue visual)
+    {
+        // Walk every GraphicalUiElement ancestor: a plain GraphicalUiElement (such as a screen loaded
+        // from a file) can sit between InteractiveGue ancestors.
+        for (GraphicalUiElement? current = visual.Parent; current != null; current = current.Parent)
+        {
+            if (current is InteractiveGue { IsEnabled: false })
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Gives focus to <paramref name="target"/> and takes it from this element only if the target
+    /// accepted it (a target that refuses focus, such as a disabled control, must not leave nothing focused).
+    /// </summary>
+    private void MoveFocusTo(FrameworkElement target)
+    {
+        target.IsFocused = true;
+        if (target.IsFocused)
+        {
+            this.IsFocused = false;
+        }
+    }
+
+    internal static bool CanElementBeFocused(FrameworkElement? element)
+    {
+        return element is IInputReceiver &&
+                    ((IVisible)element.Visual).AbsoluteVisible == true &&
+                    (element.IsEnabled || (element.AllowFocusWhenDisabled && AreAncestorsEnabled(element.Visual))) &&
+                    element.Visual.HasEvents &&
+                    element.GamepadTabbingFocusBehavior == TabbingFocusBehavior.FocusableIfInputReceiver;
+    }
+
+#if !FRB
+    /// <summary>
+    /// Direction-agnostic ("spatial") focus navigation (issue #4129): reads the requested direction
+    /// from the gamepad's DPad — including diagonals, from two currently-held buttons — or left
+    /// analog stick, then moves focus to whichever focusable candidate under
+    /// <paramref name="navigationRoot"/> best matches that direction by on-screen position (see
+    /// <see cref="Gum.Forms.SpatialNavigationService"/>), rather than by tab order. An explicit
+    /// per-direction override (<see cref="SpatialNavigationUp"/> etc.) on this element takes
+    /// precedence over scoring, checked independently per currently-held direction (so it still
+    /// applies on a diagonal press if either held axis has one set).
+    /// </summary>
+    /// <remarks>
+    /// Prefer setting <see cref="GamepadNavigationMode"/> on a container instead of calling this
+    /// directly — every stock control already calls <see cref="HandleGamepadNavigation(GamePadForNavigation)"/>
+    /// from its own per-frame update, which resolves the mode automatically and dispatches here.
+    /// If calling this directly, call it at most once per frame, for whichever single element
+    /// currently has focus — do not call it from a loop over every candidate that checks
+    /// <see cref="IsFocused"/> per iteration, since a candidate this call just focused can still be
+    /// visited later in that same loop, re-triggering navigation against the same held input and
+    /// chaining multiple hops into a single press.
+    /// </remarks>
+    /// <param name="gamepad">The gamepad to read directional input from.</param>
+    /// <param name="navigationRoot">The visual subtree to search for focusable candidates.</param>
+    protected void HandleGamepadSpatialNavigation(IGamePad gamepad, GraphicalUiElement navigationRoot)
+    {
+        FrameworkElement? explicitOverride = TryGetExplicitDirectionOverride(gamepad);
+        if (explicitOverride != null)
+        {
+            // A self-referencing override (e.g. SpatialNavigationUp = this) is a suppression idiom:
+            // it must leave focus untouched, not defocus and immediately refocus the same element --
+            // unconditionally setting IsFocused true then false on the same object nets to false.
+            if (explicitOverride != this)
+            {
+                MoveFocusTo(explicitOverride);
+            }
+            return;
+        }
+
+        float? angle = TryGetRequestedDirectionAngle(gamepad);
+        if (angle == null)
+        {
+            return;
+        }
+
+        var candidates = Gum.Forms.FrameworkElementTreeExtensions.ProjectToFrameworkElements(navigationRoot.Descendants())
+            .Where(CanElementBeFocused);
+
+        FrameworkElement? best = Gum.Forms.SpatialNavigationService.FindBestCandidate(this, angle.Value, candidates);
+        if (best != null)
+        {
+            MoveFocusTo(best);
+        }
+    }
+
+    private readonly struct DigitalDirectionState
+    {
+        public bool Right { get; }
+        public bool Left { get; }
+        public bool Down { get; }
+        public bool Up { get; }
+        public bool ShouldFire { get; }
+
+        public DigitalDirectionState(bool right, bool left, bool down, bool up, bool shouldFire)
+        {
+            Right = right;
+            Left = left;
+            Down = down;
+            Up = up;
+            ShouldFire = shouldFire;
+        }
+    }
+
+    // Direction comes from which buttons are currently held (ButtonDown), so a diagonal is just
+    // "both held right now" — it doesn't require two buttons to be pushed on the exact same frame.
+    // Firing is still gated on ButtonRepeatRate, so a held direction only triggers on its own
+    // push/repeat pulses rather than every single frame.
+    // Right/Left are gated on IsUsingLeftAndRightGamepadDirectionsForNavigation, matching the
+    // existing index-based path (HandleGamepadNavigation above) — a control that disables it
+    // (e.g. Slider, which uses Left/Right for its own value adjustment) must keep that exclusion
+    // under spatial navigation too, or the same press would both navigate and act on the control.
+    // ignoreLeftRightMask is used only to look up explicit overrides: an override the game set on a
+    // control wins over that control's own use of Left/Right (issue #6937).
+    private DigitalDirectionState GetDigitalDirectionState(IGamePad gamepad, bool ignoreLeftRightMask = false)
+    {
+        bool useLeftRight = ignoreLeftRightMask || IsUsingLeftAndRightGamepadDirectionsForNavigation;
+        bool right = useLeftRight && gamepad.ButtonDown(GamepadButton.DPadRight);
+        bool left = useLeftRight && gamepad.ButtonDown(GamepadButton.DPadLeft);
+        bool down = gamepad.ButtonDown(GamepadButton.DPadDown);
+        bool up = gamepad.ButtonDown(GamepadButton.DPadUp);
+
+        bool shouldFire =
+            (right && gamepad.ButtonRepeatRate(GamepadButton.DPadRight)) ||
+            (left && gamepad.ButtonRepeatRate(GamepadButton.DPadLeft)) ||
+            (down && gamepad.ButtonRepeatRate(GamepadButton.DPadDown)) ||
+            (up && gamepad.ButtonRepeatRate(GamepadButton.DPadUp));
+
+        return new DigitalDirectionState(right, left, down, up, shouldFire);
+    }
+
+    // Each currently-held direction is checked independently, in this same Right/Left/Down/Up
+    // priority order, so a diagonal (two held) still honors an override set on either axis instead
+    // of skipping the check entirely and falling through to SpatialNavigationService scoring. This
+    // is what lets a self-referencing override (e.g. SpatialNavigationUp = this) suppress navigation
+    // even when the suppressed direction is pressed together with another one on the same frame.
+    private FrameworkElement? GetExplicitDirectionOverride(DigitalDirectionState state)
+    {
+        if (!state.ShouldFire)
+        {
+            return null;
+        }
+
+        if (state.Right && SpatialNavigationRight != null)
+        {
+            return SpatialNavigationRight;
+        }
+        if (state.Left && SpatialNavigationLeft != null)
+        {
+            return SpatialNavigationLeft;
+        }
+        if (state.Down && SpatialNavigationDown != null)
+        {
+            return SpatialNavigationDown;
+        }
+        if (state.Up && SpatialNavigationUp != null)
+        {
+            return SpatialNavigationUp;
+        }
+        return null;
+    }
+
+    // A stick push with no DPad direction held is snapped to its nearest cardinal (see
+    // GetCardinalOverride) so overrides help stick-driven navigation the same way they help the DPad.
+    private FrameworkElement? TryGetExplicitDirectionOverride(IGamePad gamepad)
+    {
+        // Overrides are looked up before the Left/Right mask applies, so an explicit override on a
+        // control that reserves Left/Right for its own value (e.g. Slider) still wins (issue #6937).
+        DigitalDirectionState overrideState = GetDigitalDirectionState(gamepad, ignoreLeftRightMask: true);
+        if (overrideState.ShouldFire)
+        {
+            FrameworkElement? digitalOverride = GetExplicitDirectionOverride(overrideState);
+            if (digitalOverride != null)
+            {
+                return digitalOverride;
+            }
+        }
+
+        if (GetDigitalDirectionState(gamepad).ShouldFire)
+        {
+            return null;
+        }
+
+        if (gamepad.LeftStick.RadialPushedRepeatRate())
+        {
+            float rawX = gamepad.LeftStick.X;
+            float rawY = gamepad.LeftStick.Y;
+            if (rawX != 0f || rawY != 0f)
+            {
+                FrameworkElement? stickOverride = GetCardinalOverride(MathF.Atan2(-rawY, rawX));
+                if (stickOverride != null)
+                {
+                    return stickOverride;
+                }
+            }
+
+            (float stickX, float stickY) = GetEffectiveStickPosition(gamepad);
+            if (stickX == 0f && stickY == 0f)
+            {
+                return null;
+            }
+            return GetCardinalOverride(MathF.Atan2(-stickY, stickX));
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether the gamepad's current directional press selects an explicit SpatialNavigation override
+    /// on this element. Controls that use Left/Right for their own value (e.g. Slider) skip that
+    /// action on such a press, because the override wins (issue #6937).
+    /// </summary>
+    internal bool IsSpatialNavigationOverridePressed(IGamePad gamepad)
+    {
+        (GamepadNavigationMode mode, GraphicalUiElement? spatialRoot) = ResolveGamepadNavigationMode();
+        if (mode != Controls.GamepadNavigationMode.Spatial || spatialRoot == null)
+        {
+            return false;
+        }
+
+        if (IsHorizontalOverrideSelected(GetDigitalDirectionState(gamepad, ignoreLeftRightMask: true)))
+        {
+            return true;
+        }
+
+        if (GetDigitalDirectionState(gamepad).ShouldFire || !gamepad.LeftStick.RadialPushedRepeatRate())
+        {
+            return false;
+        }
+
+        float x = gamepad.LeftStick.X;
+        float y = gamepad.LeftStick.Y;
+        if (x == 0f && y == 0f)
+        {
+            return false;
+        }
+        float twoPi = MathF.PI * 2f;
+        float normalized = ((MathF.Atan2(-y, x) % twoPi) + twoPi) % twoPi;
+        int cardinal = (int)MathF.Round(normalized / (MathF.PI / 2f)) % 4;
+        return (cardinal == 0 && SpatialNavigationRight != null) || (cardinal == 2 && SpatialNavigationLeft != null);
+    }
+
+    /// <summary>
+    /// Keyboard counterpart to <see cref="IsSpatialNavigationOverridePressed(IGamePad)"/>.
+    /// </summary>
+    internal bool IsSpatialNavigationOverridePressedByKeyboard()
+    {
+        (GamepadNavigationMode mode, GraphicalUiElement? spatialRoot) = ResolveGamepadNavigationMode();
+        return mode == Controls.GamepadNavigationMode.Spatial && spatialRoot != null &&
+            IsHorizontalOverrideSelected(GetDigitalDirectionStateFromKeyCombos(ignoreLeftRightMask: true));
+    }
+
+    // Only a Left/Right override suppresses a Slider's value change; an Up/Down override firing on a
+    // diagonal leaves a held Left/Right acting on the Value exactly as it did before overrides won.
+    private bool IsHorizontalOverrideSelected(DigitalDirectionState state)
+    {
+        return state.ShouldFire &&
+            ((state.Right && SpatialNavigationRight != null) || (state.Left && SpatialNavigationLeft != null));
+    }
+
+    // Zeroes the stick's horizontal axis when IsUsingLeftAndRightGamepadDirectionsForNavigation is
+    // false, mirroring the same exclusion GetDigitalDirectionState applies to DPad left/right — a
+    // control that reserves left/right for its own value (e.g. Slider) must not have a horizontal
+    // stick push navigate focus away instead.
+    private (float x, float y) GetEffectiveStickPosition(IGamePad gamepad)
+    {
+        float x = IsUsingLeftAndRightGamepadDirectionsForNavigation ? gamepad.LeftStick.X : 0f;
+        return (x, gamepad.LeftStick.Y);
+    }
+
+    // Snaps a screen-space angle (0 = right, increasing clockwise) to whichever of the four
+    // SpatialNavigation overrides is nearest, so an analog stick push can honor the same explicit
+    // overrides a clean DPad press does.
+    private FrameworkElement? GetCardinalOverride(float angleRadians)
+    {
+        float twoPi = MathF.PI * 2f;
+        float normalized = ((angleRadians % twoPi) + twoPi) % twoPi;
+        int cardinal = (int)MathF.Round(normalized / (MathF.PI / 2f)) % 4;
+
+        return cardinal switch
+        {
+            0 => SpatialNavigationRight,
+            1 => SpatialNavigationDown,
+            2 => SpatialNavigationLeft,
+            3 => SpatialNavigationUp,
+            _ => null,
+        };
+    }
+
+    private float? GetRequestedDirectionAngle(DigitalDirectionState state)
+    {
+        if (!state.ShouldFire)
+        {
+            return null;
+        }
+
+        float x = (state.Right ? 1f : 0f) - (state.Left ? 1f : 0f);
+        float y = (state.Down ? 1f : 0f) - (state.Up ? 1f : 0f);
+        return MathF.Atan2(y, x);
+    }
+
+    private float? TryGetRequestedDirectionAngle(IGamePad gamepad)
+    {
+        DigitalDirectionState state = GetDigitalDirectionState(gamepad);
+        if (state.ShouldFire)
+        {
+            return GetRequestedDirectionAngle(state);
+        }
+
+        if (gamepad.LeftStick.RadialPushedRepeatRate())
+        {
+            (float stickX, float stickY) = GetEffectiveStickPosition(gamepad);
+            if (stickX == 0f && stickY == 0f)
+            {
+                return null;
+            }
+            // AnalogStick.Y is math-convention (+1 = up); screen space is Y-down, so flip the sign.
+            return MathF.Atan2(-stickY, stickX);
+        }
+
+        return null;
+    }
+
+    // Mirrors GetDigitalDirectionState(IGamePad) for the new keyboard arrow-key navigation path
+    // (issue #4272): "held" comes from IsComboDown (KeyDown-based, the keyboard analogue of
+    // ButtonDown) and "fired" from IsComboPushed (the same repeat-rate-aware check TabKeyCombos
+    // already uses), so a held combo only triggers on its own push/repeat pulses. Right/Left reuse
+    // IsUsingLeftAndRightGamepadDirectionsForNavigation -- the same flag a control like Slider
+    // already sets false to keep Left/Right for its own value instead of navigation.
+    private DigitalDirectionState GetDigitalDirectionStateFromKeyCombos(bool ignoreLeftRightMask = false)
+    {
+        bool useLeftRight = ignoreLeftRightMask || IsUsingLeftAndRightGamepadDirectionsForNavigation;
+        bool right = useLeftRight && AnyComboDown(RightKeyCombos);
+        bool left = useLeftRight && AnyComboDown(LeftKeyCombos);
+        bool down = AnyComboDown(DownKeyCombos);
+        bool up = AnyComboDown(UpKeyCombos);
+
+        bool shouldFire =
+            (right && AnyComboPushed(RightKeyCombos)) ||
+            (left && AnyComboPushed(LeftKeyCombos)) ||
+            (down && AnyComboPushed(DownKeyCombos)) ||
+            (up && AnyComboPushed(UpKeyCombos));
+
+        return new DigitalDirectionState(right, left, down, up, shouldFire);
+    }
+
+    private static bool AnyComboDown(List<KeyCombo> combos)
+    {
+        foreach (KeyCombo combo in combos)
+        {
+            if (combo.IsComboDown())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool AnyComboPushed(List<KeyCombo> combos)
+    {
+        foreach (KeyCombo combo in combos)
+        {
+            if (combo.IsComboPushed())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Keyboard counterpart to <see cref="HandleGamepadNavigation(GamePadForNavigation)"/> (issue
+    /// #4272): resolves the same <see cref="GamepadNavigationMode"/> and dispatches to
+    /// <see cref="Gum.Forms.SpatialNavigationService"/> scoring (honoring
+    /// <see cref="SpatialNavigationUp"/>-style overrides) or index-based <see cref="HandleTab(TabDirection, FrameworkElement?, bool)"/>,
+    /// driven by <see cref="UpKeyCombos"/>/<see cref="DownKeyCombos"/>/<see cref="LeftKeyCombos"/>/
+    /// <see cref="RightKeyCombos"/> instead of a gamepad's D-pad/stick. Called once per frame from
+    /// <see cref="HandleKeyboardFocusUpdate"/>, for whichever element currently has focus.
+    /// </summary>
+    private void HandleKeyboardDirectionalNavigation()
+    {
+        (GamepadNavigationMode mode, GraphicalUiElement? spatialRoot) = ResolveGamepadNavigationMode();
+
+        if (mode == Controls.GamepadNavigationMode.Spatial && spatialRoot != null)
+        {
+            FrameworkElement? explicitOverride = GetExplicitDirectionOverride(GetDigitalDirectionStateFromKeyCombos(ignoreLeftRightMask: true));
+            if (explicitOverride != null)
+            {
+                // See the matching self-reference guard in HandleGamepadSpatialNavigation.
+                if (explicitOverride != this)
+                {
+                    MoveFocusTo(explicitOverride);
+                }
+                return;
+            }
+
+            DigitalDirectionState state = GetDigitalDirectionStateFromKeyCombos();
+            float? angle = GetRequestedDirectionAngle(state);
+            if (angle == null)
+            {
+                return;
+            }
+
+            var candidates = Gum.Forms.FrameworkElementTreeExtensions.ProjectToFrameworkElements(spatialRoot.Descendants())
+                .Where(CanElementBeFocused);
+
+            FrameworkElement? best = Gum.Forms.SpatialNavigationService.FindBestCandidate(this, angle.Value, candidates);
+            if (best != null)
+            {
+                MoveFocusTo(best);
+            }
+            return;
+        }
+
+        if (AnyComboPushed(DownKeyCombos) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && AnyComboPushed(RightKeyCombos)))
+        {
+            this.HandleTab(TabDirection.Down, this, loop: true);
+        }
+        else if (AnyComboPushed(UpKeyCombos) ||
+            (IsUsingLeftAndRightGamepadDirectionsForNavigation && AnyComboPushed(LeftKeyCombos)))
+        {
+            this.HandleTab(TabDirection.Up, this, loop: true);
+        }
+    }
+#endif
+
+#if !FRB
+    /// <summary>
+    /// Returns whether the argument visual is the top-most (active) modal — the last visible direct
+    /// child of <see cref="ModalRoot"/>. Tab focus is trapped within this element so that keyboard
+    /// navigation cannot fall through to background modals, mirroring the way mouse input is routed
+    /// only to the top-most modal.
+    /// </summary>
+    static bool IsTopMostModal(GraphicalUiElement? visual)
+    {
+        var modalRoot = ModalRoot;
+        if (visual == null || modalRoot == null || visual.Parent != modalRoot)
+        {
+            return false;
+        }
+
+        var children = modalRoot.Children;
+        if (children == null)
+        {
+            return false;
+        }
+
+        // The top-most modal is the last visible child, matching the input routing in
+        // FormsUtilities which delivers cursor input only to that element.
+        for (int i = children.Count - 1; i > -1; i--)
+        {
+            if (children[i].Visible)
+            {
+                return children[i] == visual;
+            }
+        }
+
+        return false;
+    }
+#endif
+
+    #endregion
+
+    #region Updating State (visual appearance)
+
+    /// <summary>
+    /// Gets the state according to the element's current properties (such as whether it is enabled) and applies it
+    /// to refresh the Visual's appearance.
+    /// </summary>
+    public virtual void UpdateState() { }
+
+    /// <summary>
+    /// Raised before <see cref="GraphicalUiElement.RefreshStyles"/> re-applies
+    /// default states on this element's visual. Subscribers can capture runtime
+    /// property values here that would otherwise be overwritten by state re-application.
+    /// Fired from <see cref="SaveRuntimeProperties"/>; overrides of that method must
+    /// call <c>base.SaveRuntimeProperties()</c> to keep this event firing.
+    /// </summary>
+    public event EventHandler? BeforeRefreshStyles;
+
+    /// <summary>
+    /// Raised after <see cref="GraphicalUiElement.RefreshStyles"/> re-applies default
+    /// states. Subscribers can restore or override visual properties here.
+    /// Fired from <see cref="ApplyRuntimeProperties"/>; overrides of that method must
+    /// call <c>base.ApplyRuntimeProperties()</c> to keep this event firing.
+    /// </summary>
+    public event EventHandler? AfterRefreshStyles;
+
+    /// <summary>
+    /// Text a control received through its property or its no-translate method. RefreshStyles
+    /// restores only this text; text authored on the Visual is re-applied from the Visual's
+    /// state instead. Remembers the original value and whether it was translated, so a
+    /// restore does not translate an already-translated string or translate no-translate text.
+    /// </summary>
+    internal struct CodeAssignedText
+    {
+        private string? _value;
+        private bool _translate;
+        private bool _isSet;
+
+        public void Record(string? value, bool translate)
+        {
+            _value = value;
+            _translate = translate;
+            _isSet = true;
+        }
+
+        public void Clear()
+        {
+            _value = null;
+            _translate = false;
+            _isSet = false;
+        }
+
+        public void Restore(GraphicalUiElement? textComponent)
+        {
+            if (_isSet && textComponent != null)
+            {
+                textComponent.SetProperty(_translate ? "Text" : "TextNoTranslate", _value);
+            }
+        }
+    }
+
+    #region Runtime Property Registration
+
+    private interface IRuntimePropertyRegistration
+    {
+        void Save();
+        void Restore();
+    }
+
+    private class LambdaRegistration<T> : IRuntimePropertyRegistration
+    {
+        private readonly Func<T> _getter;
+        private readonly Action<T> _setter;
+        private T? _savedValue;
+
+        public LambdaRegistration(Func<T> getter, Action<T> setter)
+        {
+            _getter = getter;
+            _setter = setter;
+        }
+
+        public void Save() => _savedValue = _getter();
+        public void Restore() => _setter(_savedValue!);
+    }
+
+    private class ReflectionRegistration : IRuntimePropertyRegistration
+    {
+        private readonly object _target;
+        private readonly System.Reflection.PropertyInfo _propertyInfo;
+        private object? _savedValue;
+
+        public ReflectionRegistration(
+            object target,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type targetType,
+            string propertyName)
+        {
+            _target = target;
+            _propertyInfo = targetType.GetProperty(propertyName)
+                ?? throw new ArgumentException(
+                    $"Property '{propertyName}' not found on type '{targetType.Name}'.");
+        }
+
+        public void Save() => _savedValue = _propertyInfo.GetValue(_target);
+        public void Restore() => _propertyInfo.SetValue(_target, _savedValue);
+    }
+
+    private List<IRuntimePropertyRegistration>? _runtimePropertyRegistrations;
+
+    /// <summary>
+    /// Registers a property on the specified target for automatic preservation
+    /// across <see cref="GraphicalUiElement.RefreshStyles"/> calls. The current
+    /// value is captured before state re-application and restored afterward.
+    /// </summary>
+    [RequiresUnreferencedCode(
+        "The property is resolved by name on the target's own type, so it may be removed under " +
+        "PublishTrimmed if nothing else in the app references it. The GraphicalUiElement and " +
+        "getter/setter overloads do not have this limitation.")]
+    public void RegisterRuntimeProperty(object target, string propertyName)
+    {
+        _runtimePropertyRegistrations ??= new();
+        _runtimePropertyRegistrations.Add(new ReflectionRegistration(target, target.GetType(), propertyName));
+    }
+
+    /// <summary>
+    /// Registers a property on the specified visual for automatic preservation
+    /// across <see cref="GraphicalUiElement.RefreshStyles"/> calls.
+    /// </summary>
+    public void RegisterRuntimeProperty(GraphicalUiElement target, string propertyName)
+    {
+        _runtimePropertyRegistrations ??= new();
+        _runtimePropertyRegistrations.Add(new ReflectionRegistration(target, target.GetType(), propertyName));
+    }
+
+    /// <summary>
+    /// Registers a property on this control for automatic preservation
+    /// across <see cref="GraphicalUiElement.RefreshStyles"/> calls.
+    /// </summary>
+    public void RegisterRuntimeProperty(string propertyName)
+    {
+        _runtimePropertyRegistrations ??= new();
+        _runtimePropertyRegistrations.Add(new ReflectionRegistration(this, GetType(), propertyName));
+    }
+
+    /// <summary>
+    /// Registers a getter/setter pair for automatic preservation across
+    /// <see cref="GraphicalUiElement.RefreshStyles"/> calls. Use this when the
+    /// value to preserve is computed or not a simple reflected property.
+    /// </summary>
+    public void RegisterRuntimeProperty<T>(Func<T> getter, Action<T> setter)
+    {
+        _runtimePropertyRegistrations ??= new();
+        _runtimePropertyRegistrations.Add(new LambdaRegistration<T>(getter, setter));
+    }
+
+    #endregion
+
+    /// <summary>
+    /// Saves runtime property values (such as text content and caret position)
+    /// before <see cref="GraphicalUiElement.RefreshStyles"/> re-applies states.
+    /// Override in controls whose runtime state is stored on the visual layer
+    /// and would be lost during state re-application. Overrides must call
+    /// <c>base.SaveRuntimeProperties()</c> so <see cref="BeforeRefreshStyles"/> fires
+    /// and registered runtime properties are captured.
+    /// </summary>
+    public virtual void SaveRuntimeProperties()
+    {
+        if (_runtimePropertyRegistrations != null)
+        {
+            for (int i = 0; i < _runtimePropertyRegistrations.Count; i++)
+            {
+                _runtimePropertyRegistrations[i].Save();
+            }
+        }
+        BeforeRefreshStyles?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Re-applies runtime property values (such as slider position or scroll offset)
+    /// to the visual tree. Called by <see cref="GraphicalUiElement.RefreshStyles"/>
+    /// after re-applying states, since state application may overwrite visual
+    /// properties that were set programmatically at runtime. Overrides must call
+    /// <c>base.ApplyRuntimeProperties()</c> so <see cref="AfterRefreshStyles"/> fires
+    /// and registered runtime properties are restored.
+    /// </summary>
+    public virtual void ApplyRuntimeProperties()
+    {
+        if (_runtimePropertyRegistrations != null)
+        {
+            for (int i = 0; i < _runtimePropertyRegistrations.Count; i++)
+            {
+                _runtimePropertyRegistrations[i].Restore();
+            }
+        }
+        AfterRefreshStyles?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UpdateStateRecursively()
+    {
+        UpdateStateRecursively(this.Visual);
+    }
+
+    private static void UpdateStateRecursively(GraphicalUiElement gue)
+    { 
+        if(gue is InteractiveGue interactiveGue &&
+            interactiveGue.FormsControlAsObject is FrameworkElement frameworkElement)
+        {
+            frameworkElement.UpdateState();
+        }
+
+        if (gue.Children != null)
+        {
+            foreach (var child in gue.Children)
+            {
+                UpdateStateRecursively(child);
+            }
+        }
+    }
+
+
+    [Obsolete("Use DisabledStateName")]
+    public const string DisabledState = "Disabled";
+    [Obsolete("Use DisabledFocusedStateName")]
+    public const string DisabledFocusedState = "DisabledFocused";
+    [Obsolete("Use EnabledStateName")]
+    public const string EnabledState = "Enabled";
+    [Obsolete("Use FocusedStateName")]
+    public const string FocusedState = "Focused";
+    [Obsolete("Use HighlightedStateName")]
+    public const string HighlightedState = "Highlighted";
+    [Obsolete("Use HighlightedFocusedStateName")]
+    public const string HighlightedFocusedState = "HighlightedFocused";
+    [Obsolete("Use PushedStateName")]
+    public const string PushedState = "Pushed";
+
+    public const string DisabledStateName = "Disabled";
+    public const string DisabledFocusedStateName = "DisabledFocused";
+    public const string EnabledStateName = "Enabled";
+    public const string FocusedStateName = "Focused";
+    public const string HighlightedStateName = "Highlighted";
+    public const string HighlightedFocusedStateName = "HighlightedFocused";
+    public const string PushedStateName = "Pushed";
+
+    public const string SelectedStateName = "Selected";
+    // New as of April 3, 2026
+    public const string SelectedHighlightedStateName = "SelectedHighlighted";
+
+    // These are used in ScrollBarVisual for the OrientationCategory
+    public const string VerticalStateName = "Vertical";
+    public const string HorizontalStateName = "Horizontal";
+
+    protected string GetDesiredState()
+    {
+        var cursor = MainCursor;
+
+        // A render-only host (SkiaGum's GumService, headless SVG export) has no cursor by design,
+        // so a pointer never hovers or pushes anything: only enabled/focused state applies.
+        if (cursor == null)
+        {
+            if (IsEnabled == false)
+            {
+                return isFocused ? DisabledFocusedStateName : DisabledStateName;
+            }
+            return IsFocused ? FocusedStateName : EnabledStateName;
+        }
+
+        bool isPushInputHeldDown = GetIfPushInputIsHeld();
+
+        var primaryDown = cursor.PrimaryDown;
+
+        var isTouchScreen = cursor.LastInputDevice == InputDevice.TouchScreen;
+
+        if (IsEnabled == false)
+        {
+            if (isFocused)
+            {
+                return DisabledFocusedStateName;
+            }
+            else
+            {
+                return DisabledStateName;
+            }
+        }
+        else if (IsFocused)
+        {
+            if (cursor.WindowPushed == visual && primaryDown)
+            {
+                return PushedStateName;
+            }
+            else if (isPushInputHeldDown)
+            {
+                return PushedStateName;
+            }
+            // Even if the cursor is reported as being over the button, if the
+            // cursor got its input from a touch screen then the cursor really isn't
+            // over anything. Therefore, we only show the highlighted state if the cursor
+            // is a physical on-screen cursor
+            else if (GetIfIsOnThisOrChildVisual(cursor) &&
+                !isTouchScreen)
+            {
+                return HighlightedFocusedStateName;
+            }
+            else
+            {
+                return FocusedStateName;
+            }
+        }
+        else if (GetIfIsOnThisOrChildVisual(cursor))
+        {
+            if (cursor.WindowPushed == visual && primaryDown)
+            {
+                return PushedStateName;
+            }
+            // Even if the cursor is reported as being over the button, if the
+            // cursor got its input from a touch screen then the cursor really isn't
+            // over anything. Therefore, we only show the highlighted state if the cursor
+            // is a physical on-screen cursor
+            else if (!isTouchScreen && (cursor.WindowPushed == null || cursor.WindowPushed == visual))
+            {
+                return HighlightedStateName;
+            }
+            else
+            {
+                return EnabledStateName;
+            }
+        }
+        else if (KeepsPushedStateWhenCursorLeaves && cursor.WindowPushed == visual && primaryDown)
+        {
+            // Grabbed, then dragged off. The cursor still owns this visual until release.
+            return PushedStateName;
+        }
+        else
+        {
+            return EnabledStateName;
+        }
+    }
+
+    /// <summary>
+    /// Whether this control keeps its Pushed state while it is the cursor's pushed window with the
+    /// primary button down, even after the cursor moves off it. False by default, so controls drop back
+    /// to Enabled when the cursor leaves. Drag handles (slider and scroll bar thumbs) opt in.
+    /// </summary>
+    internal virtual bool KeepsPushedStateWhenCursorLeaves => false;
+
+    protected virtual bool GetIfPushInputIsHeld() =>
+        GetIfGamepadOrKeyboardPrimaryPushInputIsHeld();
+
+    protected bool GetIfGamepadOrKeyboardPrimaryPushInputIsHeld()
+    {
+        bool isPushInputHeldDown = false;
+
+        for (int i = 0; i < GamePadsForUiControl.Count; i++)
+        {
+            isPushInputHeldDown = isPushInputHeldDown || (GamePadsForUiControl[i].ButtonDown(GamepadButton.A));
+        }
+
+#if !FRB
+        if (!isPushInputHeldDown)
+        {
+            for (int i = 0; i < KeyboardsForUiControl.Count; i++)
+            {
+                foreach (var combo in FrameworkElement.ClickCombos)
+                {
+                    if (combo.IsComboDown() && InteractiveGue.LastVisualPushed == this.Visual)
+                    {
+                        isPushInputHeldDown = true;
+                        break;
+                    }
+                }
+            }
+        }
+#endif
+        return isPushInputHeldDown;
+    }
+
+    protected string GetDesiredStateWithChecked(bool? isChecked)
+    {
+        var baseState = GetDesiredState();
+
+        if (isChecked == true)
+        {
+            return baseState + "On";
+        }
+        else if (isChecked == false)
+        {
+            return baseState + "Off";
+        }
+        else
+        {
+            return baseState + "Indeterminate";
+        }
+    }
+
+
+    private void HandleParentChanged(object? sender, GraphicalUiElement.ParentChangedEventArgs e)
+    {
+        var parentGue = Visual?.Parent as GraphicalUiElement;
+        if (parentGue?.EffectiveManagers != null)
+        {
+            CallLoadedRecursively(Visual!);
+        }
+    }
+
+    private void CallLoadedRecursively(GraphicalUiElement gue)
+    {
+        var frameworkElement = (gue as InteractiveGue)?.FormsControlAsObject as FrameworkElement;
+        frameworkElement?.Loaded?.Invoke(this, EventArgs.Empty);
+
+        foreach(var child in gue.Children)
+        {
+            CallLoadedRecursively(child);
+        }
+    }
+
+#if FRB
+    void HandleEnabledChanged(IWindow window)
+#else
+    void HandleEnabledChanged(object? sender, EventArgs args)
+#endif
+    {
+        if (Visual != null)
+        {
+            this.IsEnabled = Visual.IsEnabled;
+        }
+    }
+
+    #endregion
+
+    public override string ToString()
+    {
+        return $"{this.Visual?.Name} ({this.GetType().Name})";
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    protected virtual void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
+    public bool IsDataBound(string propertyName) => PropertyRegistry.GetBindingExpression(propertyName) != null;
+}

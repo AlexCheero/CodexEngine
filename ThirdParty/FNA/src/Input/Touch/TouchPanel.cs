@@ -115,6 +115,24 @@ namespace Microsoft.Xna.Framework.Input.Touch
 			return new TouchCollection(validTouches.ToArray());
 		}
 
+		/* CodexEngine addition (ThirdParty/FNA/ORIGIN.md): the touches GetState
+		 * would return, copied into the caller's buffer in the same order, with
+		 * nothing allocated. Returns how many were copied (at most into.Length).
+		 */
+		public static int CopyState(TouchLocation[] into)
+		{
+			int count = 0;
+			for (int i = 0; i < MAX_TOUCHES && count < into.Length; i += 1)
+			{
+				if (touches[i].State != TouchLocationState.Invalid)
+				{
+					into[count] = touches[i];
+					count += 1;
+				}
+			}
+			return count;
+		}
+
 		public static GestureSample ReadGesture()
 		{
 			if (gestures.Count == 0)

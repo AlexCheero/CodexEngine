@@ -1,0 +1,2124 @@
+﻿using Gum.Graphics;
+using Microsoft.Xna.Framework.Graphics;
+using RenderingLibrary.Content;
+using RenderingLibrary.Math;
+using RenderingLibrary.Math.Geometry;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Drawing;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using ToolsUtilitiesStandard.Helpers;
+using BlendState = Gum.BlendState;
+using Color = System.Drawing.Color;
+using MathHelper = ToolsUtilitiesStandard.Helpers.MathHelper;
+using Matrix = System.Numerics.Matrix4x4;
+using Vector2 = System.Numerics.Vector2;
+using Vector3 = System.Numerics.Vector3;
+
+namespace RenderingLibrary.Graphics;
+
+#region TextRenderingMode Enum
+
+public enum TextRenderingMode
+{
+    RenderTarget,
+    CharacterByCharacter
+}
+
+#endregion
+
+#region TextRenderingPositionMode
+
+public enum TextRenderingPositionMode
+{
+    SnapToPixel,
+    FreeFloating
+}
+
+#endregion
+
+#region LetterCustomization
+public struct LetterCustomization
+{
+    public float? XOffset;
+    public float? YOffset;
+    public Color? Color;
+    public float? ScaleX;
+    public HorizontalAlignment? ScaleXOrigin;
+    public float? ScaleY;
+    public VerticalAlignment? ScaleYOrigin;
+    public float? RotationDegrees;
+    public char? ReplacementCharacter;
+}
+#endregion
+
+#region ParameterizedLetterCustomizationCall
+
+public class ParameterizedLetterCustomizationCall
+{
+    public string FunctionName { get; set; } = string.Empty;
+    public Func<int, string, LetterCustomization>? Function
+    {
+        get
+        {
+            if(!string.IsNullOrEmpty(FunctionName) && Text.Customizations.TryGetValue(FunctionName, out var func))
+            {
+                return func;
+            }
+            return null;
+        }
+    }
+
+    public Func<int, string, LetterCustomization, LetterCustomization>? ContextFunction
+    {
+        get
+        {
+            if(!string.IsNullOrEmpty(FunctionName) && Text.ContextCustomizations.TryGetValue(FunctionName, out var func))
+            {
+                return func;
+            }
+            return null;
+        }
+    }
+
+    public int CharacterIndex { get; set; }
+
+    public string TextBlock { get; set; } = string.Empty;
+}
+
+#endregion
+
+public class Text : SpriteBatchRenderableBase, IRenderableIpso, IVisible, IWrappedText, IFormsText, ICloneable, IStencilRenderable
+{
+    #region Fields
+
+    public static SpriteFont? DefaultFont
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// The default BitmapFont to use if a Text instance is referencing a null font.
+    /// </summary>
+    public static BitmapFont? DefaultBitmapFont
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// Stores the width of the text object's texture before it has had a chance to render, not including
+    /// the FontScale.
+    /// </summary>
+    /// <remarks>
+    /// A text object may need to be positioned according to its dimensions. Normally this would
+    /// use a text's render target texture. In some situations (before the render pass has occurred,
+    /// or when using character-by-character rendering), the text may not have a render target texture.
+    /// Therefore, the pre-rendered values provide size information.
+    /// </remarks>
+    int? mPreRenderWidth;
+    /// <summary>
+    /// Stores the height of the text object's texture before it has had a chance to render, not including
+    /// the FontScale.
+    /// </summary>
+    /// <remarks>
+    /// See mPreRenderWidth for more information about this member.
+    /// </remarks>
+    int? mPreRenderHeight;
+
+    public Vector2 Position;
+
+    public Color Color
+    {
+        get
+        {
+            return Color.FromArgb(mAlpha, mRed, mGreen, mBlue);
+        }
+        set
+        {
+            mRed = value.R;
+            mGreen = value.G;
+            mBlue = value.B;
+            mAlpha = value.A;
+        }
+    }
+
+    /// <summary>
+    /// When true and the active <see cref="BitmapFont"/> has a <c>Fonts.BitmapFont.ShadowFont</c>,
+    /// a drop shadow is drawn as a second pass (issue #4001): the shadow silhouette is drawn offset by
+    /// <see cref="DropshadowOffsetX"/>/<see cref="DropshadowOffsetY"/> and tinted <see cref="DropshadowColor"/>,
+    /// with the primary glyphs drawn on top. This keeps text and shadow color independent, which baking
+    /// the shadow into the atlas could not.
+    /// </summary>
+    public bool HasDropshadow;
+    public Color DropshadowColor = Color.FromArgb(180, 0, 0, 0);
+    public float DropshadowOffsetX;
+    public float DropshadowOffsetY;
+
+    List<string> mWrappedText = new List<string>();
+
+    // Scratch for the lines of the last wrap, so re-wrapping keeps the strings of lines that did not change.
+    List<string> mPreviousWrappedText = new List<string>();
+    float? mWidth = 200;
+    float mHeight = 200;
+    LinePrimitive? mBounds;
+
+    public List<InlineVariable> InlineVariables { get; private set; } = new List<InlineVariable>();
+
+    BitmapFont? mBitmapFont;
+    Texture2D? mTextureToRender;
+
+    IRenderableIpso? mParent;
+
+    ObservableCollectionNoReset<IRenderableIpso> mChildren = new();
+
+    int mAlpha = 255;
+    int mRed = 255;
+    int mGreen = 255;
+    int mBlue = 255;
+
+    float mFontScale = 1;
+
+    float mOversampleCompensationScale = 1;
+
+    /// <summary>
+    /// Internal-only multiplicative compensation for automatic font oversampling (issue #4317).
+    /// Composes with the public <see cref="FontScale"/> instead of overwriting it -- the raster
+    /// swaps to a higher-resolution <see cref="BitmapFont"/> under zoom, and this scale shrinks it
+    /// back down to the requested on-screen size, so a caller's own FontScale (including inline
+    /// [FontScale] BBCode runs) keeps working unmodified. Defaults to 1 (no compensation).
+    /// </summary>
+    internal float OversampleCompensationScale
+    {
+        get => mOversampleCompensationScale;
+        set
+        {
+            if (value != mOversampleCompensationScale)
+            {
+                mOversampleCompensationScale = value;
+                UpdateWrappedText();
+                mNeedsBitmapFontRefresh = true;
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    BitmapFont? mMeasurementFont;
+
+    /// <summary>
+    /// Optional font used for layout measurement (<see cref="WrappedText"/>/<see cref="WrappedTextWidth"/>/
+    /// <see cref="WrappedTextHeight"/>/word-wrap) instead of <see cref="BitmapFont"/> (issue #4309). When
+    /// set, <see cref="BitmapFont"/> is still used to draw glyphs, but never to measure them -- so layout
+    /// stays stable even while <see cref="BitmapFont"/> is being regenerated at different raster sizes
+    /// under camera-zoom oversampling, whose hinted glyph metrics are not exact multiples of each other
+    /// across raster sizes. Null (the default) falls back to measuring <see cref="BitmapFont"/> directly,
+    /// i.e. today's unchanged behavior.
+    /// </summary>
+    internal BitmapFont? MeasurementFont
+    {
+        get => mMeasurementFont;
+        set
+        {
+            if (mMeasurementFont != value)
+            {
+                mMeasurementFont = value;
+                UpdateWrappedText();
+                mNeedsBitmapFontRefresh = true;
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    BitmapFont? EffectiveMeasurementFont => mMeasurementFont ?? mBitmapFont;
+
+    /// <summary>
+    /// Runs once per frame during this Text's <see cref="IRenderable.PreRender"/>, before texture
+    /// regeneration. Used by <c>TextRuntime</c> (XNALIKE) to automatically re-rasterize at the
+    /// current camera/layer zoom (issue #4317) -- kept here rather than on the runtime because
+    /// PreRender is the render-time hook the layered draw path already calls per visible renderable.
+    /// </summary>
+    internal Action? OnPreRender;
+
+    /// <summary>
+    /// Invoked synchronously at the very start of <see cref="UpdateWrappedText"/> (issue #4542), before
+    /// wrapping/measurement runs -- used by <c>TextRuntime</c> (XNALIKE) to grow this Text's live
+    /// font(s) with any characters <see cref="RawText"/> now needs but the font doesn't have yet. Must
+    /// be synchronous, unlike <see cref="OnPreRender"/>: a property setter like <see cref="RawText"/>
+    /// wraps immediately, before returning, so growth can't be deferred to next frame.
+    /// </summary>
+    internal Action? OnGlyphGrowthCheck;
+
+    private float ComposeFontScale(float baseFontScale) =>
+        baseFontScale * SystemManagers.GlobalFontScale * mOversampleCompensationScale;
+
+    private float EffectiveFontScale => ComposeFontScale(mFontScale);
+
+    /// <summary>
+    /// The scale this text draws at without <see cref="OversampleCompensationScale"/>:
+    /// <see cref="FontScale"/> composed with <see cref="SystemManagers.GlobalFontScale"/>. Oversampling
+    /// rasterizes at FontSize times this times the zoom so each atlas pixel lands on one screen pixel.
+    /// </summary>
+    internal float NominalFontScale => mFontScale * SystemManagers.GlobalFontScale;
+
+    /// <summary>
+    /// The scale to apply to a layout-facing size readback (<see cref="WrappedTextWidth"/>/
+    /// <see cref="WrappedTextHeight"/>/<see cref="EffectiveWidth"/>/<see cref="EffectiveHeight"/>),
+    /// as opposed to <see cref="EffectiveFontScale"/>'s render-facing scale (issue #4309). When
+    /// <see cref="MeasurementFont"/> is set, <c>mPreRenderWidth</c>/<c>mPreRenderHeight</c> were
+    /// already measured at the nominal pixel size against that stable font -- multiplying by the full
+    /// <see cref="EffectiveFontScale"/> (which still includes <see cref="OversampleCompensationScale"/>,
+    /// needed to shrink the physically-larger oversampled <see cref="BitmapFont"/> back down for
+    /// drawing) would double-shrink an already-correctly-sized measurement. Falls back to
+    /// <see cref="EffectiveFontScale"/> when there is no separate measurement font, i.e. today's
+    /// unchanged behavior.
+    /// </summary>
+    private float MeasurementFontScale => mMeasurementFont != null
+        ? NominalFontScale
+        : EffectiveFontScale;
+
+    float IText.FontScale => EffectiveFontScale;
+
+    // Issue #4370: word-wrap must convert a Width constraint using the UNcompensated scale, since
+    // wrap decisions measure words against EffectiveMeasurementFont (native units) -- see
+    // MeasurementFontScale's own doc comment and IWrappedText.WordWrapFontScale.
+    float IWrappedText.WordWrapFontScale => MeasurementFontScale;
+
+    public bool mIsTextureCreationSuppressed;
+
+    bool IWrappedText.IsMidWordLineBreakEnabled => IsMidWordLineBreakEnabled;
+
+    // Defaulting to false, will be turned on in future version
+    // Updating to true on August 3, 2025 for:
+    // https://github.com/vchelaru/Gum/issues/1254
+    // It's now turned on, and we have more unit tests to cover this.
+    public static bool IsMidWordLineBreakEnabled = true;
+
+    SystemManagers? mManagers;
+
+    bool mNeedsBitmapFontRefresh = true;
+
+    // For now this is going to be app-wide, but...maybe we want to make this instance-based?  I'm not sure, but
+    // I don't want to inflate each text object to support something that may not be used, so we'll start with a static.
+    // It'll break code but it won't be hard to respond to.
+    // As of 0.8.7, CharacterByCharacter is the standard in Gum tool
+    public static TextRenderingMode TextRenderingMode = TextRenderingMode.CharacterByCharacter;
+
+    public static TextRenderingPositionMode TextRenderingPositionMode = TextRenderingPositionMode.SnapToPixel;
+
+    public TextRenderingPositionMode? OverrideTextRenderingPositionMode = null;
+
+    #endregion
+
+    #region Properties
+
+    ColorOperation IRenderableIpso.ColorOperation => ColorOperation.Modulate;
+
+    /// <summary>
+    /// The width needed to display the wrapped text. 
+    /// </summary>
+    public float WrappedTextWidth
+    {
+        get
+        {
+            if (mPreRenderWidth != null)
+            {
+                return mPreRenderWidth.Value * MeasurementFontScale;
+            }
+            else if (mTextureToRender?.Width > 0)
+            {
+                return mTextureToRender.Width * EffectiveFontScale;
+            }
+            else
+            {
+                return 0;
+            }
+        }
+    }
+
+    public float WrappedTextHeight
+    {
+        get
+        {
+            if (mPreRenderHeight != null)
+            {
+                return mPreRenderHeight.Value * MeasurementFontScale;
+            }
+            else if (mTextureToRender?.Height > 0)
+            {
+                return mTextureToRender.Height * EffectiveFontScale;
+            }
+            else
+            {
+                return 0;
+            }
+        }
+    }
+
+    public static bool RenderBoundaryDefault
+    {
+        get;
+        set;
+    }
+
+    public string? Name
+    {
+        get;
+        set;
+    }
+
+    int? maxLettersToShow;
+    /// <summary>
+    /// The maximum letters to display. This can be used to 
+    /// create an effect where the text prints out letter-by-letter.
+    /// </summary>
+    public int? MaxLettersToShow
+    {
+        get => maxLettersToShow;
+        set
+        {
+            if (maxLettersToShow != value)
+            {
+                maxLettersToShow = value;
+
+                mNeedsBitmapFontRefresh = true;
+            }
+        }
+    }
+
+    int? maxNumberOfLines;
+    /// <summary>
+    /// The maximum number of lines to display. This can be used to 
+    /// limit how many lines of text are displayed at one time.
+    /// </summary>
+    public int? MaxNumberOfLines
+    {
+        get => maxNumberOfLines;
+        set
+        {
+            if (maxNumberOfLines != value)
+            {
+                maxNumberOfLines = value;
+                UpdateWrappedText();
+
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    public bool IsTruncatingWithEllipsisOnLastLine { get; set; }
+
+    /// <inheritdoc/>
+    public bool IsHeightDependentOnLines { get; set; }
+
+    string? mRawText;
+    public string? RawText
+    {
+        get => mRawText;
+        set
+        {
+            if (mRawText != value)
+            {
+                mRawText = value;
+                // The tags belong to the previous text. The markup path sets them again after assigning RawText.
+                ParsedBbCodeTags = null;
+                UpdateWrappedText();
+
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stores the markup text including BBCode. This should not be
+    /// directly set outside of custom property assignments since setting
+    /// it directly does not update the RawText, WrappedText, or InlineVariables.
+    /// This only exists to make it easier for the code that creates InlineVariables
+    /// to use this.
+    /// </summary>
+    public string? StoredMarkupText { get; set; }
+
+    /// <summary>
+    /// The tags found in the markup text assigned to this Text, with indexes into the text as displayed
+    /// (tags removed). Null when the text has no markup. Replaced, never mutated, each time the text
+    /// changes. Read by <c>TextRuntime.GetTagAtIndex</c>.
+    /// </summary>
+    internal List<Gum.Wireframe.FoundTag>? ParsedBbCodeTags { get; set; }
+
+    public List<string> WrappedText => mWrappedText;
+
+    public float X
+    {
+        get => Position.X;
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "X");
+            Position.X = value;
+        }
+    }
+
+    public float Y
+    {
+        get => Position.Y;
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "Y");
+            Position.Y = value;
+        }
+    }
+
+    public bool FlipHorizontal { get; set; }
+
+    float _rotationValue;
+    public float Rotation
+    {
+        get { return _rotationValue; }
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "Rotation");
+            _rotationValue = value;
+        }
+    }
+
+    public float? Width
+    {
+        get
+        {
+            return mWidth;
+        }
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "Width");
+            if (mWidth != value)
+            {
+                mWidth = value;
+                UpdateWrappedText();
+                UpdateLinePrimitive();
+                UpdatePreRenderDimensions();
+            }
+
+        }
+    }
+
+    public float Height
+    {
+        get
+        {
+            return mHeight;
+        }
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "Height");
+            if (mHeight != value)
+            {
+                mHeight = value;
+
+                if (TextOverflowVerticalMode != TextOverflowVerticalMode.SpillOver)
+                {
+                    UpdateWrappedText();
+                }
+
+                UpdateLinePrimitive();
+
+                if (TextOverflowVerticalMode != TextOverflowVerticalMode.SpillOver)
+                {
+                    UpdatePreRenderDimensions();
+                }
+
+            }
+        }
+    }
+
+    public float EffectiveWidth
+    {
+        get
+        {
+            // I think we want to treat these individually so a 
+            // width could be set but height could be default
+            if (Width != null)
+            {
+                return Width.Value;
+            }
+            // If there is a prerendered width/height, then that means that
+            // the width/height has updated but it hasn't yet made its way to the
+            // texture. This could happen when the text already has a texture, so give
+            // priority to the prerendered values as they may be more up-to-date.
+            else if (mPreRenderWidth.HasValue)
+            {
+                return mPreRenderWidth.Value * MeasurementFontScale;
+            }
+            else if (mTextureToRender != null)
+            {
+                if (mTextureToRender.Width == 0)
+                {
+                    return 10;
+                }
+                else
+                {
+                    return mTextureToRender.Width * EffectiveFontScale;
+                }
+            }
+            else
+            {
+                // This causes problems when the text object has no text:
+                //return 32;
+                return 0;
+            }
+        }
+    }
+
+    public float EffectiveHeight
+    {
+        get
+        {
+            // December 2, 2024
+            // Width now treats 0 width as a proper 0 width. Do we want to do the same for height? Not sure at this point...
+            if (Height != 0)
+            {
+                return Height;
+            }
+            // See EffectiveWidth for an explanation of why the prerendered values need to come first
+            else if (mPreRenderHeight.HasValue)
+            {
+                return mPreRenderHeight.Value * MeasurementFontScale;
+            }
+            else if (mTextureToRender != null)
+            {
+                if (mTextureToRender.Height == 0)
+                {
+                    return 10;
+                }
+                else
+                {
+                    return mTextureToRender.Height * EffectiveFontScale;
+                }
+            }
+            else
+            {
+                return 32;
+            }
+        }
+    }
+
+
+    bool IRenderableIpso.ClipsChildren => false;
+
+    public HorizontalAlignment HorizontalAlignment
+    {
+        get;
+        set;
+    }
+
+    public VerticalAlignment VerticalAlignment
+    {
+        get;
+        set;
+    }
+
+    public IRenderableIpso? Parent
+    {
+        get { return mParent; }
+        set
+        {
+            if (mParent != value)
+            {
+                if (mParent != null)
+                {
+                    mParent.Children.Remove(this);
+                }
+                mParent = value;
+                if (mParent != null)
+                {
+                    mParent.Children.Add(this);
+                }
+            }
+        }
+    }
+
+    TextOverflowVerticalMode textOverflowVerticalMode;
+    public TextOverflowVerticalMode TextOverflowVerticalMode
+    {
+        get => textOverflowVerticalMode;
+        set
+        {
+            if (textOverflowVerticalMode != value)
+            {
+                textOverflowVerticalMode = value;
+                UpdateWrappedText();
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    public float Z
+    {
+        get;
+        set;
+    }
+
+    // Only the CharacterByCharacter path (the default - see TextRenderingMode's declaration) draws
+    // from a single known BitmapFont texture, matching the font resolution RenderCharacterByCharacter
+    // itself uses. RenderTarget mode either draws from a cached mTextureToRender (rare - only after
+    // a render-to-texture pass) or XNA's own SpriteFont (its texture isn't exposed here) - both
+    // fall back to null, which just opts them out of the finer grouping tier.
+    public override object? BatchSortKey =>
+        TextRenderingMode == TextRenderingMode.CharacterByCharacter
+            ? (mBitmapFont ?? DefaultBitmapFont)?.Texture
+            : null;
+
+    public BitmapFont? BitmapFont
+    {
+        get
+        {
+            return mBitmapFont;
+        }
+        set
+        {
+            if (mBitmapFont != value)
+            {
+                // Issue #4309: a plain assignment is a fresh font resolution (Font/FontSize/Bold/Italic
+                // re-resolved), establishing a new measurement baseline -- clear any prior oversample
+                // pin. An oversample-driven display swap goes through SetOversampledDisplayFont
+                // instead, which pins the outgoing value here rather than clearing it.
+                MeasurementFont = null;
+                AssignBitmapFontAndRefresh(value);
+            }
+            //UpdateTextureToRender();
+        }
+    }
+
+    /// <summary>
+    /// Swaps in <paramref name="oversampledFont"/> as the DISPLAY font for camera-zoom oversampling
+    /// (issue #4309), pinning the outgoing (native) <see cref="BitmapFont"/> as <see cref="MeasurementFont"/>
+    /// first if nothing is pinned yet. Layout keeps measuring against whatever was actually being shown
+    /// up to this point, instead of jumping to a different raster size's own (differently-hinted)
+    /// measurement -- a rasterized font's hinted glyph metrics are not exact multiples of each other
+    /// across raster sizes, so re-measuring against each new oversampled raster in turn is what produced
+    /// the jitter this fix eliminates.
+    /// </summary>
+    internal void SetOversampledDisplayFont(BitmapFont oversampledFont)
+    {
+        // A superseded oversampled font is not disposed here: other texts can share it, so TextRuntime's
+        // shared-font map disposes it once no text uses it (#4364, #6814).
+        if (MeasurementFont == null)
+        {
+            MeasurementFont = mBitmapFont;
+        }
+
+        if (mBitmapFont != oversampledFont)
+        {
+            AssignBitmapFontAndRefresh(oversampledFont);
+        }
+    }
+
+    private void AssignBitmapFontAndRefresh(BitmapFont? value)
+    {
+        mBitmapFont = value;
+        UpdateWrappedText();
+        UpdatePreRenderDimensions();
+        mNeedsBitmapFontRefresh = true;
+    }
+
+    public ObservableCollection<IRenderableIpso> Children
+    {
+        get { return mChildren; }
+    }
+
+    public int Alpha
+    {
+        get => mAlpha;
+        set
+        {
+            mAlpha = System.Math.Max(0, System.Math.Min(value, 255));
+        }
+    }
+
+    public int Red
+    {
+        get => mRed;
+        set
+        {
+
+            mRed = System.Math.Max(0, System.Math.Min(value, 255));
+        }
+    }
+
+    public int Green
+    {
+        get => mGreen;
+
+        set
+        {
+            mGreen = System.Math.Max(0, System.Math.Min(value, 255));
+        }
+    }
+
+    public int Blue
+    {
+        get => mBlue;
+        set
+        {
+            mBlue = System.Math.Max(0, System.Math.Min(value, 255));
+        }
+    }
+
+    public float FontScale
+    {
+        get { return mFontScale; }
+        set
+        {
+            global::RenderingLibrary.Graphics.NonFiniteCheck.ThrowIfNotFinite(value, "FontScale");
+
+            var newValue = System.Math.Max(0, value);
+
+            if (newValue != mFontScale)
+            {
+                mFontScale = newValue;
+                UpdateWrappedText();
+                mNeedsBitmapFontRefresh = true;
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    public object? Tag { get; set; }
+
+    public new BlendState? BlendState { get; set; }
+
+    Renderer Renderer
+    {
+        get
+        {
+            if (mManagers == null)
+            {
+                return Renderer.Self;
+            }
+            else
+            {
+                return mManagers.Renderer;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Draws a debug outline around the text's bounds. XNALIKE-only debug aid (used by the Gum tool's
+    /// rulers/distance arrows and the editor's "show text outlines" setting) — not planned for
+    /// Raylib/Skia (#3708).
+    /// </summary>
+    public bool RenderBoundary
+    {
+        get;
+        set;
+    }
+
+    public bool Wrap =>false; 
+
+    float IPositionedSizedObject.Width
+    {
+        get
+        {
+            return EffectiveWidth;
+        }
+        set
+        {
+            Width = value;
+        }
+    }
+
+    float IPositionedSizedObject.Height
+    {
+        get
+        {
+            return EffectiveHeight;
+        }
+        set
+        {
+            Height = value;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Read from the BitmapFont.</remarks>
+    public float DescenderHeight => BitmapFont?.DescenderHeight ?? 0;
+
+    /// <summary>
+    /// Line height in pixels as defined by the BitmapFont, ignoring FontScale
+    /// </summary>
+    public int LineHeightInPixels => BitmapFont?.LineHeightInPixels ?? 32;
+
+    float _lineHeightMultiplier = 1;
+    public float LineHeightMultiplier 
+    { 
+        get => _lineHeightMultiplier;
+        set
+        {
+            if(value != _lineHeightMultiplier)
+            {
+                _lineHeightMultiplier = value;
+                UpdatePreRenderDimensions();
+            }
+        }
+    }
+
+    bool IRenderableIpso.IsRenderTarget => false;
+
+    /// <summary>
+    /// Customization functions, where the key is the name of the custom function in bbcode, and the Func returns
+    /// customization per letter.
+    /// </summary>
+    /// <example>
+    /// LetterCustomization SineWave(int index, string textInBlock)
+    /// {
+    ///   return new LetterCustomization
+    ///   {
+    ///     YOffset = MathF.Sin(DateTime.Now.TotalSeconds + index/5);
+    ///   };
+    /// }
+    /// Text.Customizations["SineWave"] = SineWave;
+    /// </example>
+    public static Dictionary<string, Func<int, string, LetterCustomization>> Customizations { get; private set; }
+        = new ();
+
+    /// <summary>
+    /// Context-aware customization functions. Same as <see cref="Customizations"/> but the function
+    /// receives the letter's current state (color, offset, scale) as a third parameter, enabling
+    /// relative modifications. If a name exists in both dictionaries, this one takes priority.
+    /// </summary>
+    /// <example>
+    /// LetterCustomization Darken(int index, string textInBlock, LetterCustomization context)
+    /// {
+    ///   var c = context.Color ?? System.Drawing.Color.White;
+    ///   return new LetterCustomization
+    ///   {
+    ///     Color = System.Drawing.Color.FromArgb(c.A, c.R / 2, c.G / 2, c.B / 2);
+    ///   };
+    /// }
+    /// Text.ContextCustomizations["Darken"] = Darken;
+    /// </example>
+    public static Dictionary<string, Func<int, string, LetterCustomization, LetterCustomization>> ContextCustomizations { get; private set; }
+        = new ();
+
+    public OverlapDirection OverlapDirection { get; set; } = OverlapDirection.RightOnTop;
+
+    #endregion
+
+    #region Methods
+
+    static Text()
+    {
+        RenderBoundaryDefault = true;
+    }
+
+    public Text()
+    {
+        Initialize(SystemManagers.Default, "Hello");
+    }
+
+    public Text(SystemManagers? managers, string text = "Hello")
+    {
+        Initialize(managers, text);
+    }
+
+    private void Initialize(SystemManagers? managers, string text)
+    {
+        Visible = true;
+        RenderBoundary = RenderBoundaryDefault;
+
+        mManagers = managers;
+
+        mRawText = text;
+        mNeedsBitmapFontRefresh = true;
+
+        HorizontalAlignment = Graphics.HorizontalAlignment.Left;
+        VerticalAlignment = Graphics.VerticalAlignment.Top;
+
+        if (DefaultBitmapFont != null)
+        {
+            this.BitmapFont = DefaultBitmapFont;
+        }
+
+        UpdateLinePrimitive();
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(mBounds))]
+    private void CreateBounds(SystemManagers managers)
+    {
+        mBounds = new LinePrimitive(managers.Renderer?.TryGetSinglePixelTexture());
+        mBounds.Color = Color.LightGreen;
+
+        mBounds.Add(0, 0);
+        mBounds.Add(0, 0);
+        mBounds.Add(0, 0);
+        mBounds.Add(0, 0);
+        mBounds.Add(0, 0);
+    }
+
+    char[] whatToSplitOn = new char[] { ' ' };
+
+    static char[] preservedNewlinableCharacters = new char[] { ',', '-', ':', '.', '?', '!', '&', 
+        // 
+        ')' };
+    /// <summary>
+    /// Re-runs line wrapping and rebuilds <see cref="WrappedText"/>. Normally invoked by the property
+    /// setters that affect wrapping (RawText, Width, FontScale, ...), but also callable after the inline
+    /// BBCode <see cref="InlineVariables"/> are populated: the BBCode assignment path sets RawText (which
+    /// wraps) before the runs exist, so a re-wrap is needed for wrapping to account for an inline
+    /// [FontSize]/[FontScale] run's real size (issue #3520).
+    /// </summary>
+    public void UpdateWrappedText()
+    {
+        OnGlyphGrowthCheck?.Invoke();
+
+        ///////////EARLY OUT/////////////
+        if (this.BitmapFont == null && DefaultBitmapFont == null)
+        {
+            return;
+        }
+
+        ((IWrappedText)this).RebuildLines(mWrappedText, mPreviousWrappedText);
+        mNeedsBitmapFontRefresh = true;
+    }
+
+    const string ellipsis = "...";
+    public void UpdateLines(List<string> lines)
+    {
+        ((IWrappedText)this).UpdateLines(lines);
+
+        mNeedsBitmapFontRefresh = true;
+    }
+
+    /// <summary>
+    /// Returns the size of the string, ignoring font scale, but considering the bitmap font.
+    /// </summary>
+    /// <param name="whatToMeasure"></param>
+    /// <returns></returns>
+    public float MeasureString(string whatToMeasure)
+    {
+        if (EffectiveMeasurementFont != null)
+        {
+            return EffectiveMeasurementFont.MeasureString(whatToMeasure);
+        }
+        else if (DefaultBitmapFont != null)
+        {
+            return DefaultBitmapFont.MeasureString(whatToMeasure);
+        }
+        else
+        {
+#if TEST
+            return 0;
+#else
+            // No font at all (e.g. created before SystemManagers set DefaultBitmapFont). MonoGameGum
+            // never sets DefaultFont, so there is nothing to measure against.
+            return DefaultFont?.MeasureString(whatToMeasure).X ?? 0;
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Span form of <see cref="MeasureString(string)"/>: measures the characters in place with the bitmap
+    /// font when there is one, so line wrapping needs no string per word (#6420).
+    /// </summary>
+    public float MeasureString(ReadOnlySpan<char> whatToMeasure)
+    {
+        BitmapFont? bitmapFontToUse = EffectiveMeasurementFont ?? DefaultBitmapFont;
+        if (bitmapFontToUse != null)
+        {
+            return bitmapFontToUse.MeasureString(whatToMeasure);
+        }
+
+        return MeasureString(whatToMeasure.ToString());
+    }
+
+    /// <summary>
+    /// Returns the size of the string, ignoring font scale, but considering the bitmap font
+    /// and honoring the supplied <paramref name="style"/>. When no BitmapFont is available,
+    /// the style is ignored (there is no way to honor it without glyph metrics) and the method
+    /// falls back to the same behavior as the parameterless <see cref="MeasureString(string)"/>.
+    /// </summary>
+    public float MeasureString(string whatToMeasure, HorizontalMeasurementStyle style)
+    {
+        if (EffectiveMeasurementFont != null)
+        {
+            return EffectiveMeasurementFont.MeasureString(whatToMeasure, style);
+        }
+        else if (DefaultBitmapFont != null)
+        {
+            return DefaultBitmapFont.MeasureString(whatToMeasure, style);
+        }
+        else
+        {
+#if TEST
+            return 0;
+#else
+            // No font at all (e.g. created before SystemManagers set DefaultBitmapFont). MonoGameGum
+            // never sets DefaultFont, so there is nothing to measure against.
+            return DefaultFont?.MeasureString(whatToMeasure).X ?? 0;
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Fast override of <see cref="IFormsText.GetCharacterAdvance(char)"/>: reads the character's
+    /// XAdvance directly off the active BitmapFont instead of measuring a one-character string,
+    /// avoiding both the allocation and the BitmapFont.MeasureString call overhead. Falls back to
+    /// <see cref="MeasureString(string)"/> when no BitmapFont is set.
+    /// </summary>
+    public float GetCharacterAdvance(char character)
+    {
+        var bitmapFontToUse = EffectiveMeasurementFont ?? DefaultBitmapFont;
+        if (bitmapFontToUse == null)
+        {
+            return MeasureString(character.ToString());
+        }
+        return bitmapFontToUse.GetCharacterInfo(character)?.XAdvance ?? 0;
+    }
+
+    // made public so that objects that need to position based off of the texture can force call this
+    public void TryUpdateTextureToRender()
+    {
+        if (mNeedsBitmapFontRefresh)
+        {
+            UpdateTextureToRender();
+        }
+    }
+
+    void IRenderable.PreRender()
+    {
+        OnPreRender?.Invoke();
+        TryUpdateTextureToRender();
+    }
+
+    public void UpdateTextureToRender()
+    {
+        if (!mIsTextureCreationSuppressed && TextRenderingMode == TextRenderingMode.RenderTarget)
+        {
+            BitmapFont? fontToUse = mBitmapFont;
+            if (mBitmapFont == null)
+            {
+                fontToUse = DefaultBitmapFont;
+            }
+
+
+            if (fontToUse != null)
+            {
+                //if (mTextureToRender != null)
+                //{
+                //    mTextureToRender.Dispose();
+                //    mTextureToRender = null;
+                //}
+
+                var returnedRenderTarget = fontToUse.RenderToTexture2D(WrappedText, this.HorizontalAlignment,
+                    mManagers, mTextureToRender, this, MaxLettersToShow);
+                bool isNewInstance = returnedRenderTarget != mTextureToRender;
+
+                if (isNewInstance && mTextureToRender != null)
+                {
+                    mTextureToRender.Dispose();
+
+                    if (mTextureToRender is RenderTarget2D oldRenderTarget)
+                    {
+#pragma warning disable CS0618 // MonoGame never raises ContentLost, but other XNA-family backends compile this too
+                        oldRenderTarget.ContentLost -= SetNeedsRefresh;
+#pragma warning restore CS0618
+                    }
+                    mTextureToRender = null;
+                }
+                mTextureToRender = returnedRenderTarget;
+
+                if (isNewInstance && mTextureToRender is RenderTarget2D newRenderTarget)
+                {
+#pragma warning disable CS0618 // MonoGame never raises ContentLost, but other XNA-family backends compile this too
+                    newRenderTarget.ContentLost += SetNeedsRefresh;
+#pragma warning restore CS0618
+                    mTextureToRender.Name = "Render Target for Text " + this.Name;
+
+                }
+            }
+            else if (mBitmapFont == null)
+            {
+                if (mTextureToRender != null)
+                {
+                    mTextureToRender.Dispose();
+                    mTextureToRender = null;
+                }
+            }
+
+            mPreRenderWidth = null;
+            mPreRenderHeight = null;
+
+            mNeedsBitmapFontRefresh = false;
+        }
+    }
+
+    void SetNeedsRefresh(object? sender, EventArgs args)
+    {
+        mNeedsBitmapFontRefresh = true;
+    }
+
+    void UpdateLinePrimitive()
+    {
+        if(RenderBoundary && this.mManagers != null)
+        {
+            if(mBounds == null)
+            {
+                CreateBounds(this.mManagers);
+            }
+            LineRectangle.UpdateLinePrimitive(mBounds, this);
+        }
+
+    }
+
+
+    public override void Render(ISystemManagers managers)
+    {
+        // See NineSlice for explanation of this Visible check
+        if (!string.IsNullOrEmpty(RawText))
+        {
+            var systemManagers = (SystemManagers)managers;
+            var spriteRenderer = systemManagers.Renderer.SpriteRenderer;
+            // Moved this out of here - it's manually called by the TextManager
+            // This is required because we can't update in the draw call now that
+            // we're using RenderTargets
+            //if (mNeedsBitmapFontRefresh)
+            //{
+            //    UpdateTextureToRender();
+            //}
+            // mBounds is only created once the Text has SystemManagers (see UpdateLinePrimitive).
+            if (RenderBoundary && mBounds != null)
+            {
+                LineRectangle.RenderLinePrimitive(mBounds, spriteRenderer, this, systemManagers, false);
+            }
+
+            if (TextRenderingMode == TextRenderingMode.CharacterByCharacter)
+            {
+                // Issue #6237: ReplaceAlpha and MinAlpha apply to the whole bounds, as they do on Skia.
+                // Only a bake target has the stencil buffer this needs, and the blends mean nothing elsewhere.
+                bool masksBounds = RequiresStencilBuffer && systemManagers.Renderer.IsBakingRenderTarget;
+                Vector2 maskTopLeft = default;
+                Vector2 maskSize = default;
+                float maskRotation = 0;
+                Texture2D pixelTexture = systemManagers.Renderer.SinglePixelTexture;
+                if (masksBounds)
+                {
+                    GetAlphaMaskBounds(out maskTopLeft, out maskSize, out maskRotation);
+                    spriteRenderer.BeginAlphaBoundsMask(pixelTexture, systemManagers.Renderer.SinglePixelSourceRectangle,
+                        maskTopLeft, maskSize, maskRotation, this);
+                }
+
+                // Known limitation (#6261): ReplaceAlpha/MinAlpha write alpha per glyph box, so overlapping
+                // boxes (tight kerning, italics, large outlines) can overwrite each other's alpha. Not addressed.
+                try
+                {
+                    RenderCharacterByCharacter(spriteRenderer);
+                }
+                finally
+                {
+                    if (masksBounds)
+                    {
+                        spriteRenderer.EndAlphaBoundsMask(pixelTexture, systemManagers.Renderer.SinglePixelSourceRectangle,
+                            maskTopLeft, maskSize, maskRotation, this);
+                    }
+                }
+            }
+            else // RenderTarget
+            {
+                if (mTextureToRender == null)
+                {
+                    RenderUsingSpriteFont(spriteRenderer);
+                }
+                else
+                {
+                    RenderUsingBitmapFont(spriteRenderer, systemManagers);
+                }
+            }
+        }
+
+    }
+
+    /// <summary>
+    /// True while the blend is ReplaceAlpha or MinAlpha, which mask the whole text bounds (#6237) through
+    /// the stencil buffer of the render target the text bakes into.
+    /// </summary>
+    public bool RequiresStencilBuffer =>
+        TextRenderingMode == TextRenderingMode.CharacterByCharacter && Renderer.IsAlphaOnlyBlend(BlendState);
+
+    // The block the alpha-only blends apply to: the measured text plus 2 pixels, plus the drop shadow
+    // offset, matching the clip Skia's Text uses. The origin and rotation are the ones DrawTextLines uses.
+    private void GetAlphaMaskBounds(out Vector2 topLeft, out Vector2 size, out float rotationRadians)
+    {
+        UpdateIpsoForRendering();
+
+        float padding = 2;
+        if (HasDropshadow)
+        {
+            padding += System.Math.Max(System.Math.Abs(DropshadowOffsetX), System.Math.Abs(DropshadowOffsetY)) * EffectiveFontScale;
+        }
+
+        float rotationDegrees = this.GetAbsoluteRotation();
+        rotationRadians = -MathHelper.ToRadians(rotationDegrees);
+        BitmapFont.GetRotatedAxes(rotationDegrees, out Vector2 xAxis, out Vector2 yAxis);
+
+        Vector2 origin = new Vector2(mTempForRendering!.GetAbsoluteLeft(), mTempForRendering.GetAbsoluteTop());
+        // Step back by the padding along the text's own x and y axes.
+        topLeft = origin - (padding * xAxis) - (padding * yAxis);
+        size = new Vector2(WrappedTextWidth + 2 * padding, WrappedTextHeight + 2 * padding);
+    }
+
+    // todo: reduce allocs by using a static here (static is prob okay since it can't be multithreaded)
+    static List<int> widths = new List<int>();
+    private void RenderCharacterByCharacter(SpriteRenderer spriteRenderer)
+    {
+        BitmapFont? fontToUse = mBitmapFont;
+        if (mBitmapFont == null)
+        {
+            fontToUse = DefaultBitmapFont;
+        }
+
+
+        if (fontToUse != null)
+        {
+            widths.Clear();
+            int requiredWidth;
+            fontToUse.GetRequiredWidthAndHeight(WrappedText, out requiredWidth, out int _, widths);
+            UpdateIpsoForRendering();
+
+
+            if (InlineVariables.Count > 0)
+            {
+                DrawWithInlineVariables(fontToUse, requiredWidth, spriteRenderer);
+            }
+            else
+            {
+                var absoluteLeft = mTempForRendering.GetAbsoluteLeft();
+                var absoluteTop = mTempForRendering.GetAbsoluteTop();
+
+                var sourceRectangle = new Rectangle(0, 0, 32, 32);
+
+                if (fontToUse.Texture == null)
+                {
+                    if (Sprite.InvalidTexture != null)
+                    {
+                        spriteRenderer.Draw(Sprite.InvalidTexture,
+                            new Rectangle((int)absoluteLeft, (int)absoluteTop, 16, 16),
+                            sourceRectangle,
+                            Color.White,
+                            this);
+                    }
+                }
+                else
+                {
+                    if (HasDropshadow && fontToUse.ShadowFont != null)
+                    {
+                        // Issue #4001: draw the shadow silhouette first, offset and tinted, so the
+                        // primary glyphs land on top of it. The offset scales with the font so it
+                        // stays proportional when the text is scaled.
+                        fontToUse.ShadowFont.DrawTextLines(WrappedText,
+                            HorizontalAlignment,
+                            this,
+                            requiredWidth, widths, spriteRenderer, DropshadowColor,
+                            absoluteLeft + DropshadowOffsetX * EffectiveFontScale,
+                            absoluteTop + DropshadowOffsetY * EffectiveFontScale,
+                            this.GetAbsoluteRotation(),
+                            EffectiveFontScale, EffectiveFontScale, maxLettersToShow,
+                            OverrideTextRenderingPositionMode, lineHeightMultiplier: DrawLineHeightMultiplier,
+                            overlapDirection: OverlapDirection);
+                    }
+
+                    fontToUse.DrawTextLines(WrappedText,
+                        HorizontalAlignment,
+                        this,
+                        requiredWidth, widths, spriteRenderer, Color,
+                        absoluteLeft,
+                        absoluteTop,
+                        this.GetAbsoluteRotation(),
+                        EffectiveFontScale, EffectiveFontScale, maxLettersToShow,
+                        OverrideTextRenderingPositionMode, lineHeightMultiplier: DrawLineHeightMultiplier,
+                        overlapDirection: OverlapDirection);
+                }
+            }
+
+        }
+    }
+
+    List<string> lineByLineList = new List<string>() { "" };
+
+    StyledSubstringSplitter styledSubstringSplitter = new();
+
+    // When drawing line-by-line, we only pass a single 
+    List<int> individualLineWidth = new List<int>() { 0 };
+    private void DrawWithInlineVariables(BitmapFont fontToUse, int requiredWidth, SpriteRenderer spriteRenderer)
+    {
+        // The caller runs UpdateIpsoForRendering first.
+        var tempForRendering = mTempForRendering!;
+
+        int startOfLineIndex = 0;
+
+        var rotation = this.GetAbsoluteRotation();
+        // Runs advance along the text's x axis and lines along its y axis, so a rotated block stays on
+        // its rotated baseline (#6549). At zero rotation the axes are exact units, so the sums below
+        // equal the unrotated ones bit for bit.
+        BitmapFont.GetRotatedAxes(rotation, out Vector2 xAxis, out Vector2 yAxis);
+        Vector2 startOfLine = new Vector2(tempForRendering.GetAbsoluteLeft(), tempForRendering.GetAbsoluteTop());
+        var lettersLeft = maxLettersToShow;
+        for (int i = 0; i < WrappedText.Count; i++)
+        {
+            if (lettersLeft <= 0)
+            {
+                break;
+            }
+            Vector2 startOfRun = startOfLine;
+            var lineOfText = WrappedText[i];
+
+            var color = Color;
+
+            var substrings = GetCachedStyledSubstrings(i, startOfLineIndex, lineOfText);
+
+            if (substrings.Count == 0)
+            {
+                lineByLineList[0] = lineOfText;
+
+                if (HasDropshadow && fontToUse.ShadowFont != null)
+                {
+                    fontToUse.ShadowFont.DrawTextLines(lineByLineList, HorizontalAlignment,
+                        this,
+                        requiredWidth, widths, spriteRenderer, DropshadowColor,
+                        startOfLine.X + DropshadowOffsetX * EffectiveFontScale,
+                        startOfLine.Y + DropshadowOffsetY * EffectiveFontScale,
+                        rotation, EffectiveFontScale,
+                        EffectiveFontScale, lettersLeft, OverrideTextRenderingPositionMode, lineHeightMultiplier: LineHeightMultiplier,
+                        overlapDirection: OverlapDirection);
+                }
+
+                fontToUse.DrawTextLines(lineByLineList, HorizontalAlignment,
+                    this,
+                    requiredWidth, widths, spriteRenderer, color,
+                    startOfLine.X,
+                    startOfLine.Y,
+                    rotation, EffectiveFontScale,
+                    EffectiveFontScale, lettersLeft, OverrideTextRenderingPositionMode, lineHeightMultiplier: LineHeightMultiplier,
+                    overlapDirection: OverlapDirection);
+
+                startOfLine += fontToUse.EffectiveLineHeight(EffectiveFontScale, LineHeightMultiplier) * yAxis;
+                maxLettersToShow -= lineOfText.Length;
+            }
+            else
+            {
+                individualLineWidth[0] = widths[i];
+                float lineHeight = ComputeStyledLineHeight(fontToUse, substrings, out float maxBaseline);
+
+                for(int substringIndex = 0; substringIndex < substrings.Count; substringIndex++)
+                {
+
+                    if (lettersLeft <= 0)
+                    {
+                        break;
+                    }
+
+                    var substring = substrings[substringIndex];
+
+                    lineByLineList[0] = substring.Substring;
+                    color = Color;
+                    ResolveRunFont(substring.Variables, fontToUse, out BitmapFont? runFont, out float fontScale);
+                    BitmapFont effectiveFont = runFont ?? fontToUse;
+                    float yOffset = 0;
+                    float xOffset = 0;
+                    float scaleX = 1;
+                    float scaleY = 1;
+                    float rotationOffset = 0;
+                    for (int variableIndex = 0; variableIndex < substring.Variables.Count; variableIndex++)
+                    {
+                        var variable = substring.Variables[variableIndex];
+                        if (variable.VariableName == nameof(Color))
+                        {
+                            color = (System.Drawing.Color)variable.Value;
+                        }
+                        else if (variable.VariableName == nameof(Red))
+                        {
+                            color = color.WithRed((byte)variable.Value);
+                        }
+                        else if (variable.VariableName == nameof(Green))
+                        {
+                            color = color.WithGreen((byte)variable.Value);
+                        }
+                        else if (variable.VariableName == nameof(Blue))
+                        {
+                            color = color.WithBlue((byte)variable.Value);
+                        }
+                        else if(variable.VariableName == nameof(Y))
+                        {
+                            yOffset = (float)variable.Value;
+                        }
+                        else if(variable.VariableName == "Custom")
+                        {
+                            var function = variable.Value as ParameterizedLetterCustomizationCall;
+
+                            if(function?.Function != null || function?.ContextFunction != null)
+                            {
+                                LetterCustomization response;
+                                if(function.ContextFunction != null)
+                                {
+                                    var context = new LetterCustomization
+                                    {
+                                        XOffset = xOffset,
+                                        YOffset = yOffset,
+                                        Color = color,
+                                        ScaleX = scaleX,
+                                        ScaleY = scaleY,
+                                    };
+                                    response = function.ContextFunction(function.CharacterIndex, function.TextBlock, context);
+                                }
+                                else
+                                {
+                                    response = function.Function!(function.CharacterIndex, function.TextBlock);
+                                }
+
+                                if(response.XOffset != null)
+                                {
+                                    xOffset = response.XOffset.Value;
+                                }
+                                if(response.YOffset != null)
+                                {
+                                    yOffset = response.YOffset.Value;
+                                }
+                                if(response.ReplacementCharacter != null)
+                                {
+                                    lineByLineList[0] = response.ReplacementCharacter.ToString()!;
+                                }
+                                if(response.Color != null)
+                                {
+                                    color = response.Color.Value;
+                                }
+                                if(response.ScaleX != null)
+                                {
+                                    scaleX = response.ScaleX.Value;
+                                }
+                                if(response.ScaleY != null)
+                                {
+                                    scaleY = response.ScaleY.Value;
+                                }
+
+                                // The cell scales about the point its origins name; xOffset/yOffset move its top-left there.
+                                // At scale 1 the cell does not move, so the letter is only measured when scaled.
+                                if(scaleX != 1 || scaleY != 1)
+                                {
+                                    float cellWidth = scaleX != 1 ? fontScale * effectiveFont.MeasureString(lineByLineList[0]) : 0;
+                                    var scaledTopLeft = LetterCellScale.GetScaledTopLeft(0, 0,
+                                        cellWidth,
+                                        fontScale * effectiveFont.LineHeightInPixels,
+                                        fontScale * effectiveFont.BaselineY,
+                                        scaleX, scaleY,
+                                        response.ScaleXOrigin ?? HorizontalAlignment.Center,
+                                        response.ScaleYOrigin ?? VerticalAlignment.Center);
+                                    xOffset += scaledTopLeft.X;
+                                    yOffset += scaledTopLeft.Y;
+                                }
+
+                                if(response.RotationDegrees != null)
+                                {
+                                    rotationOffset = response.RotationDegrees.Value;
+                                }
+                            }
+                        }
+                    }
+
+
+                    var baselineDifference = maxBaseline - (fontScale * effectiveFont.BaselineY);
+                    // The baseline shift and the letter offsets are in the text's own space, so they turn with it.
+                    Vector2 runPosition = startOfRun + (baselineDifference * yAxis) + (xOffset * xAxis) + (yOffset * yAxis);
+
+                    // Issue #3528: gate on the per-run resolved font's own ShadowFont, not the whole-Text
+                    // HasDropshadow - a [HasDropshadow] BBCode tag resolves effectiveFont with (or without)
+                    // a baked ShadowFont independently of the base text's setting, so effectiveFont.ShadowFont
+                    // already reflects this run's state (baking is gated on the same flag - see
+                    // ApplyCurrentDropshadowTo in CustomSetPropertyOnRenderable.cs). When no per-run font tag
+                    // is active, effectiveFont is just the base fontToUse, whose ShadowFont already matches
+                    // this.HasDropshadow, so this check is equivalent to the old one in that case.
+                    if (effectiveFont.ShadowFont != null)
+                    {
+                        effectiveFont.ShadowFont.DrawTextLines(lineByLineList, HorizontalAlignment,
+                            this,
+                            requiredWidth,
+                            individualLineWidth,
+                            spriteRenderer,
+                            DropshadowColor,
+                            runPosition.X + DropshadowOffsetX * fontScale,
+                            runPosition.Y + DropshadowOffsetY * fontScale,
+                            rotation + rotationOffset,
+                            fontScale * scaleX,
+                            fontScale * scaleY,
+                            lettersLeft,
+                            OverrideTextRenderingPositionMode,
+                            lineHeightMultiplier: LineHeightMultiplier,
+                            shiftForOutline: substringIndex == 0,
+                            overlapDirection: OverlapDirection);
+                    }
+
+                    var rect = effectiveFont.DrawTextLines(lineByLineList, HorizontalAlignment,
+                        this,
+                        requiredWidth, 
+                        individualLineWidth,
+                        spriteRenderer, 
+                        color,
+                        runPosition.X,
+                        runPosition.Y,
+                        rotation + rotationOffset, 
+                        fontScale * scaleX, 
+                        fontScale * scaleY, 
+                        lettersLeft, 
+                        OverrideTextRenderingPositionMode, 
+                        lineHeightMultiplier: LineHeightMultiplier,
+                        shiftForOutline:substringIndex == 0,
+                        overlapDirection: OverlapDirection);
+
+                    if (lettersLeft != null)
+                    {
+                        lettersLeft -= substring.Substring.Length;
+                    }
+
+                    startOfRun += (rect.Width / scaleX) * xAxis;
+
+                }
+
+                startOfLine += lineHeight * yAxis;
+            }
+            startOfLineIndex += lineOfText.Length;
+        }
+    }
+
+    /// <summary>
+    /// Computes a styled (inline-variable) line's rendered height in pixels, growing the base line height
+    /// by the tallest inline [FontScale]/[FontSize] run on the line, and returns that tallest run's baseline
+    /// via <paramref name="maxBaseline"/>. Primarily called by <see cref="DrawWithInlineVariables"/> — to
+    /// advance past an enlarged run (so a following line is not drawn on top of it) and to baseline-align
+    /// shorter runs — and exposed so the per-line height can be unit-pinned without rendering.
+    /// </summary>
+    public float ComputeStyledLineHeight(BitmapFont fontToUse, List<StyledSubstring> substrings, out float maxBaseline)
+    {
+        var multipliedBaseHeight = fontToUse.EffectiveLineHeight(EffectiveFontScale, LineHeightMultiplier);
+        float tallestSizeRunHeight = 0;
+
+        maxBaseline = EffectiveFontScale * fontToUse.BaselineY;
+
+        foreach (var substring in substrings)
+        {
+            if (ResolveRunFont(substring.Variables, fontToUse, out BitmapFont? runFont, out float runScale))
+            {
+                BitmapFont font = runFont ?? fontToUse;
+                tallestSizeRunHeight = System.Math.Max(tallestSizeRunHeight, font.EffectiveLineHeight(runScale, 1));
+                maxBaseline = System.Math.Max(maxBaseline, runScale * font.BaselineY);
+            }
+        }
+
+        return TextLineHeight.Combine(multipliedBaseHeight, tallestSizeRunHeight);
+    }
+
+    /// <summary>
+    /// The font and scale one styled run is drawn with: <paramref name="baseFont"/> at the effective base scale,
+    /// changed by the run's own [FontScale] and font-family ("BitmapFont") tags in any order. Each run resolves
+    /// from the base, so a tag on one run never carries into the next. Shared by the draw, the line advance and
+    /// the measurement so the three agree. Returns true when the run has either tag (a size run).
+    /// </summary>
+    private bool ResolveRunFont(List<InlineVariable> variables, BitmapFont? baseFont, out BitmapFont? runFont, out float runScale)
+    {
+        runFont = baseFont;
+        runScale = EffectiveFontScale;
+        bool isSizeRun = false;
+        for (int variableIndex = 0; variableIndex < variables.Count; variableIndex++)
+        {
+            var variable = variables[variableIndex];
+            if (variable.VariableName == nameof(FontScale))
+            {
+                runScale = ComposeFontScale((float)variable.Value);
+                isSizeRun = true;
+            }
+            else if (variable.VariableName == nameof(BitmapFont))
+            {
+                runFont = (BitmapFont?)variable.Value;
+                isSizeRun = true;
+            }
+        }
+        return isSizeRun;
+    }
+
+    // made public for auto tests:
+    public List<StyledSubstring> GetStyledSubstrings(int startOfLineIndex, string lineOfText) =>
+        styledSubstringSplitter.GetStyledSubstrings(startOfLineIndex, lineOfText, InlineVariables);
+
+    // For the lines of WrappedText, which are drawn and measured every frame: the runs are cached until the
+    // line or the inline variables change. Read-only to callers.
+    internal List<StyledSubstring> GetCachedStyledSubstrings(int lineIndex, int startOfLineIndex, string lineOfText) =>
+        styledSubstringSplitter.GetStyledSubstrings(lineIndex, startOfLineIndex, lineOfText, InlineVariables);
+
+    private void RenderUsingBitmapFont(SpriteRenderer spriteRenderer, SystemManagers managers)
+    {
+        UpdateIpsoForRendering();
+
+        Sprite.Render(managers, spriteRenderer, mTempForRendering, mTextureToRender,
+            Color.FromArgb(mAlpha, mRed, mGreen, mBlue), null, false, Rotation,
+            treat0AsFullDimensions: false,
+            objectCausingRendering: this);
+    }
+
+    /// <summary>
+    /// Test-only access to <see cref="UpdateIpsoForRendering"/>'s resulting temp renderable, so unit
+    /// tests can assert on the alignment offset it computes without a real SpriteRenderer/draw pass.
+    /// </summary>
+    internal IRenderableIpso UpdateIpsoForRenderingForTests()
+    {
+        UpdateIpsoForRendering();
+        return mTempForRendering;
+    }
+
+    // Issue #6814: while oversampled, the display font draws at exactly 1/ratio, so its drawn width can
+    // differ from the pinned measurement font's by the hinting difference between the two raster sizes.
+    // Aligning on what is actually drawn keeps centered and right-aligned text placed correctly. Text
+    // with inline styling keeps the measured width, since its runs are measured per style.
+    private float GetDrawnWidthForAlignment()
+    {
+        if (mMeasurementFont == null || mBitmapFont == null || InlineVariables.Count > 0)
+        {
+            return WrappedTextWidth;
+        }
+
+        mBitmapFont.GetRequiredWidthAndHeight(WrappedText, out int drawnWidth, out _);
+        return drawnWidth * EffectiveFontScale;
+    }
+
+    // Issue #6814: the line-height multiplier handed to DrawTextLines. While oversampled, the display
+    // font's line height drawn at exactly 1/ratio differs from the pinned font's by rounding, and that
+    // difference adds up with every line. Scaling the multiplier steps lines by the pinned font's line
+    // height instead, matching the measured box; the glyphs themselves still draw 1:1.
+    private float DrawLineHeightMultiplier
+    {
+        get
+        {
+            if (mMeasurementFont == null || mBitmapFont == null)
+            {
+                return LineHeightMultiplier;
+            }
+
+            float drawnLineHeight = mBitmapFont.LineHeightInPixels * EffectiveFontScale;
+            if (drawnLineHeight <= 0)
+            {
+                return LineHeightMultiplier;
+            }
+
+            return LineHeightMultiplier * mMeasurementFont.LineHeightInPixels * MeasurementFontScale / drawnLineHeight;
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(mTempForRendering))]
+    private void UpdateIpsoForRendering()
+    {
+        if (mTempForRendering == null)
+        {
+            // Why do we need managers?
+            //mTempForRendering = new LineRectangle(managers);
+            // And why do we even need a line rectangle?
+            mTempForRendering = new InvisibleRenderable();
+        }
+
+        mTempForRendering.X = this.X;
+        mTempForRendering.Y = this.Y;
+
+        // Issue #4330 (manual-test finding): a centered Button/RadioButton label visibly shifted
+        // down-and-right once oversampling was actually engaged. Root cause -- this used to recompute
+        // Width/Height inline as mPreRenderWidth/Height * EffectiveFontScale (which INCLUDES
+        // OversampleCompensationScale), while EffectiveWidth/EffectiveHeight below (what this box's
+        // size is compared against to compute the alignment offset) use MeasurementFontScale (which
+        // does NOT include compensation once a MeasurementFont is pinned -- see that property's own
+        // doc comment). mPreRenderWidth/Height are themselves already measured against the STABLE
+        // measurement font (via MeasureString -> EffectiveMeasurementFont), so re-scaling them by
+        // EffectiveFontScale double-applied the compensation, producing a temp box whose size didn't
+        // match EffectiveWidth/EffectiveHeight's own idea of this Text's size -- exactly the same
+        // quantity WrappedTextWidth/WrappedTextHeight already compute correctly, so reuse those
+        // instead of re-deriving it here with the wrong scale.
+        mTempForRendering.Width = GetDrawnWidthForAlignment();
+        mTempForRendering.Height = WrappedTextHeight;
+        //mTempForRendering.Parent = this.Parent;
+
+        float widthDifference = this.EffectiveWidth - mTempForRendering.Width;
+
+        Vector3 alignmentOffset = Vector3.Zero;
+
+        if (this.HorizontalAlignment == Graphics.HorizontalAlignment.Center)
+        {
+            alignmentOffset.X = widthDifference / 2.0f;
+        }
+        else if (this.HorizontalAlignment == Graphics.HorizontalAlignment.Right)
+        {
+            alignmentOffset.X = widthDifference;
+        }
+
+        alignmentOffset.Y = TextHitTesting.GetVerticalAlignmentOffset(
+            this.VerticalAlignment, this.EffectiveHeight, mTempForRendering.Height);
+
+        var absoluteRotation = this.GetAbsoluteRotation();
+        if (absoluteRotation != 0)
+        {
+            var matrix = Matrix.CreateRotationZ(-MathHelper.ToRadians(absoluteRotation));
+
+            alignmentOffset = Vector3.Transform(alignmentOffset, matrix);
+        }
+
+        mTempForRendering.X += alignmentOffset.X;
+        mTempForRendering.Y += alignmentOffset.Y;
+
+        if (this.Parent != null)
+        {
+            mTempForRendering.X += Parent.GetAbsoluteX();
+            mTempForRendering.Y += Parent.GetAbsoluteY();
+
+        }
+    }
+
+    IRenderableIpso? mTempForRendering;
+
+    private void RenderUsingSpriteFont(SpriteRenderer spriteRenderer)
+    {
+
+        Vector2 offset = new Vector2(this.Renderer.Camera.RenderingXOffset, Renderer.Camera.RenderingYOffset);
+
+        float leftSide = offset.X + this.GetAbsoluteX();
+        float topSide = offset.Y + this.GetAbsoluteY();
+
+        SpriteFont? font = DefaultFont;
+        // Maybe this hasn't been loaded yet?
+        if (font != null)
+        {
+            var lineCount = mWrappedText.Count;
+            switch (this.VerticalAlignment)
+            {
+                case Graphics.VerticalAlignment.Top:
+                    offset.Y = topSide;
+                    break;
+                case Graphics.VerticalAlignment.Bottom:
+                    {
+                        float requiredHeight = (lineCount) * font.LineSpacing;
+
+                        offset.Y = topSide + (this.Height - requiredHeight);
+
+                        break;
+                    }
+                case Graphics.VerticalAlignment.Center:
+                    {
+                        float requiredHeight = (lineCount) * font.LineSpacing;
+
+                        offset.Y = topSide + (this.Height - requiredHeight) / 2.0f;
+                        break;
+                    }
+            }
+
+
+
+            float offsetY = offset.Y;
+
+            for (int i = 0; i < lineCount; i++)
+            {
+                offset.X = leftSide;
+                offset.Y = (int)offsetY;
+
+                string line = mWrappedText[i];
+
+                if (HorizontalAlignment == Graphics.HorizontalAlignment.Right)
+                {
+                    offset.X = leftSide + (EffectiveWidth - font.MeasureString(line).X);
+                }
+                else if (HorizontalAlignment == Graphics.HorizontalAlignment.Center)
+                {
+                    offset.X = leftSide + (EffectiveWidth - font.MeasureString(line).X) / 2.0f;
+                }
+
+                offset.X = (int)offset.X; // so we don't have half-pixels that render weird
+
+                spriteRenderer.DrawString(font, line, offset, Color, this);
+                offsetY += font.LineSpacing;
+            }
+        }
+    }
+
+    public override string? ToString()
+    {
+        return this.Name;
+    }
+
+    public void SuppressTextureCreation()
+    {
+        mIsTextureCreationSuppressed = true;
+    }
+
+    public void EnableTextureCreation()
+    {
+        mIsTextureCreationSuppressed = false;
+        mNeedsBitmapFontRefresh = true;
+        //UpdateTextureToRender();
+    }
+
+    public void SetNeedsRefreshToTrue()
+    {
+        mNeedsBitmapFontRefresh = true;
+    }
+
+    public void UpdatePreRenderDimensions()
+    {
+
+        if (this.mBitmapFont != null)
+        {
+            int requiredWidth = 0;
+            int requiredHeight = 0;
+            bool usedStyledSizePass = false;
+
+            if (this.mRawText != null)
+            {
+                // #3481: when the text carries inline [FontScale=N] runs, each line's reported size
+                // must grow by the largest scale covering it, or a tall run overflows its slot and
+                // overlaps the next stacked sibling. EffectiveFontScale <= 0 falls through to the
+                // plain path (everything downstream multiplies by it, so the result is 0 either way,
+                // and it avoids a divide-by-zero in the per-run base-unit conversion).
+                if (InlineVariables.Count > 0 && EffectiveFontScale > 0)
+                {
+                    GetInlineVariableAwareWidthAndHeight(out requiredWidth, out requiredHeight);
+                    usedStyledSizePass = true;
+                }
+                else
+                {
+                    // mBitmapFont is non-null here, so EffectiveMeasurementFont is too.
+                    EffectiveMeasurementFont!.GetRequiredWidthAndHeight(WrappedText, out requiredWidth, out requiredHeight);
+                }
+            }
+
+            mPreRenderWidth = requiredWidth;
+            // The styled size pass already applies the multiplier per line (a size run is not multiplied, #6459),
+            // matching the advance DrawWithInlineVariables takes.
+            mPreRenderHeight = usedStyledSizePass
+                ? requiredHeight
+                : (int)(requiredHeight * LineHeightMultiplier + .5f);
+        }
+    }
+
+    /// <summary>
+    /// Mirrors <see cref="BitmapFont.GetRequiredWidthAndHeight(List{string}, out int, out int, List{int}?)"/>
+    /// but grows each line by the largest inline <see cref="FontScale"/> run covering it (issue #3481).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="mPreRenderWidth"/>/<see cref="mPreRenderHeight"/> are stored in BASE units (the caller
+    /// multiplies by <see cref="EffectiveFontScale"/> downstream), while an inline [FontScale=N] is an
+    /// ABSOLUTE per-run scale (matching how <see cref="DrawWithInlineVariables"/> draws it). So each
+    /// run's contribution is divided by <see cref="EffectiveFontScale"/> to land back in base units.
+    /// Each line is <see cref="TextLineHeight.Compute"/>: the larger of the multiplied base and the tallest
+    /// size run, so the multiplier applies to the base but not to a run, and a line with no runs, or only
+    /// non-scale runs (e.g. Color), is the multiplied base. This equals the advance DrawWithInlineVariables
+    /// takes (#6459), so the caller does not multiply the result by <see cref="LineHeightMultiplier"/> again.
+    /// Line-wrapping is intentionally still base-scale-only (deferred per #3471); this only affects
+    /// size reporting. The outline-thickness padding the BitmapFont path adds is skipped here because
+    /// that field is private to BitmapFont and outline + inline scale is a rare combination.
+    /// </remarks>
+    private void GetInlineVariableAwareWidthAndHeight(out int requiredWidth, out int requiredHeight)
+    {
+        float maxWidth = 0;
+        float totalHeight = 0;
+
+        int startOfLineIndex = 0;
+        for (int lineIndex = 0; lineIndex < WrappedText.Count; lineIndex++)
+        {
+            var line = WrappedText[lineIndex];
+            var substrings = GetCachedStyledSubstrings(lineIndex, startOfLineIndex, line);
+
+            float lineHeightFactor;
+            float lineWidthInBaseUnits;
+
+            if (substrings.Count == 0)
+            {
+                lineHeightFactor = 0;
+                // Only reached from UpdatePreRenderDimensions, which requires mBitmapFont.
+                lineWidthInBaseUnits = mBitmapFont!.MeasureString(line);
+            }
+            else
+            {
+                lineWidthInBaseUnits = MeasureStyledLineInBaseUnits(substrings, out lineHeightFactor);
+            }
+
+            maxWidth = System.Math.Max(maxWidth, lineWidthInBaseUnits);
+            totalHeight += TextLineHeight.Compute(LineHeightInPixels, 1, LineHeightMultiplier, lineHeightFactor);
+
+            startOfLineIndex += line.Length;
+        }
+
+        const int MaxWidthAndHeight = 4096;
+        // Width must round UP (not to-nearest): this value becomes the Text's own self-imposed wrap
+        // width (RelativeToChildren sets Text.Width to it), which is then compared against the same
+        // line's raw, unrounded measurement in IWrappedTextExtensions.UpdateLines. Rounding to-nearest
+        // can round DOWN when the fractional part is < 0.5 (e.g. maxWidth=116.4 -> 116), making that
+        // self-imposed width narrower than the content that produced it, so the very run that determined
+        // the width no longer "fits" and gets force-wrapped (#3645). Only affects fractional widths, which
+        // only occur via inline-run scaling (e.g. [FontScale]) - the non-inline-variable path measures
+        // whole bitmap-font glyph advances, which are already integers.
+        requiredWidth = System.Math.Min((int)System.Math.Ceiling(maxWidth), MaxWidthAndHeight);
+        requiredHeight = System.Math.Min((int)(totalHeight + .5f), MaxWidthAndHeight);
+    }
+
+    /// <summary>
+    /// Sums the base-unit width of a single line already split into styled runs, measuring each run with its
+    /// own inline font (a [FontSize] "BitmapFont" swap run) and scale (a [FontScale] run) — the same per-run
+    /// resolution <see cref="DrawWithInlineVariables"/> draws with — and reports the tallest size run's height
+    /// factor relative to the base scale (0 when the line has no size run, so it is the multiplied base).
+    /// </summary>
+    /// <remarks>
+    /// Shared by the size pass (<see cref="GetInlineVariableAwareWidthAndHeight"/>, #3481/#3523/#3524) and
+    /// the font-aware wrap seam (<see cref="MeasureString(string, int)"/>, #3520) so the measured, drawn, and
+    /// wrapped size of a run cannot drift. A [FontSize=N] run swaps in a font generated at that size which the
+    /// run is drawn with, so measuring it with the base font sizes a RelativeToChildren Text too narrow and
+    /// wraps it at the base size. Only the final run uses TrimRight (matching the whole-line MeasureString the
+    /// plain path uses); interior runs use Full, or each run boundary trims its last glyph (often a space
+    /// before the next run) and the line is under-measured. Widths are returned in BASE units (font scale
+    /// factored out), matching <see cref="MeasureString(string)"/>.
+    /// </remarks>
+    private float MeasureStyledLineInBaseUnits(List<StyledSubstring> substrings, out float lineHeightFactor)
+    {
+        var effectiveFontScale = EffectiveFontScale;
+
+        float maxRunScale = 0;
+        float lineWidthAtScale = 0;
+        for (int substringIndex = 0; substringIndex < substrings.Count; substringIndex++)
+        {
+            var substring = substrings[substringIndex];
+            // runFont is null when no font is loaded yet (see MeasureString); that run then measures as 0.
+            bool isSizeRun = ResolveRunFont(substring.Variables, mBitmapFont, out BitmapFont? runFont, out float runScale);
+            float runHeightScale = 0;
+            if (isSizeRun)
+            {
+                runHeightScale = runScale;
+                if (runFont != null && mBitmapFont != null && mBitmapFont.LineHeightInPixels > 0)
+                {
+                    runHeightScale = runScale * runFont.LineHeightInPixels / mBitmapFont.LineHeightInPixels;
+                }
+            }
+            var measurementStyle = substringIndex == substrings.Count - 1
+                ? HorizontalMeasurementStyle.TrimRight
+                : HorizontalMeasurementStyle.Full;
+            lineWidthAtScale += (runFont?.MeasureString(substring.Substring, measurementStyle) ?? 0) * runScale;
+            maxRunScale = System.Math.Max(maxRunScale, runHeightScale);
+        }
+        lineHeightFactor = effectiveFontScale > 0 ? maxRunScale / effectiveFontScale : 1;
+        return effectiveFontScale > 0 ? lineWidthAtScale / effectiveFontScale : 0;
+    }
+
+    /// <summary>
+    /// Font-aware measurement used by line wrapping (issue #3520): measures <paramref name="whatToMeasure"/>
+    /// (which begins at <paramref name="absoluteStartIndexInStrippedText"/> in the stripped text) honoring the
+    /// inline [FontSize]/[FontScale] runs active over that range, so a line containing an enlarged run wraps at
+    /// the run's real size instead of the base size. Falls back to the base <see cref="MeasureString(string)"/>
+    /// when no inline runs cover the range, keeping plain-text wrapping byte-identical.
+    /// </summary>
+    public float MeasureString(string whatToMeasure, int absoluteStartIndexInStrippedText)
+    {
+        if (InlineVariables.Count == 0)
+        {
+            return MeasureString(whatToMeasure);
+        }
+
+        var substrings = GetStyledSubstrings(absoluteStartIndexInStrippedText, whatToMeasure);
+        if (substrings.Count == 0)
+        {
+            return MeasureString(whatToMeasure);
+        }
+
+        return MeasureStyledLineInBaseUnits(substrings, out _);
+    }
+
+    /// <summary>
+    /// Span form of <see cref="MeasureString(string, int)"/>. Without inline runs it measures in place;
+    /// with them the styled measurement needs a string, so one is made.
+    /// </summary>
+    public float MeasureString(ReadOnlySpan<char> whatToMeasure, int absoluteStartIndexInStrippedText)
+    {
+        if (InlineVariables.Count == 0)
+        {
+            return MeasureString(whatToMeasure);
+        }
+
+        return MeasureString(whatToMeasure.ToString(), absoluteStartIndexInStrippedText);
+    }
+
+    /// <inheritdoc/>
+    public float MeasureStringFullAdvance(string whatToMeasure) => MeasureStringFullAdvance(whatToMeasure.AsSpan());
+
+    /// <inheritdoc cref="MeasureStringFullAdvance(string)"/>
+    public float MeasureStringFullAdvance(ReadOnlySpan<char> whatToMeasure)
+    {
+        // Opt in only when incremental measurement equals measuring the full concatenation: a BitmapFont
+        // must exist (for the no-trim Full style) and no inline BBCode run may be active (those size across
+        // the whole line). Otherwise -1 so UpdateLines concatenates exactly.
+        //
+        // Issue #4370: must measure against EffectiveMeasurementFont (the pinned, stable font), not the
+        // live display BitmapFont directly -- otherwise this fast path silently disagrees with every
+        // other measurement in the wrap loop (MeasureString above) the moment oversampling swaps in a
+        // differently-sized display font, re-wrapping text that never actually changed size on screen.
+        var bitmapFontToUse = EffectiveMeasurementFont ?? DefaultBitmapFont;
+        if (bitmapFontToUse == null || InlineVariables.Count > 0)
+        {
+            return -1;
+        }
+
+        return bitmapFontToUse.MeasureString(whatToMeasure, HorizontalMeasurementStyle.Full);
+    }
+    #endregion
+
+    void IRenderableIpso.SetParentDirect(IRenderableIpso? parent)
+    {
+        mParent = parent;
+    }
+
+    #region IVisible Implementation
+
+    /// <inheritdoc/>
+    public bool Visible
+    {
+        get;
+        set;
+    }
+
+    /// <inheritdoc/>
+    public bool AbsoluteVisible => ((IVisible)this).GetAbsoluteVisible();
+    IVisible? IVisible.Parent => ((IRenderableIpso)this).Parent as IVisible;
+
+    #endregion
+
+    /// <summary>
+    /// Creates a copy with its own wrapped lines, inline variables and children, and no parent,
+    /// render target or runtime hooks. The font is shared.
+    /// </summary>
+    public Text Clone()
+    {
+        var newInstance = (Text)this.MemberwiseClone();
+        newInstance.mParent = null;
+        newInstance.mChildren = new ();
+        // MemberwiseClone shares these lists; re-wrapping or re-parsing markup on one instance
+        // would otherwise rewrite the other's lines and inline-styling runs.
+        newInstance.mWrappedText = new List<string>(mWrappedText);
+        newInstance.mPreviousWrappedText = new List<string>();
+        newInstance.InlineVariables = new List<InlineVariable>(InlineVariables);
+        // The splitter caches runs for this instance's lines and variables; shared, two Texts would clear
+        // each other's cache every frame.
+        newInstance.styledSubstringSplitter = new StyledSubstringSplitter();
+        // The render target belongs to this instance: the clone would redraw its own text into it
+        // or dispose it. The clone renders its own on the next refresh, and measures itself until
+        // then, since the source may have measured from that render target.
+        newInstance.mTextureToRender = null;
+        newInstance.mNeedsBitmapFontRefresh = true;
+        newInstance.UpdatePreRenderDimensions();
+        // These call back into the source's runtime; the clone's runtime wires its own.
+        newInstance.OnPreRender = null;
+        newInstance.OnGlyphGrowthCheck = null;
+
+        return newInstance;
+    }
+
+    object ICloneable.Clone()
+    {
+        return Clone();
+    }
+}

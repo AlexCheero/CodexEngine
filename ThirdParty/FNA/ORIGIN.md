@@ -5,3 +5,9 @@ The client builds the managed FNA project from source. This directory contains t
 The Windows x64 FNA3D, FAudio and SDL3 binaries come from upstream build 44246445383. The native archive SHA-256 is `6981869D31C63DEA57290BD321F2481A769D8053FBCB5DF9AF0297AB95CA920A`. [FNA native build](https://github.com/FNA-XNA/fnalibs-dailies/actions/runs/44246445383)
 
 The upstream FNA license is in `licenses/LICENSE`. Notices for the distributed components ship in the player's `Content/Licenses` directory.
+
+## Engine changes to the FNA sources
+
+- `src/Input/Touch/TouchPanel.cs`: `CopyState(TouchLocation[] into)` added. It copies the touches `GetState()` would
+  return into the caller's buffer and returns how many, allocating nothing (`GetState()` makes a new collection every
+  call). Gum's cursor reads touches through it (`ThirdParty/Gum/ORIGIN.md`). `GetState()` is unchanged.

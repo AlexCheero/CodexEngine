@@ -1,0 +1,170 @@
+﻿using System.Collections.Generic;
+using System.Xml.Serialization;
+using System.Collections;
+#if NET5_0_OR_GREATER
+using System.Diagnostics.CodeAnalysis;
+#endif
+using ToolsUtilities;
+using Vector2 = System.Numerics.Vector2;
+using Matrix = System.Numerics.Matrix4x4;
+using System;
+
+namespace Gum.DataTypes.Variables
+{
+    [XmlInclude(typeof(VariableListSave<string>))]
+    [XmlInclude(typeof(VariableListSave<float>))]
+    [XmlInclude(typeof(VariableListSave<int>))]
+    [XmlInclude(typeof(VariableListSave<long>))]
+    [XmlInclude(typeof(VariableListSave<double>))]
+    [XmlInclude(typeof(VariableListSave<bool>))]
+    [XmlInclude(typeof(VariableListSave<Vector2>))]
+    public abstract class VariableListSave
+    {
+        /// <summary>
+        ///  The type of each individual item in the list. For example, this should be "int" rather than a list of int
+        /// </summary>
+        public string Type
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string Name
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        [XmlIgnore]
+        public string? SourceObject
+        {
+            get
+            {
+                return VariableSave.GetSourceObject(Name);
+            }
+        }
+
+        public string Category
+        {
+            get;
+            set;
+        } = string.Empty;
+        public bool ShouldSerializeCategory() => !string.IsNullOrEmpty(Category);
+
+        public bool IsFile
+        {
+            get;
+            set;
+        }
+
+
+        [XmlIgnore]
+        public Type? PreferredDisplayer { get; set; }
+
+        [XmlIgnore]
+        public string DetailText { get; set; } = string.Empty;
+
+        public string GetRootName()
+        {
+
+            if (string.IsNullOrEmpty(SourceObject))
+            {
+                return Name;
+            }
+            else
+            {
+                return Name.Substring(1 + Name.IndexOf('.'));
+            }
+        }
+
+        public bool IsHiddenInPropertyGrid
+        {
+            get;
+            set;
+        }
+
+
+
+        [XmlIgnore]
+        public abstract IList ValueAsIList
+        {
+            get;
+            set;
+        }
+
+        public abstract void CreateNewList();
+
+        public VariableListSave Clone()
+        {
+            VariableListSave toReturn = (VariableListSave)this.MemberwiseClone();
+
+            if (ValueAsIList != null)
+            {
+                toReturn.CreateNewList();
+                foreach (object value in this.ValueAsIList)
+                {
+                    toReturn.ValueAsIList.Add(value);
+                }
+            }
+            return toReturn;
+        }
+    }
+
+
+    public class VariableListSave<T> : VariableListSave
+    {
+        [XmlIgnore]
+        public override IList ValueAsIList
+        {
+            get
+            {
+                return Value;
+            }
+            set
+            {
+                Value = (List<T>)value;
+            }
+        }
+
+        public List<T> Value
+        {
+            get;
+            set;
+        } = new List<T>();
+
+        // Gated because this file also compiles into GumDataTypesNet6.csproj (netstandard2.0),
+        // which has no trim attributes.
+#if NET5_0_OR_GREATER
+        [UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "Clones this VariableListSave<T> instance, which GumCommon's ILLink.Descriptors.xml preserves in full (preserve=\"all\") under Gum.DataTypes.Variables.*.")]
+        [UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "XmlSerializer falls back to reflection-only serialization when dynamic code is unsupported (Native AOT), so no code is generated at runtime; the IL2026 suppression above covers the trimming side.")]
+#endif
+        public new VariableListSave<T> Clone()
+        {
+            return FileManager.CloneSaveObject<VariableListSave<T>>(this);
+        }
+
+        public VariableListSave()
+        {
+            Value = new List<T>();
+        }
+
+        public override string ToString()
+        {
+            string returnValue = Type + " " + Name;
+
+            if (Value != null)
+            {
+                returnValue = returnValue + " = " + Value;
+            }
+
+            return returnValue;
+        }
+
+        public override void CreateNewList()
+        {
+            Value = new List<T>();
+        }
+    }
+}

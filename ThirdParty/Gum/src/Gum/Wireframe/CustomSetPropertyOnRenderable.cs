@@ -1,0 +1,3970 @@
+﻿#if MONOGAME || KNI || XNA4 || FNA
+#define XNALIKE
+#endif
+using Gum.Content.AnimationChain;
+using Gum.DataTypes;
+using Gum.Graphics.Animation;
+using Gum.RenderingLibrary;
+using RenderingLibrary;
+using RenderingLibrary.Content;
+using RenderingLibrary.Graphics;
+using RenderingLibrary.Graphics.Fonts;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading.Tasks;
+using ToolsUtilitiesStandard.Helpers;
+using System.Net;
+using System.IO;
+using Gum.Localization;
+using System.Security.Policy;
+using Gum.Managers;
+using Gum.Converters;
+using Gum.Wireframe;
+
+#if !FRB && !RAYLIB
+using Gum.GueDeriving;
+#endif
+
+// FRB has no compiled XRuntime types - Glue (FlatRedBall's editor) generates a per-project
+// XRuntime.Generated.cs that this shared Gum file can't reference by concrete type. These FRB-only
+// aliases point at small FRB-only interfaces (declared below, under #if FRB) that mirror the subset
+// of properties Glue's generated runtimes are known to implement with matching names/types, so the
+// FRB dispatch branches below can use the same alias-and-cast idiom the other backends already use
+// via the real compiled Gum.GueDeriving runtime classes.
+#if FRB
+using SpriteRuntimeType = Gum.Wireframe.ISpriteRuntime;
+using NineSliceRuntimeType = Gum.Wireframe.INineSliceRuntime;
+using ContainerRuntimeType = Gum.Wireframe.IContainerRuntime;
+using PolygonRuntimeType = Gum.Wireframe.IPolygonRuntime;
+#else
+using SpriteRuntimeType = Gum.GueDeriving.SpriteRuntime;
+using NineSliceRuntimeType = Gum.GueDeriving.NineSliceRuntime;
+using ContainerRuntimeType = Gum.GueDeriving.ContainerRuntime;
+using PolygonRuntimeType = Gum.GueDeriving.PolygonRuntime;
+#endif
+
+
+
+#if RAYLIB
+using Gum.Renderables;
+using Gum.GueDeriving;
+using RaylibGum.Helpers;
+// The font a BBCode font-run resolves to. On Raylib that is a Raylib_cs.Font; on the XNA-family
+// backends it is a BitmapFont. Mirrored #if so the shared BBCode stack-resolution loop below stays
+// type-neutral (see ApplyFontVariables) - only the font-CREATION body is platform-gated.
+using ResolvedFont = Raylib_cs.Font;
+// The type of InMemoryFontCreator below. On Raylib it produces a live Raylib_cs.Font resource;
+// on the XNA-family backends it produces a pre-baked BitmapFont glyph atlas.
+using FontCreatorType = RaylibGum.Renderables.IRaylibFontCreator;
+namespace RaylibGum.Renderables;
+#else
+using RenderingLibrary.Math.Geometry;
+using Microsoft.Xna.Framework.Graphics;
+using ResolvedFont = RenderingLibrary.Graphics.BitmapFont;
+using FontCreatorType = RenderingLibrary.Graphics.Fonts.IInMemoryFontCreator;
+namespace Gum.Wireframe;
+#endif
+
+#if FRB
+// FRB-only interfaces so this file's FRB dispatch branches can use the same alias-and-cast idiom as
+// the other backends (see SpriteRuntimeType/etc. aliases above). Nothing outside FRB compiles or
+// sees these - Glue's generated runtime classes don't implement them yet (tracked in #3731).
+public interface ISpriteRuntime
+{
+    int Alpha { get; set; }
+    int Red { get; set; }
+    int Green { get; set; }
+    int Blue { get; set; }
+    Gum.RenderingLibrary.Blend Blend { get; set; }
+}
+
+public interface INineSliceRuntime
+{
+    Gum.RenderingLibrary.Blend Blend { get; set; }
+    float? CustomFrameTextureCoordinateWidth { get; set; }
+    int Red { get; set; }
+    int Green { get; set; }
+    int Blue { get; set; }
+    float BorderScale { get; set; }
+    bool IsTilingMiddleSections { get; set; }
+}
+
+public interface IContainerRuntime
+{
+    int Alpha { get; set; }
+    bool IsRenderTarget { get; set; }
+}
+
+public interface IPolygonRuntime
+{
+    int Alpha { get; set; }
+    int Red { get; set; }
+    int Green { get; set; }
+    int Blue { get; set; }
+}
+#endif
+
+public partial class CustomSetPropertyOnRenderable
+{
+    /// <summary>
+    /// The active localization service used by the runtime. Assigning a new
+    /// instance fires <see cref="LocalizationServiceChanged"/> so consumers
+    /// (e.g. <c>GumService</c>) can re-wire <see cref="ILocalizationService.CurrentLanguageChanged"/>
+    /// subscriptions for runtime language switching. Backed by <see cref="LocalizationRuntimeState.Current"/>
+    /// so GumCommon-layer code (e.g. Gum.Expressions' variable-reference evaluator) can read the
+    /// active service without depending on this (per-platform-runtime-compiled) type.
+    /// </summary>
+    public static ILocalizationService? LocalizationService
+    {
+        get => LocalizationRuntimeState.Current;
+        set
+        {
+            if (ReferenceEquals(LocalizationRuntimeState.Current, value))
+            {
+                return;
+            }
+            ILocalizationService? previous = LocalizationRuntimeState.Current;
+            LocalizationRuntimeState.Current = value;
+            LocalizationServiceChanged?.Invoke(previous, value);
+        }
+    }
+
+    /// <summary>
+    /// Raised when <see cref="LocalizationService"/> is replaced. Arguments are
+    /// (previousService, newService) — either may be null.
+    /// </summary>
+    public static event Action<ILocalizationService?, ILocalizationService?>? LocalizationServiceChanged;
+
+    private static readonly ConditionalWeakTable<GraphicalUiElement, string> _localizationKeys = new();
+
+    /// <summary>
+    /// Returns the original (pre-translation) string assigned via the localization
+    /// path on the given element, or null if no localizable text has been assigned
+    /// (or it was overwritten via <c>SetTextNoTranslate</c>).
+    /// </summary>
+    public static string? TryGetLocalizationKey(GraphicalUiElement element)
+    {
+        return _localizationKeys.TryGetValue(element, out string? key) ? key : null;
+    }
+
+#if !FRB
+    private static IRuntimeFontService? _fontService;
+
+    /// <summary>
+    /// Optional font service used for on-demand font creation. In the Gum tool this is
+    /// assigned at startup; game runtimes can assign their own implementation.
+    /// </summary>
+    public static IRuntimeFontService? FontService
+    {
+        get => _fontService;
+        set
+        {
+            _fontService = value;
+#if !RAYLIB
+            // #4563: a signature cached as unresolvable was only unresolvable against the *previous*
+            // FontService -- swapping it in (or clearing it) is a "try again" signal, not a no-op.
+            _knownUnresolvableFontKeys.Clear();
+#endif
+        }
+    }
+#endif
+
+    private static FontCreatorType? _inMemoryFontCreator;
+
+    /// <summary>
+    /// Optional in-memory font creator. When set, font generation bypasses disk entirely. On the
+    /// XNA-family backends the creator produces a <c>BitmapFont</c> directly from raw pixel
+    /// data and .fnt metadata; on Raylib it produces a <c>Raylib_cs.Font</c> from a
+    /// <see cref="BmfcSave"/> descriptor (for example, by rasterizing an atlas with KernSmith). If
+    /// null or if creation fails, falls back to the disk-based <see cref="FontService"/> path (or
+    /// the existing disk / system-font path on Raylib).
+    /// </summary>
+    public static FontCreatorType? InMemoryFontCreator
+    {
+        get => _inMemoryFontCreator;
+        set
+        {
+            _inMemoryFontCreator = value;
+#if !RAYLIB
+            // #4563: same reasoning as FontService's setter above -- a new (or removed) creator gets
+            // a fresh attempt at any signature previously marked unresolvable.
+            _knownUnresolvableFontKeys.Clear();
+
+            // #6154: keep the creator's alpha mode in step with Renderer.UsePremultipliedAlpha.
+            // Unsubscribe first so repeated assignment never subscribes twice. A switch that is off
+            // is not pushed on assignment, so a creator the host configured itself is left alone.
+            Renderer.UsePremultipliedAlphaChanged -= PushPremultiplyAlphaToFontCreator;
+            Renderer.UsePremultipliedAlphaChanged += PushPremultiplyAlphaToFontCreator;
+            if (Renderer.UsePremultipliedAlpha)
+            {
+                PushPremultiplyAlphaToFontCreator(true);
+            }
+#endif
+        }
+    }
+
+#if !RAYLIB
+    private static void PushPremultiplyAlphaToFontCreator(bool premultiply)
+    {
+        if (_inMemoryFontCreator is IPremultipliableFontCreator premultipliable)
+        {
+            premultipliable.PremultiplyAlpha = premultiply;
+        }
+    }
+#endif
+
+    public static event Action<string>? PropertyAssignmentError;
+
+    /// <summary>
+    /// Raises <see cref="PropertyAssignmentError"/>. Exposed so callers outside this class (e.g.
+    /// <c>TextRuntime.RegenerateOversampledFont</c>, which catches <see cref="InMemoryFontCreator"/>
+    /// failures on its own render-time path) can surface a failure the same way the property-assignment
+    /// cascade in this class does, instead of letting the exception propagate.
+    /// </summary>
+    /// <remarks>
+    /// Also writes <paramref name="message"/> to <see cref="Console.Error"/> unconditionally -- #4565:
+    /// <see cref="PropertyAssignmentError"/> has no default subscriber (only the Gum tool's editor
+    /// plugin and tests subscribe), so a consumer that never wires the event up got these failures
+    /// completely silently. This is the single choke point every <c>PropertyAssignmentError?.Invoke</c>
+    /// call site in this class routes through, so the console write covers all of them without each
+    /// site needing its own logging call. <c>Console.Error</c> (not <see cref="System.Diagnostics.Debug"/>,
+    /// which no-ops in a Release-configuration NuGet package) because it works in every build
+    /// configuration and is forwarded to the browser console on Blazor WASM.
+    /// </remarks>
+    internal static void RaisePropertyAssignmentError(string message)
+    {
+        Console.Error.WriteLine($"[Gum] {message}");
+        PropertyAssignmentError?.Invoke(message);
+    }
+
+    // GumRuntime reports a variable reference it cannot apply through this class, but sits below it, so it holds only a hook.
+    // SystemManagers sets it again when it wires the dispatcher; this covers a host that never gets that far (unit tests, hosts
+    // that build elements before initializing).
+#pragma warning disable CA2255 // The 'ModuleInitializer' attribute should not be used in libraries
+    [System.Runtime.CompilerServices.ModuleInitializer]
+#pragma warning restore CA2255
+    internal static void WireReferenceErrorReporting()
+    {
+        GumRuntime.ElementSaveExtensions.ReportPropertyAssignmentError = RaisePropertyAssignmentError;
+    }
+
+    /// <summary>
+    /// Optional resolver that turns a render-target shader file reference (e.g. an <c>.fx</c> path on
+    /// the XNA-family backends, or a <c>.fs</c>/<c>.glsl</c> path on raylib, assigned via
+    /// <c>ContainerRuntime.SourceShaderFile</c>) into a platform effect object, which is stored in
+    /// <see cref="RenderableBase.RenderTargetEffect"/>. Gum core ships no shader loader; the consumer
+    /// (or an opt-in library, the shader equivalent of Gum.Shapes) registers this — typically
+    /// capturing its own graphics device in the closure on xnalike, or calling
+    /// <c>Raylib.LoadShader</c> on raylib. The returned object is boxed into the backend-agnostic
+    /// <see cref="RenderableBase.RenderTargetEffect"/> slot (a
+    /// <c>Microsoft.Xna.Framework.Graphics.Effect</c> on xnalike, a <c>Raylib_cs.Shader</c> on
+    /// raylib). If null, assigning a shader file is a load failure, reported like a missing file, whose
+    /// message names the ShadowDusk package to add; the container renders unshaded only under
+    /// <see cref="MissingFileBehavior.ConsumeSilently"/>. Return null to signal a failed load (missing file / compile error); resolution then
+    /// honors <see cref="GraphicalUiElement.MissingFileBehavior"/>, mirroring sprite source-file
+    /// handling.
+    /// </summary>
+    public static Func<string, object?>? RenderTargetEffectResolver { get; set; }
+
+#if RAYLIB
+    private const string ShadowDuskPackageId = "Gum.raylib.ShadowDusk";
+#elif KNI
+    private const string ShadowDuskPackageId = "Gum.KNI.ShadowDusk";
+#elif FNA
+    private const string ShadowDuskPackageId = "Gum.FNA.ShadowDusk";
+#else
+    private const string ShadowDuskPackageId = "Gum.MonoGame.ShadowDusk";
+#endif
+
+    /// <summary>
+    /// Additional logic to perform before falling back to reflection.
+    /// This can be added by libraries adding additional runtime types
+    /// </summary>
+    public static Func<IRenderableIpso, GraphicalUiElement, string, object, bool>? AdditionalPropertyOnRenderable = null;
+
+    // bool return: whether the assignment was actually handled here, so GraphicalUiElement.SetProperty
+    // can fall back to a Component's own custom variable when nothing in this dispatch claims the
+    // name (issue #4891).
+    public static bool SetPropertyOnRenderable(IRenderableIpso renderableIpso, GraphicalUiElement graphicalUiElement, string propertyName, object? value)
+    {
+        bool handled = false;
+
+        // The handlers below take a non-null value. They unbox value-typed properties (a null value
+        // there throws, as it always has) and read reference-typed ones with as, which tolerates null.
+        object dispatchValue = value!;
+
+        // First try special-casing.
+
+        if (renderableIpso is Text renderableText)
+        {
+            handled = TrySetPropertyOnText(renderableText, graphicalUiElement, propertyName, dispatchValue);
+        }
+#if !FRB
+        // Issue #2925 — dispatch by RUNTIME type for CircleRuntime / RectangleRuntime before
+        // falling through to the renderable-type tree. Both runtimes now own two renderable
+        // slots (fill + stroke) and their mContainedObjectAsIpso may be the fill slot, so a
+        // renderable-type-only dispatch lands legacy "Color" / "Alpha" / "Red" / etc. on the
+        // wrong slot. Routing through the runtime's typed property setters keeps each variable
+        // landing where its pre-two-slot equivalent did, independent of which slot is contained.
+        //
+        // Included on RAYLIB too (#4176): the v3 shape properties (IsFilled/FillRed/FillGreen/
+        // FillBlue/FillAlpha/Stroke*/CustomRadius*/Blend/Color) only exist on the runtime, not on
+        // either raylib renderable slot, so without this dispatch they silently fell through to
+        // SetPropertyThroughReflection, which reflects on the renderable and drops them — a
+        // Rectangle with a custom fill color saved in a project rendered with its default fill
+        // instead on raylib, indistinguishable from a real rendering bug.
+        else if (graphicalUiElement is Gum.GueDeriving.CircleRuntime circleRuntime)
+        {
+            handled = TrySetPropertyOnCircleRuntime(circleRuntime, propertyName, dispatchValue);
+        }
+        else if (graphicalUiElement is Gum.GueDeriving.RectangleRuntime rectangleRuntime)
+        {
+            handled = TrySetPropertyOnRectangleRuntime(rectangleRuntime, propertyName, dispatchValue);
+        }
+#if RAYLIB
+        // #7296 — raylib's ArcRuntime keeps Thickness on the runtime (PreRender resolves
+        // StrokeWidthUnits and pushes it to the LineArc every frame). Without this dispatch the
+        // variable fell to SetPropertyThroughReflection, landed on the LineArc, and was
+        // overwritten by the runtime's default 10 on the next PreRender, so every loaded Arc drew
+        // at the default thickness.
+        else if (graphicalUiElement is Gum.GueDeriving.ArcRuntime arcRuntime)
+        {
+            handled = TrySetPropertyOnArcRuntime(arcRuntime, propertyName, dispatchValue);
+        }
+#endif
+#endif
+#if !RAYLIB
+        else if (renderableIpso is LineCircle)
+        {
+            handled = TrySetPropertyOnLineCircle(renderableIpso, graphicalUiElement, propertyName, dispatchValue);
+        }
+        else if (renderableIpso is LineRectangle)
+        {
+            handled = TrySetPropertyOnLineRectangle(renderableIpso, graphicalUiElement, propertyName, dispatchValue);
+        }
+        else if (renderableIpso is LinePolygon)
+        {
+            handled = TrySetPropertyOnLinePolygon(renderableIpso, graphicalUiElement, propertyName, dispatchValue);
+        }
+        else if (renderableIpso is SolidRectangle)
+        {
+            handled = TrySetPropertyOnSolidRectangle(renderableIpso, propertyName, dispatchValue, handled);
+        }
+#endif
+
+        else if (renderableIpso is Sprite renderableSprite)
+        {
+            handled = TrySetPropertyOnSprite(renderableSprite, graphicalUiElement, propertyName, dispatchValue);
+        }
+        else if (renderableIpso is NineSlice nineSlice)
+        {
+            handled = TrySetPropertyOnNineSlice(nineSlice, graphicalUiElement, propertyName, dispatchValue, handled);
+        }
+        else if (renderableIpso is InvisibleRenderable invisibleRenderable)
+        {
+            handled = TrySetPropertyOnContainer(invisibleRenderable, graphicalUiElement, propertyName, dispatchValue);
+        }
+
+        if (!handled && AdditionalPropertyOnRenderable != null)
+        {
+            handled = AdditionalPropertyOnRenderable(renderableIpso, graphicalUiElement, propertyName, dispatchValue);
+        }
+
+        if (!handled)
+        {
+            handled = GraphicalUiElement.SetPropertyThroughReflection(renderableIpso, graphicalUiElement, propertyName, value);
+        }
+
+        return handled;
+    }
+
+#if !RAYLIB
+    private static bool TrySetPropertyOnSolidRectangle(IRenderableIpso renderableIpso, string propertyName, object value, bool handled)
+    {
+        var solidRect = (SolidRectangle)renderableIpso;
+
+        if (propertyName == "Blend")
+        {
+            var valueAsGumBlend = (Gum.RenderingLibrary.Blend)value;
+
+            var valueAsXnaBlend = valueAsGumBlend.ToBlendState();
+
+            solidRect.BlendState = valueAsXnaBlend;
+
+            handled = true;
+        }
+        else if (propertyName == "Alpha")
+        {
+            int valueAsInt = (int)value;
+            solidRect.Alpha = valueAsInt;
+            handled = true;
+        }
+        else if (propertyName == "Red")
+        {
+            int valueAsInt = (int)value;
+            solidRect.Red = valueAsInt;
+            handled = true;
+        }
+        else if (propertyName == "Green")
+        {
+            int valueAsInt = (int)value;
+            solidRect.Green = valueAsInt;
+            handled = true;
+        }
+        else if (propertyName == "Blue")
+        {
+            int valueAsInt = (int)value;
+            solidRect.Blue = valueAsInt;
+            handled = true;
+        }
+        else if (propertyName == "Color")
+        {
+            //var valueAsColor = (Color)value;
+            if (value is System.Drawing.Color drawingColor)
+            {
+                solidRect.Color = drawingColor;
+            }
+            else if (value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                solidRect.Color = xnaColor.ToSystemDrawing();
+
+            }
+
+            handled = true;
+        }
+
+        return handled;
+    }
+#endif
+
+    private static bool TrySetPropertyOnContainer(InvisibleRenderable invisibleRenderable, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        // A plain GraphicalUiElement (the Gum tool's wrapper for every element) has no runtime to
+        // forward to, so the renderable is set directly (#5169).
+        var containerRuntime = graphicalUiElement as ContainerRuntimeType;
+
+        switch (propertyName)
+        {
+            case "IsRenderTarget":
+                {
+                    bool valueAsBool = value as bool? ?? false;
+                    if (containerRuntime != null)
+                    {
+                        containerRuntime.IsRenderTarget = valueAsBool;
+                    }
+                    else
+                    {
+                        invisibleRenderable.IsRenderTarget = valueAsBool;
+                    }
+                    return true;
+                }
+            case "SourceShaderFile":
+                AssignSourceShaderFileOnContainer(invisibleRenderable, graphicalUiElement, value as string);
+                return true;
+            case "ShaderParameters":
+                AssignShaderParametersOnContainer(invisibleRenderable, graphicalUiElement, value as string);
+                return true;
+            case "Alpha":
+                {
+                    int alpha = InvisibleRenderable.NormalizeDispatchedAlpha(value);
+                    if (containerRuntime != null)
+                    {
+                        containerRuntime.Alpha = alpha;
+                    }
+                    else
+                    {
+                        invisibleRenderable.Alpha = alpha;
+                    }
+                    return true;
+                }
+            default:
+                // A saved shader parameter variable such as Outline_Thickness (#7010).
+                return ShaderParameterVariables.TrySetVariable(invisibleRenderable, propertyName, value);
+        }
+    }
+
+    /// <summary>
+    /// Replaces the container's shader parameters with the values in the saved <c>ShaderParameters</c>
+    /// text (see <see cref="ShaderParameterText"/>). An entry that cannot be read is skipped and
+    /// reported without dropping the rest.
+    /// </summary>
+    public static void AssignShaderParametersOnContainer(IRenderTargetRenderable effectOwner, GraphicalUiElement graphicalUiElement, string? value)
+    {
+        string? error = ShaderParameterVariables.AssignText(effectOwner, value);
+        if (error != null)
+        {
+            string message = "Error setting ShaderParameters on Container";
+            if (graphicalUiElement.Tag != null)
+            {
+                message += $" in {graphicalUiElement.Tag}";
+            }
+            RaisePropertyAssignmentError(message + "\n" + error);
+        }
+    }
+
+    /// <summary>
+    /// Resolves a render-target shader file reference (e.g. an <c>.fx</c> path on the XNA-family
+    /// backends, or a <c>.fs</c>/<c>.glsl</c> path on raylib) into a platform effect via
+    /// <see cref="RenderTargetEffectResolver"/> and stores it in the container's
+    /// <see cref="RenderableBase.RenderTargetEffect"/> slot. Mirrors
+    /// <see cref="AssignSourceFileOnSprite"/>: the resolved effect is cached in
+    /// <see cref="LoaderManager"/> by normalized path so a shader referenced by multiple containers
+    /// loads once, and a failed resolve honors <see cref="GraphicalUiElement.MissingFileBehavior"/>.
+    /// With no resolver registered, or one that returns null, the file fails like a missing file whatever its
+    /// extension (the message names the ShadowDusk package); under ConsumeSilently the container renders
+    /// unshaded and the error is reported through PropertyAssignmentError. Called internally by the string property path.
+    /// </summary>
+    public static void AssignSourceShaderFileOnContainer(IRenderTargetRenderable effectOwner, GraphicalUiElement graphicalUiElement, string? value)
+    {
+        // First, so the container's shader variables follow the file whatever happens below (#7010).
+        ShaderParameterVariables.SetShaderFile(effectOwner, value);
+
+        if (string.IsNullOrEmpty(value))
+        {
+            effectOwner.RenderTargetEffect = null;
+            return;
+        }
+
+        // No resolver registered: a shader that cannot load fails like a missing file (#7053) rather than
+        // silently rendering unshaded. The consumer registers a resolver (the ShadowDusk package for the
+        // runtime, or their own, e.g. Raylib.LoadShader on raylib).
+        if (RenderTargetEffectResolver == null)
+        {
+            string noResolverMessage = ShaderResolverRequirement.BuildNoResolverMessage(value, graphicalUiElement.Tag, ShadowDuskPackageId);
+            if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+            {
+                throw new System.IO.FileNotFoundException(noResolverMessage);
+            }
+            effectOwner.RenderTargetEffect = null;
+            RaisePropertyAssignmentError(noResolverMessage);
+            return;
+        }
+
+        var loaderManager = global::RenderingLibrary.Content.LoaderManager.Self;
+
+        if (ToolsUtilities.FileManager.IsRelative(value) && ToolsUtilities.FileManager.IsUrl(value) == false)
+        {
+            value = ToolsUtilities.FileManager.RelativeDirectory + value;
+            value = ToolsUtilities.FileManager.RemoveDotDotSlash(value);
+        }
+
+        // LoaderManager caches disposables by normalized path (same convention as the texture
+        // cache) so a shader referenced by multiple containers loads once. A raylib Shader is a
+        // struct (not IDisposable), so it falls through the disposable cache below and simply
+        // re-resolves each time — acceptable for a first implementation.
+        if (loaderManager.CacheTextures)
+        {
+            var cachedEffect = loaderManager.GetDisposable(value);
+            if (cachedEffect != null)
+            {
+                effectOwner.RenderTargetEffect = cachedEffect;
+                return;
+            }
+        }
+
+        object? resolvedEffect = null;
+        Exception? resolveException = null;
+        try
+        {
+            resolvedEffect = RenderTargetEffectResolver(value);
+        }
+        catch (Exception ex)
+        {
+            resolveException = ex;
+        }
+
+        if (resolvedEffect == null)
+        {
+            // Resolver registered but couldn't produce an effect (missing file or compile/load error).
+            // Mirror Sprite source-file handling: honor MissingFileBehavior, else report the error.
+            string message = $"Error setting SourceShaderFile on Container";
+            if (graphicalUiElement.Tag != null)
+            {
+                message += $" in {graphicalUiElement.Tag}";
+            }
+            message += $"\n{value}";
+            message += "\nCheck if the file exists. If necessary, set FileManager.RelativeDirectory";
+            message += "\nThe current relative directory is:\n" + ToolsUtilities.FileManager.RelativeDirectory;
+            if (resolveException == null)
+            {
+                // The resolver returned nothing without throwing (the ShadowDusk loaders throw when they
+                // fail), so no resolver in the chain handled the file.
+                message += "\n" + ShaderResolverRequirement.BuildDeclinedHint(ShadowDuskPackageId);
+            }
+            if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+            {
+                if (ObjectFinder.Self.GumProjectSave == null)
+                {
+                    message += "\nNo Gum project has been loaded";
+                }
+                throw new System.IO.FileNotFoundException(message, resolveException);
+            }
+            effectOwner.RenderTargetEffect = null;
+            RaisePropertyAssignmentError(resolveException != null ? message + "\n" + resolveException.ToString() : message);
+            return;
+        }
+
+        if (loaderManager.CacheTextures && resolvedEffect is IDisposable disposableEffect)
+        {
+            loaderManager.AddDisposable(value, disposableEffect);
+        }
+
+        effectOwner.RenderTargetEffect = resolvedEffect;
+    }
+
+    private static bool TrySetPropertyOnNineSlice(NineSlice nineSlice, GraphicalUiElement graphicalUiElement, string propertyName, object value, bool handled)
+    {
+
+        var nineSliceRuntime = graphicalUiElement as NineSliceRuntimeType;
+
+        if (propertyName == "SourceFile")
+        {
+            graphicalUiElement.ChangeRenderableAndUpdateLayout((value: value as string, graphicalUiElement, nineSlice),
+                static state => AssignSourceFileOnNineSlice(state.value, state.graphicalUiElement, state.nineSlice));
+            handled = true;
+        }
+        else if (propertyName == "Blend")
+        {
+            var valueAsGumBlend = (Gum.RenderingLibrary.Blend)value;
+
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.Blend = valueAsGumBlend;
+            }
+
+            handled = true;
+        }
+        else if (propertyName == nameof(NineSlice.CustomFrameTextureCoordinateWidth))
+        {
+            var asFloat = value as float?;
+
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.CustomFrameTextureCoordinateWidth = asFloat;
+            }
+
+            handled = true;
+        }
+        else if (propertyName == "Color")
+        {
+#if FRB
+#if !RAYLIB
+            if (value is System.Drawing.Color drawingColor)
+            {
+                nineSlice.Color = drawingColor;
+            }
+            else if (value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                nineSlice.Color = xnaColor.ToSystemDrawing();
+
+            }
+            handled = true;
+#else
+            if (value is System.Drawing.Color drawingColor)
+            {
+                nineSlice.Color = drawingColor.ToRaylib();
+                handled = true;
+            }
+#endif
+#else
+            if (nineSliceRuntime != null)
+            {
+                if (value is System.Drawing.Color drawingColor)
+                {
+#if RAYLIB
+                    nineSliceRuntime.Color = drawingColor.ToRaylib();
+#else
+                    // NineSliceRuntime.Color is XNA-typed on this backend (unlike the renderable's
+                    // System.Drawing-typed Color), so the incoming System.Drawing value needs the
+                    // same ToXNA conversion the runtime's own getter uses in reverse.
+                    nineSliceRuntime.Color = global::RenderingLibrary.Graphics.XNAExtensions.ToXNA(drawingColor);
+#endif
+                    handled = true;
+                }
+#if !RAYLIB
+                else if (value is Microsoft.Xna.Framework.Color xnaColor)
+                {
+                    nineSliceRuntime.Color = xnaColor;
+                    handled = true;
+                }
+#endif
+            }
+#endif
+        }
+        else if(propertyName == "Red")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.Red = (int)value;
+            }
+            handled = true;
+        }
+        else if (propertyName == "Green")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.Green = (int)value;
+            }
+            handled = true;
+        }
+        else if (propertyName == "Blue")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.Blue = (int)value;
+            }
+            handled = true;
+        }
+        else if (propertyName == "Texture")
+        {
+            graphicalUiElement.ChangeRenderableAndUpdateLayout((nineSlice, texture: (Texture2D)value),
+                static state => state.nineSlice.SetSingleTexture(state.texture));
+            handled = true;
+        }
+        else if(propertyName == nameof(NineSlice.BorderScale))
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.BorderScale = (float)value;
+            }
+            handled = true;
+        }
+#if !FRB
+        else if(propertyName == "CustomBorderScaleLeft")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.CustomBorderScaleLeft = (float?)value;
+            }
+            handled = true;
+        }
+        else if(propertyName == "CustomBorderScaleTop")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.CustomBorderScaleTop = (float?)value;
+            }
+            handled = true;
+        }
+        else if(propertyName == "CustomBorderScaleRight")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.CustomBorderScaleRight = (float?)value;
+            }
+            handled = true;
+        }
+        else if(propertyName == "CustomBorderScaleBottom")
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.CustomBorderScaleBottom = (float?)value;
+            }
+            handled = true;
+        }
+#endif
+        else if(propertyName == nameof(NineSlice.IsTilingMiddleSections))
+        {
+            if (nineSliceRuntime != null)
+            {
+                nineSliceRuntime.IsTilingMiddleSections = (bool)value;
+            }
+            handled = true;
+        }
+
+            // Texture coordiantes like TextureLeft, TextureRight, TextureWidth, and TextureHeight
+            // are handled by GraphicalUiElement so we don't have to handle it here
+
+            return handled;
+    }
+
+    private static void AssignSourceFileOnNineSlice(string? value, GraphicalUiElement graphicalUiElement, NineSlice nineSlice)
+    {
+        var loaderManager = global::RenderingLibrary.Content.LoaderManager.Self;
+
+        if (string.IsNullOrEmpty(value))
+        {
+            nineSlice.SetSingleTexture(null);
+        }
+        else if (AnimationChainListFileLoader.IsAnimationChainFile(value))
+        {
+            AnimationChainList? animationChainList = AnimationChainListFileLoader.Load(ref value, loaderManager);
+
+            nineSlice.AnimationChains = animationChainList;
+
+            nineSlice.RefreshCurrentChainToDesiredName();
+
+            nineSlice.UpdateToCurrentAnimationFrame();
+
+            graphicalUiElement.UpdateTextureValuesFrom(nineSlice);
+
+        }
+        else
+        {
+            if (ToolsUtilities.FileManager.IsRelative(value))
+            {
+                value = ToolsUtilities.FileManager.RelativeDirectory + value;
+                value = ToolsUtilities.FileManager.RemoveDotDotSlash(value);
+            }
+
+#if !RAYLIB
+            if (NineSliceExtensions.GetIfShouldUsePattern(value))
+            {
+                nineSlice.SetTexturesUsingPattern(value, SystemManagers.Default);
+            }
+            else
+#endif
+            {
+
+#if !RAYLIB
+                Microsoft.Xna.Framework.Graphics.Texture2D? texture =
+                    Sprite.InvalidTexture;
+
+                try
+                {
+                    texture =
+                        loaderManager.LoadContent<Microsoft.Xna.Framework.Graphics.Texture2D>(value);
+                }
+                catch (Exception)
+                {
+                    // Treated the same as a missing file below.
+                    texture = null;
+                }
+
+                if (texture == null)
+                {
+                    // On desktop the loader returns null for a missing file instead of throwing, and a
+                    // genuine load error is funneled here too. Honor MissingFileBehavior; otherwise fall
+                    // back to the invalid-texture placeholder, matching the prior catch behavior.
+                    if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+                    {
+                        string message = $"Error setting SourceFile on NineSlice named {nineSlice.Name}:\n{value}";
+                        throw new System.IO.FileNotFoundException(message);
+                    }
+                    texture = Sprite.InvalidTexture;
+                }
+                nineSlice.SetSingleTexture(texture);
+#else
+                // Raylib has neither atlas (AtlasedTexture) nor tiled-pattern
+                // (SetTexturesUsingPattern) NineSlice support, and no InvalidTexture placeholder
+                // (Sprite.InvalidTexture lives on the XNA-only RenderingLibrary.Graphics.Sprite) -
+                // so a load failure here can only honor MissingFileBehavior.ThrowException or
+                // leave the texture unset.
+                Texture2D? texture = null;
+
+                try
+                {
+                    texture =
+                        loaderManager.LoadContent<Texture2D>(value);
+                }
+                catch (Exception)
+                {
+                    if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+                    {
+                        string message = $"Error setting SourceFile on NineSlice named {nineSlice.Name}:\n{value}";
+                        throw new System.IO.FileNotFoundException(message);
+                    }
+                    // do nothing?
+                }
+                nineSlice.SetSingleTexture(texture);
+#endif
+
+            }
+        }
+    }
+
+    private static bool TrySetPropertyOnSprite(Sprite sprite, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        bool handled = false;
+
+        var spriteRuntime = graphicalUiElement as SpriteRuntimeType;
+
+        switch (propertyName)
+        {
+            case "SourceFile":
+                {
+                    var asString = value as String;
+                    handled = AssignSourceFileOnSprite(sprite, graphicalUiElement, asString);
+                    break;
+                }
+            case nameof(Sprite.Alpha):
+                {
+                    int valueAsInt = (int)value;
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Alpha = valueAsInt;
+                    }
+#if FRB
+                    else
+                    {
+                        sprite.Alpha = valueAsInt;
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.Red):
+                {
+                    int valueAsInt = (int)value;
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Red = valueAsInt;
+                    }
+#if FRB
+                    else
+                    {
+                        sprite.Red = valueAsInt;
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.Green):
+                {
+                    int valueAsInt = (int)value;
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Green = valueAsInt;
+                    }
+#if FRB
+                    else
+                    {
+                        sprite.Green = valueAsInt;
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.Blue):
+                {
+                    int valueAsInt = (int)value;
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Blue = valueAsInt;
+                    }
+#if FRB
+                    else
+                    {
+                        sprite.Blue = valueAsInt;
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.Color):
+                {
+#if FRB
+                    if (value is System.Drawing.Color drawingColor)
+                    {
+                        sprite.Color = drawingColor;
+                    }
+                    else if (value is Microsoft.Xna.Framework.Color xnaColor)
+                    {
+                        sprite.Color = xnaColor.ToSystemDrawing();
+                    }
+#else
+                    if (spriteRuntime != null)
+                    {
+                        if (value is System.Drawing.Color drawingColor)
+                        {
+#if RAYLIB
+                            spriteRuntime.Color = drawingColor.ToRaylib();
+#else
+                            // SpriteRuntime.Color is XNA-typed on this backend (unlike the renderable's
+                            // System.Drawing-typed Color), so the incoming System.Drawing value needs the
+                            // same ToXNA conversion the runtime's own getter uses in reverse.
+                            spriteRuntime.Color = global::RenderingLibrary.Graphics.XNAExtensions.ToXNA(drawingColor);
+#endif
+                        }
+#if !RAYLIB
+                        else if (value is Microsoft.Xna.Framework.Color xnaColor)
+                        {
+                            spriteRuntime.Color = xnaColor;
+                        }
+#endif
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case "Blend":
+                {
+                    var valueAsGumBlend = (Gum.RenderingLibrary.Blend)value;
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Blend = valueAsGumBlend;
+                    }
+#if FRB
+                    else
+                    {
+                        sprite.BlendState = valueAsGumBlend.ToBlendState();
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.Animate):
+                {
+#if FRB
+                    sprite.Animate = (bool)value;
+#else
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.Animate = (bool)value;
+                    }
+#endif
+                    handled = true;
+                    break;
+                }
+            case nameof(Sprite.CurrentChainName):
+                {
+#if FRB
+                    sprite.CurrentChainName = (string)value;
+#else
+                    if (spriteRuntime != null)
+                    {
+                        spriteRuntime.CurrentChainName = (string)value;
+                    }
+#endif
+                    graphicalUiElement.UpdateTextureValuesFrom(sprite);
+                    graphicalUiElement.UpdateLayout();
+                    handled = true;
+                    break;
+                }
+#if !FRB
+            case nameof(SpriteRuntime.RenderTargetTextureSource):
+                {
+                    var runtime = graphicalUiElement as SpriteRuntime;
+                    if (runtime != null)
+                    {
+                        if (value == null)
+                        {
+                            runtime.RenderTargetTextureSource = null;
+                        }
+                        else if (value is IRenderableIpso renderableIpso)
+                        {
+                            runtime.RenderTargetTextureSource = renderableIpso;
+                        }
+                        else if (value is string asStringValue)
+                        {
+                            runtime.RenderTargetTextureSource =
+                                (graphicalUiElement.GetTopParent() as GraphicalUiElement)?.FindByName(asStringValue);
+                        }
+                        handled = true;
+                    }
+                    break;
+                }
+#endif
+        }
+
+        return handled;
+    }
+
+    #region Text
+
+    // The single owner of Text/TextNoTranslate assignment: localization, BBCode detection, and the
+    // width-wrapper/re-layout logic. Called directly by TextRuntime.Text/SetTextNoTranslate
+    // (MonoGameGum/GueDeriving/TextRuntime.cs) and, for FRB (which has no TextRuntime), by
+    // TrySetPropertyOnText below. Public so both call sites can reach it (#3706).
+    public static void SetText(Text textRenderable, GraphicalUiElement graphicalUiElement, string propertyName, object? value)
+    {
+        var widthBefore = textRenderable.WrappedTextWidth;
+        var heightBefore = textRenderable.WrappedTextHeight;
+
+        if (graphicalUiElement.WidthUnits == DimensionUnitType.RelativeToChildren)
+        {
+            if (graphicalUiElement.EffectiveMaxWidth == null)
+            {
+                // make it have no line wrap width before assignign the text:
+                textRenderable.Width = null;
+            }
+            else
+            {
+                textRenderable.Width = graphicalUiElement.EffectiveMaxWidth;
+            }
+        }
+
+        var valueAsString = value as string;
+
+        // Track the original (untranslated) value so RefreshLocalization can
+        // re-translate this element if CurrentLanguage changes later.
+        // - "Text" with an active LocalizationService stores the raw input.
+        // - "TextNoTranslate" always clears any previously-stored key so user
+        //   input or explicitly-untranslated values aren't re-translated later.
+        if (propertyName == "TextNoTranslate")
+        {
+            _localizationKeys.Remove(graphicalUiElement);
+        }
+        else if (LocalizationService != null && valueAsString != null)
+        {
+            _localizationKeys.AddOrUpdate(graphicalUiElement, valueAsString);
+        }
+        else
+        {
+            _localizationKeys.Remove(graphicalUiElement);
+        }
+
+        textRenderable.InlineVariables.Clear();
+#if !FRB
+        textRenderable.ParsedBbCodeTags = null;
+#endif
+        if (valueAsString?.Contains("[") == true)
+        {
+            textRenderable.StoredMarkupText = valueAsString;
+            SetBbCodeText(textRenderable, graphicalUiElement, textRenderable.StoredMarkupText);
+        }
+        else
+        {
+            textRenderable.StoredMarkupText = null;
+            var rawText = valueAsString;
+#if !FRB
+            // TextRuntime doesn't exist under FRB (see Guard symmetry in coder.md), so a bare
+            // GraphicalUiElement(Text) - not possible outside FRB per TrySetPropertyOnText above -
+            // is treated as translatable, matching pre-LocalizeText behavior.
+            var shouldTranslate = graphicalUiElement is not Gum.GueDeriving.TextRuntime textRuntimeForLocalization
+                || textRuntimeForLocalization.LocalizeText;
+#else
+            var shouldTranslate = true;
+#endif
+            // A null Text stays null; translating it would display the service placeholder.
+            if(LocalizationService != null && rawText != null && propertyName == "Text" && shouldTranslate)
+            {
+                rawText = LocalizationService.Translate(rawText);
+            }
+
+            if(rawText?.Contains("[") == true)
+            {
+                textRenderable.StoredMarkupText = rawText;
+                SetBbCodeText(textRenderable, graphicalUiElement, textRenderable.StoredMarkupText);
+            }
+            else
+            {
+                textRenderable.RawText = rawText;
+            }
+        }
+        // we want to update if the text's size actually changed (the letters it contains)
+        var shouldUpdate = widthBefore != textRenderable.WrappedTextWidth || heightBefore != textRenderable.WrappedTextHeight;
+        if (shouldUpdate)
+        {
+            graphicalUiElement.UpdateLayout(
+                GraphicalUiElement.ParentUpdateType.IfParentWidthHeightDependOnChildren |
+                GraphicalUiElement.ParentUpdateType.IfParentStacks, int.MaxValue / 2);
+        }
+    }
+
+    // Public (not private) is deliberate: FlatRedBall's Glue tool generates FRB game projects'
+    // TextRuntime.Generated.cs with a hardcoded direct call to
+    // global::Gum.Wireframe.CustomSetPropertyOnRenderable.TrySetPropertyOnText(...) (and the same for
+    // TextNoTranslate). Since FRB1 compiles this file as source (not a compiled DLL, via
+    // GumCoreShared.projitems), narrowing this method breaks every FRB game's build with CS0117 even
+    // though nothing in this repo calls it directly. See issue #3641.
+    public static bool TrySetPropertyOnText(Text textRenderable, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        bool handled = false;
+
+#if FRB
+        // FRB doesn't yet have a TextRuntime, so we have to do this:
+        var textRuntime = graphicalUiElement;
+#else
+        var textRuntime = graphicalUiElement as Gum.GueDeriving.TextRuntime;
+#endif
+
+        void ReactToFontValueChange()
+        {
+            // Through the element, which also lays out when the text's measured size changed.
+            graphicalUiElement.UpdateToFontValues();
+
+            handled = true;
+        }
+
+        if (propertyName == "Text" || propertyName == "TextNoTranslate")
+        {
+#if FRB
+            // FRB has no TextRuntime to delegate to, so SetText remains the direct owner here.
+            SetText(textRenderable, graphicalUiElement, propertyName, value);
+#else
+            // Runtime-type-first: delegate to TextRuntime.Text/SetTextNoTranslate, which own the
+            // logic via the shared SetText helper. Matches the shape dispatcher's pattern (#3706).
+            // Every current runtime (MonoGame, Raylib, Skia, Sokol) registers "Text" as a
+            // TextRuntime via RegisterGueInstantiation, so textRuntime is non-null everywhere
+            // except FRB (handled separately above via #if FRB). New Text functionality can
+            // assume TextRuntime exists and skip FRB - FRB gets no new functionality unless
+            // skipping it would break FRB outright. The else below is just a defensive fallback
+            // for a registration gap, not a normal path.
+            if (textRuntime != null)
+            {
+                if (propertyName == "Text")
+                {
+                    textRuntime.Text = value as string;
+                }
+                else
+                {
+                    textRuntime.SetTextNoTranslate(value as string);
+                }
+            }
+            else
+            {
+                SetText(textRenderable, graphicalUiElement, propertyName, value);
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "LocalizeText")
+        {
+#if !FRB
+            // No TextRuntime under FRB (see Guard symmetry in coder.md) - FRB gets no new
+            // functionality here, so this is a no-op there rather than a compile error.
+            if (textRuntime != null)
+            {
+                textRuntime.LocalizeText = (bool)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "Font Scale" || propertyName == "FontScale")
+        {
+#if FRB
+            textRenderable.FontScale = (float)value;
+            // we want to update if the text's size is based on its "children" (the letters it contains)
+            if (graphicalUiElement.WidthUnits == DimensionUnitType.RelativeToChildren ||
+                // If height is relative to children, it could be in a stack
+                graphicalUiElement.HeightUnits == DimensionUnitType.RelativeToChildren)
+            {
+                graphicalUiElement.UpdateLayout();
+            }
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.FontScale = (float)value;
+            }
+#endif
+            handled = true;
+
+        }
+        else if (propertyName == "Font")
+        {
+#if RAYLIB
+            if (value is Font font)
+            {
+                if (textRuntime != null)
+                {
+                    textRuntime.Typeface = font;
+                }
+                else
+                {
+                    textRenderable.Font = font;
+                }
+                handled = true;
+            }
+            else if (value is string fontString)
+            {
+                if (textRuntime != null)
+                {
+                    textRuntime.Font = fontString;
+                }
+
+                ReactToFontValueChange();
+            }
+#else
+            if(textRuntime != null)
+            {
+                textRuntime.Font = value as string;
+            }
+
+            ReactToFontValueChange();
+#endif
+        }
+#if XNALIKE || RAYLIB
+        else if (propertyName == nameof(textRuntime.UseCustomFont))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.UseCustomFont = (bool)value;
+            }
+
+            ReactToFontValueChange();
+        }
+
+        else if (propertyName == nameof(textRuntime.CustomFontFile))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.CustomFontFile = (string)value;
+            }
+            ReactToFontValueChange();
+
+        }
+#if USE_GUMCOMMON
+        // "BitmapFont" is the pre-rename string kept for back-compat with any persisted/generated
+        // code still calling SetProperty("BitmapFont", ...); the property itself is now Typeface.
+        else if(propertyName == nameof(Gum.GueDeriving.TextRuntime.Typeface) || propertyName == "BitmapFont")
+        {
+            if(textRuntime != null)
+            {
+                textRuntime.Typeface = (BitmapFont)value;
+            }
+            handled = true;
+        }
+#elif RAYLIB
+        // "CustomFont" is the pre-rename string kept for back-compat, mirroring the XNALIKE arm above.
+        else if (propertyName == nameof(Gum.GueDeriving.TextRuntime.Typeface) || propertyName == "CustomFont")
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.Typeface = (Font)value;
+            }
+            handled = true;
+        }
+#endif
+#endif
+        else if (propertyName == nameof(textRuntime.FontSize))
+        {
+            if (textRuntime != null)
+            {
+#if FRB
+                textRuntime.FontSize = (int)value;
+#else
+                // A fractional FontSize carried by a reference arrives as a float.
+                textRuntime.FontSize = Convert.ToSingle(value);
+#endif
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.OutlineThickness))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.OutlineThickness = (int)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.IsItalic))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.IsItalic = (bool)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.IsBold))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.IsBold = (bool)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == "LineHeightMultiplier")
+        {
+#if FRB
+            textRenderable.LineHeightMultiplier = (float)value;
+#else
+            // TextRuntime.LineHeightMultiplier is a single un-gated property shared by every
+            // backend (XNALIKE/RAYLIB/SKIA), so no platform split is needed here anymore.
+            if (textRuntime != null)
+            {
+                textRuntime.LineHeightMultiplier = (float)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == nameof(textRuntime.UseFontSmoothing))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.UseFontSmoothing = (bool)value;
+            }
+            ReactToFontValueChange();
+        }
+#if !FRB
+        // Dropshadow (issue #4005) only exists on Gum.GueDeriving.TextRuntime -- FRB's
+        // GraphicalUiElement (the #if FRB textRuntime fallback above) has no such properties, so
+        // these cases must stay out of the FRB build (see FrbGraphicalUiElementFontExtensions).
+        else if (propertyName == nameof(textRuntime.HasDropshadow))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.HasDropshadow = (bool)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowOffsetX))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowOffsetX = (float)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowOffsetY))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowOffsetY = (float)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowBlur))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowBlur = (float)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowRed))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowRed = (int)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowGreen))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowGreen = (int)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowBlue))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowBlue = (int)value;
+            }
+            ReactToFontValueChange();
+        }
+        else if (propertyName == nameof(textRuntime.DropshadowAlpha))
+        {
+            if (textRuntime != null)
+            {
+                textRuntime.DropshadowAlpha = (int)value;
+            }
+            ReactToFontValueChange();
+        }
+#endif
+        else if (propertyName == nameof(Blend))
+        {
+#if FRB
+            var valueAsGumBlend = (RenderingLibrary.Blend)value;
+
+            var valueAsXnaBlend = valueAsGumBlend.ToBlendState();
+
+            textRenderable.BlendState = valueAsXnaBlend;
+            handled = true;
+#else
+            // Fully-qualified (unlike the FRB branch above) because this now also compiles under
+            // RAYLIB, where the short "RenderingLibrary.Blend" form doesn't resolve (this file's
+            // namespace there is RaylibGum.Renderables, not nested under Gum). TextRuntime.Blend's
+            // own setter does the platform-specific BlendState conversion (see its implementation).
+            var valueAsGumBlend = (Gum.RenderingLibrary.Blend)value;
+            if (textRuntime != null)
+            {
+                textRuntime.Blend = valueAsGumBlend;
+            }
+            handled = true;
+#endif
+        }
+        else if (propertyName == "Alpha")
+        {
+#if FRB
+            int valueAsInt = (int)value;
+            textRenderable.Alpha = valueAsInt;
+#else
+            // TextRuntime.Alpha is a plain, un-gated int on every backend (no platform-specific
+            // conversion), so - like MaxLettersToShow below - the old #if XNALIKE restriction was
+            // needless and silently no-op'd this property on RAYLIB via the string path.
+            if (textRuntime != null)
+            {
+                textRuntime.Alpha = (int)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "Red")
+        {
+#if FRB
+            int valueAsInt = (int)value;
+            textRenderable.Red = valueAsInt;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.Red = (int)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "Green")
+        {
+#if FRB
+            int valueAsInt = (int)value;
+            textRenderable.Green = valueAsInt;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.Green = (int)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "Blue")
+        {
+#if FRB
+            int valueAsInt = (int)value;
+            textRenderable.Blue = valueAsInt;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.Blue = (int)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "Color")
+        {
+#if FRB
+            if (value is System.Drawing.Color drawingColor)
+            {
+                textRenderable.Color = drawingColor;
+                handled = true;
+            }
+            else if (value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                textRenderable.Color = xnaColor.ToSystemDrawing();
+                handled = true;
+            }
+#elif XNALIKE
+            if (value is System.Drawing.Color drawingColor)
+            {
+                if (textRuntime != null)
+                {
+                    textRuntime.Color = global::RenderingLibrary.Graphics.XNAExtensions.ToXNA(drawingColor);
+                }
+                handled = true;
+            }
+            else if (value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                if (textRuntime != null)
+                {
+                    textRuntime.Color = xnaColor;
+                }
+                handled = true;
+            }
+#elif RAYLIB
+            // TextRuntime.Color on raylib is an unconverted passthrough to the renderable's
+            // Raylib_cs.Color (see TextRuntime.cs), so - unlike XNALIKE above - there's no
+            // raylib-native color type coming through the string path that also needs handling.
+            if (value is System.Drawing.Color drawingColor)
+            {
+                if (textRuntime != null)
+                {
+                    textRuntime.Color = drawingColor.ToRaylib();
+                }
+                handled = true;
+            }
+#endif
+        }
+
+        else if (propertyName == "HorizontalAlignment")
+        {
+#if FRB
+            textRenderable.HorizontalAlignment = (HorizontalAlignment)value;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.HorizontalAlignment = (HorizontalAlignment)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "VerticalAlignment")
+        {
+#if FRB
+            textRenderable.VerticalAlignment = (VerticalAlignment)value;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.VerticalAlignment = (VerticalAlignment)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "MaxLettersToShow")
+        {
+#if FRB
+            textRenderable.MaxLettersToShow = (int?)value;
+#else
+            // Issue #3706/#3710: previously gated #if XNALIKE only, silently no-op'ing this
+            // string-path assignment on RAYLIB even though TextRuntime.MaxLettersToShow has worked
+            // on every backend since #3708/#3710.
+            if (textRuntime != null)
+            {
+                textRuntime.MaxLettersToShow = (int?)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == "MaxNumberOfLines")
+        {
+#if FRB
+            textRenderable.MaxNumberOfLines = (int?)value;
+#else
+            if (textRuntime != null)
+            {
+                textRuntime.MaxNumberOfLines = (int?)value;
+            }
+#endif
+            handled = true;
+        }
+
+        else if (propertyName == nameof(TextOverflowHorizontalMode))
+        {
+#if FRB
+            var textOverflowMode = (TextOverflowHorizontalMode)value;
+
+            if (textOverflowMode == TextOverflowHorizontalMode.EllipsisLetter)
+            {
+                textRenderable.IsTruncatingWithEllipsisOnLastLine = true;
+            }
+            else
+            {
+                textRenderable.IsTruncatingWithEllipsisOnLastLine = false;
+            }
+#else
+            // Issue #3706: this used to hand-roll the exact same EllipsisLetter <->
+            // IsTruncatingWithEllipsisOnLastLine mapping that TextRuntime.TextOverflowHorizontalMode
+            // already implements, and never set handled = true (so the value still applied, but
+            // every assignment redundantly fell through to reflection afterward).
+            if (textRuntime != null)
+            {
+                textRuntime.TextOverflowHorizontalMode = (TextOverflowHorizontalMode)value;
+            }
+#endif
+            handled = true;
+        }
+        else if (propertyName == nameof(TextOverflowVerticalMode))
+        {
+            graphicalUiElement.TextOverflowVerticalMode = (TextOverflowVerticalMode)value;
+            graphicalUiElement.RefreshTextOverflowVerticalMode();
+
+        }
+
+        return handled;
+    }
+
+    // The eight font-resolution stacks (see BbCodeFontStacks, shared with FontReferenceCollector). Inline
+    // [FontSize]/[IsBold]/etc. tags push their value on open and pop on close, so a run resolves to the font
+    // implied by every tag currently open over it - the whole reason nested markup needs a stack rather
+    // than a flat lookup. A [HasDropshadow] tag toggles just the on/off flag per run - offset/blur/color
+    // stay whole-text (set via TextRuntime.Dropshadow*), the same split [OutlineThickness] uses against the
+    // whole-text OutlineColor. See #3528.
+    static BbCodeFontStacks fontStacks = new BbCodeFontStacks();
+
+    // The base text's dropshadow offset/blur/color, snapshotted once per SetBbCodeText call (no BBCode
+    // tag varies these mid-text - only on/off, via fontStacks.HasDropshadow above) and applied to every per-run
+    // font resolved by GetAndCreateFontIfNecessary, matching the base-font path
+    // (TextRuntime.CopyFontGenerationFieldsTo / GetFontCacheFileName). See #3625.
+    static float currentDropshadowOffsetX;
+    static float currentDropshadowOffsetY;
+    static float currentDropshadowBlur;
+    static byte currentDropshadowRed;
+    static byte currentDropshadowGreen;
+    static byte currentDropshadowBlue;
+    static byte currentDropshadowAlpha;
+
+    // Copies the current run's HasDropshadow (from the stack) and the snapshotted base-text
+    // offset/blur/color (see the fields above) onto a per-run BmfcSave.
+    static void ApplyCurrentDropshadowTo(BmfcSave bmfcSave)
+    {
+        bmfcSave.HasDropshadow = fontStacks.HasDropshadow.Peek();
+        bmfcSave.DropshadowOffsetX = currentDropshadowOffsetX;
+        bmfcSave.DropshadowOffsetY = currentDropshadowOffsetY;
+        bmfcSave.DropshadowBlur = currentDropshadowBlur;
+        bmfcSave.DropshadowRed = currentDropshadowRed;
+        bmfcSave.DropshadowGreen = currentDropshadowGreen;
+        bmfcSave.DropshadowBlue = currentDropshadowBlue;
+        bmfcSave.DropshadowAlpha = currentDropshadowAlpha;
+    }
+
+    /// <summary>
+    /// Builds the <see cref="BmfcSave"/> for an in-memory inline-run font creation inside
+    /// <c>GetAndCreateFontIfNecessary</c>. Identical on every platform - only the created font's type
+    /// (<c>BitmapFont</c> vs <c>Raylib_cs.Font</c>) and how it's cached differ, which stay #if-gated in
+    /// the caller.
+    /// </summary>
+    static BmfcSave BuildInlineRunBmfcSave(
+        float fontSize, int outlineThickness, bool useFontSmoothing, bool isItalic, bool isBold,
+        string? fontFilePath, string fontName)
+    {
+        BmfcSave bmfcSave = new BmfcSave();
+        bmfcSave.FontSize = fontSize;
+        bmfcSave.OutlineThickness = outlineThickness;
+        bmfcSave.UseSmoothing = useFontSmoothing;
+        bmfcSave.IsItalic = isItalic;
+        bmfcSave.IsBold = isBold;
+        ApplyCurrentDropshadowTo(bmfcSave);
+        ApplyFontCacheNaming(bmfcSave, fontFilePath);
+
+        if (fontFilePath != null)
+        {
+            bmfcSave.FontFile = ResolveFontFilePath(fontFilePath);
+            bmfcSave.FontName = System.IO.Path.GetFileNameWithoutExtension(fontFilePath);
+        }
+        else
+        {
+            bmfcSave.FontName = fontName;
+        }
+
+        var gumProject = ObjectFinder.Self.GumProjectSave;
+        ApplyProjectFontRanges(bmfcSave, gumProject, fontFilePath ?? fontName);
+        bmfcSave.SpacingHorizontal = gumProject?.FontSpacingHorizontal ?? 1;
+        bmfcSave.SpacingVertical = gumProject?.FontSpacingVertical ?? 1;
+
+        return bmfcSave;
+    }
+
+    /// <summary>
+    /// Builds the <see cref="BmfcSave"/> for a family-name/CustomFontFile font sync - shared by
+    /// <c>GetOrCreateBakedFont</c> (both its in-memory and disk/FontService branches) and its Raylib
+    /// mirror inside <c>ApplyFontVariables</c>. Identical on every platform: copies
+    /// <paramref name="textRuntime"/>'s font generation fields (size, outline, bold, italic,
+    /// dropshadow - via <c>CopyFontGenerationFieldsTo</c>) plus the current project's font
+    /// ranges/spacing.
+    /// </summary>
+    /// <remarks>
+    /// Same dual signature as <c>GetOrCreateBakedFont</c>: under FRB, <c>CopyFontGenerationFieldsTo</c>
+    /// is the FRB-only extension method on <see cref="GraphicalUiElement"/> (FRB has no TextRuntime);
+    /// everywhere else it's an instance method on <see cref="Gum.GueDeriving.TextRuntime"/> itself, so
+    /// the parameter must stay typed as TextRuntime there or overload resolution fails to find it.
+    /// </remarks>
+#if FRB
+    static BmfcSave BuildFontSyncBmfcSave(GraphicalUiElement textRuntime, string? fontFilePath)
+#else
+    static BmfcSave BuildFontSyncBmfcSave(Gum.GueDeriving.TextRuntime textRuntime, string? fontFilePath)
+#endif
+    {
+        BmfcSave bmfcSave = new BmfcSave();
+        textRuntime.CopyFontGenerationFieldsTo(
+            bmfcSave, fontFilePath != null ? ResolveFontFilePath(fontFilePath) : null);
+        ApplyFontCacheNaming(bmfcSave, fontFilePath);
+
+        var gumProject = ObjectFinder.Self.GumProjectSave;
+        ApplyProjectFontRanges(bmfcSave, gumProject, fontFilePath ?? bmfcSave.FontName);
+        bmfcSave.SpacingHorizontal = gumProject?.FontSpacingHorizontal ?? 1;
+        bmfcSave.SpacingVertical = gumProject?.FontSpacingVertical ?? 1;
+
+        return bmfcSave;
+    }
+
+    static List<TagInfo> allTags = new List<TagInfo>();
+
+    private static string CanonicalTagName(string name) => BbCodeFontStacks.CanonicalTagName(name);
+
+    /// <summary>
+    /// Expands every <c>[state=Name]</c> tag into the allowlisted variables of the named state (see
+    /// <see cref="BbCodeFontStacks.ExpandStateTags"/>), looked up via
+    /// <see cref="GraphicalUiElementExtensions.TryGetStateByName"/> - the same States-then-Categories
+    /// resolution <see cref="GraphicalUiElement.ApplyState(string)"/> uses, so a state defined in the
+    /// Gum tool's States tab, inside a categorized state, or added in code all resolve identically.
+    /// </summary>
+    private static List<FoundTag> ExpandStateTags(List<FoundTag> results, GraphicalUiElement graphicalUiElement) =>
+        BbCodeFontStacks.ExpandStateTags(results, name =>
+            graphicalUiElement.TryGetStateByName(name, out Gum.DataTypes.Variables.StateSave? state) ? state : null);
+
+    /// <summary>
+    /// Parses BBCode markup, assigns the tag-stripped text to <see cref="Text.RawText"/>, and populates
+    /// <see cref="Text.InlineVariables"/> with the per-run styling the renderer applies: Color / Red /
+    /// Green / Blue and FontScale runs in the loop below, plus the resolved-font runs for the font family
+    /// tags (Font / FontSize / OutlineThickness / IsBold / IsItalic / HasDropshadow) produced by
+    /// <see cref="ApplyFontVariables"/> using the same stack model on every platform. A <c>[Custom]</c> tag's
+    /// per-letter callback is applied identically on every platform: it produces one
+    /// <see cref="ParameterizedLetterCustomizationCall"/> InlineVariable per character, which each
+    /// platform's Text renderer resolves and applies at draw time (#3640). A <c>[state=Name]</c> tag is
+    /// expanded by <see cref="ExpandStateTags"/> into the allowlisted subset of that state's variables
+    /// BEFORE either loop below runs, so it needs no dedicated handling here - the expanded entries just
+    /// look like any other literal nested tag.
+    /// </summary>
+    private static void SetBbCodeText(Text asText, GraphicalUiElement graphicalUiElement, string bbcode)
+    {
+        // The rendering/wrapping code ignores '\r', so normalize CRLF to LF before computing indexes.
+        // Parsing and stripping from the same normalized string keeps InlineVariable indexes aligned
+        // with the RawText the renderer sees.
+        // [Glyph=...] tags become their character first so every other tag's indexes are computed
+        // against the final text.
+        var normalized = BbCodeParser.ReplaceGlyphTags(bbcode.Replace("\r\n", "\n"));
+
+        var results = BbCodeParser.Parse(normalized, Tags);
+        var strippedText = BbCodeParser.RemoveTags(normalized, results);
+
+        asText.RawText = strippedText;
+#if !FRB
+        // Kept as parsed (before ExpandStateTags) so TextRuntime.GetTagAtIndex can find a tag by its range.
+        asText.ParsedBbCodeTags = results;
+#endif
+
+        // Must happen after RemoveTags (see ExpandStateTags) - expanded entries are for value
+        // application only, not text stripping.
+        var expandedResults = ExpandStateTags(results, graphicalUiElement);
+
+        // Color / Red / Green / Blue / FontScale runs don't use the font-resolution stacks, so they are
+        // emitted regardless of whether the owning element is a TextRuntime.
+        foreach (var item in expandedResults)
+        {
+            object? castedValue = item.Open.Argument;
+            var shouldApply = false;
+            string canonicalName = CanonicalTagName(item.Name);
+            switch (canonicalName)
+            {
+                case "Red":
+                case "Green":
+                case "Blue":
+                    // A missing or non-numeric argument (e.g. [Red] or [Red=abc]) leaves the run uncolored.
+                    if (byte.TryParse(item.Open.Argument, out byte parsedByte))
+                    {
+                        castedValue = parsedByte;
+                        shouldApply = true;
+                    }
+                    break;
+                case "Color":
+                    {
+                        if (item.Open.Argument?.StartsWith("0x") == true && int.TryParse(item.Open.Argument.Substring(2),
+                                                                            NumberStyles.AllowHexSpecifier,
+                                                                            null,
+                                                                            out int result))
+                        {
+                            castedValue = System.Drawing.Color.FromArgb(result);
+                            shouldApply = true;
+                        }
+                        else if (item.Open.Argument != null)
+                        {
+                            castedValue = System.Drawing.Color.FromName(item.Open.Argument);
+                            shouldApply = true;
+                        }
+                    }
+                    break;
+                case "FontScale":
+                    {
+                        if (float.TryParse(item.Open.Argument, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+                        {
+                            castedValue = parsed;
+                            shouldApply = true;
+                        }
+                    }
+                    break;
+                case "Custom":
+                    if(castedValue is string functionName)
+                    {
+                        var startStripped = item.Open.StartStrippedIndex;
+
+                        var substring = strippedText.Substring(startStripped, item.Close.StartStrippedIndex - startStripped);
+
+
+                        // this function needs to be called on every letter:
+                        for (int i = 0; i < substring.Length; i++)
+                        {
+                            var call = new ParameterizedLetterCustomizationCall
+                            {
+                                FunctionName = functionName,
+                                CharacterIndex = startStripped + i,
+                                TextBlock = substring
+                            };
+                            // we probably need to check and add variables only as needed
+                            var inlineVariable = new InlineVariable
+                            {
+                                CharacterCount = 1,
+                                StartIndex = startStripped + i,
+                                VariableName = "Custom",
+                                Value = call
+                            };
+
+                            asText.InlineVariables.Add(inlineVariable);
+                        }
+                    }
+
+                    // we apply the inline ourselves
+                    shouldApply = false;
+                    break;
+                    // Font / FontSize / OutlineThickness / IsBold / IsItalic / HasDropshadow family swaps
+                    // are handled below in ApplyFontVariables (stack model), not here.
+            }
+
+            if (shouldApply)
+            {
+                asText.InlineVariables.Add(new InlineVariable
+                {
+                    CharacterCount = item.Close.StartStrippedIndex - item.Open.StartStrippedIndex,
+                    StartIndex = item.Open.StartStrippedIndex,
+                    VariableName = canonicalName,
+                    // shouldApply is only set alongside a parsed value.
+                    Value = castedValue!
+                });
+            }
+        }
+
+#if FRB
+        var textRuntime = graphicalUiElement;
+#else
+        var textRuntime = graphicalUiElement as Gum.GueDeriving.TextRuntime;
+#endif
+
+        // Per-run font resolution requires the eight stacks to be seeded from a TextRuntime's base font
+        // values. A Text owned by a non-TextRuntime GraphicalUiElement has no such values, so we neither seed
+        // nor resolve here - otherwise ApplyFontVariables would peek/pop unseeded (stale or empty) stacks,
+        // giving a wrong font or an InvalidOperationException. One guard covers seeding and resolution; the
+        // text is still wrapped/measured below regardless. (Under #if FRB, textRuntime == graphicalUiElement,
+        // never null, so this guard is always-true and FRB behavior is unchanged - a pure structural move.)
+        if (textRuntime != null)
+        {
+            string? baseFontName;
+            if (textRuntime.UseCustomFont)
+            {
+                baseFontName = textRuntime.CustomFontFile;
+                if (baseFontName?.EndsWith(".fnt") == true)
+                {
+                    baseFontName = baseFontName.Substring(0, baseFontName.Length - ".fnt".Length);
+                }
+            }
+            else
+            {
+                baseFontName = textRuntime.Font;
+            }
+
+#if FRB
+            // FRB's GraphicalUiElement has no dropshadow font properties (see the FRB extension
+            // methods below), so per-run resolution never applies a dropshadow there either.
+            bool baseHasDropshadow = false;
+            currentDropshadowOffsetX = 0f;
+            currentDropshadowOffsetY = 0f;
+            currentDropshadowBlur = 0f;
+            currentDropshadowRed = 0;
+            currentDropshadowGreen = 0;
+            currentDropshadowBlue = 0;
+            currentDropshadowAlpha = 0;
+#else
+            bool baseHasDropshadow = textRuntime.HasDropshadow;
+            currentDropshadowOffsetX = textRuntime.DropshadowOffsetX;
+            currentDropshadowOffsetY = textRuntime.DropshadowOffsetY;
+            currentDropshadowBlur = textRuntime.DropshadowBlur;
+            currentDropshadowRed = (byte)textRuntime.DropshadowRed;
+            currentDropshadowGreen = (byte)textRuntime.DropshadowGreen;
+            currentDropshadowBlue = (byte)textRuntime.DropshadowBlue;
+            currentDropshadowAlpha = (byte)textRuntime.DropshadowAlpha;
+#endif
+
+            fontStacks.Seed(baseFontName, textRuntime.FontSize, textRuntime.OutlineThickness,
+                textRuntime.UseFontSmoothing, textRuntime.IsItalic, textRuntime.IsBold,
+                textRuntime.UseCustomFont, baseHasDropshadow);
+
+            ApplyFontVariables(asText, expandedResults);
+        }
+
+        // #3481: RawText was assigned above (which wrapped + measured the text) before any InlineVariables
+        // existed, so that first pass was blind to inline [FontScale=N]/[FontSize=N] runs. Re-wrap first so
+        // line breaks account for an enlarged run's real size (#3520 MonoGame / #3532 Raylib), then re-measure
+        // so the reported size accounts for per-line scale (#3481) — otherwise a tall run overflows its slot
+        // and overlaps the next stacked sibling, or a wide run spills past a fixed wrap width. Runs
+        // unconditionally (the text must wrap whether or not per-run fonts were resolved).
+        asText.UpdateWrappedText();
+        asText.UpdatePreRenderDimensions();
+    }
+
+    /// <summary>
+    /// Resolves the Font / FontSize / OutlineThickness / IsBold / IsItalic / HasDropshadow BBCode tags into per-run
+    /// resolved-font (<c>"BitmapFont"</c>) inline variables using a stack model: each open tag pushes its
+    /// value and each close tag pops it, so a run resolves to the font implied by every tag open over it.
+    /// The push/pop/sort/character-count loop is identical on every platform; only the font-CREATION body
+    /// (<c>GetAndCreateFontIfNecessary</c>) is platform-specific, since Raylib produces a
+    /// <c>Raylib_cs.Font</c> (or, with no creator, falls back to scaling the base atlas) while the
+    /// XNA-family backends produce a <c>BitmapFont</c>.
+    /// </summary>
+    private static void ApplyFontVariables(Text asText, List<FoundTag> results)
+    {
+        allTags.Clear();
+        allTags.AddRange(results.Select(item => item.Open));
+        allTags.AddRange(results.Select(item => item.Close));
+        allTags.Sort((a, b) => a.StartIndex - b.StartIndex);
+
+        InlineVariable? lastFontInlineVariable = null;
+        // Every BBCode push (open tag) and pop (close tag) below calls
+        // GetAndCreateFontIfNecessary. The pop case re-asks for a font that was
+        // already resolved on the matching push — caching is intentionally NOT
+        // this method's job. LoaderManager handles cache hits on the second
+        // lookup, so the cost of asking twice is the cache check, not a full
+        // font generation. Do not add caching here; if a generation path is
+        // slow on cache hits, fix it in the underlying loader.
+        foreach (var tag in allTags)
+        {
+            // The run's value: a resolved Raylib_cs.Font (crisp), or - for a [FontSize] tag with no font
+            // creator wired - the raw pixel size as a float (ResolveRunFont then scales the base atlas).
+            object? castedValue = null;
+            string convertedName = "BitmapFont"; // shared historical run-marker name (see ResolvedFont note).
+            if (fontStacks.Apply(tag.Name, tag.Argument, out bool pushed))
+            {
+                castedValue = GetAndCreateFontIfNecessary();
+#if RAYLIB
+                if (CanonicalTagName(tag.Name) == "FontSize")
+                {
+                    // Platform-necessary Raylib fallback: with no font creator wired, no crisp font can be
+                    // rasterized at the requested size, so store the raw pixel size as a float and let the
+                    // renderer scale the base atlas to it (a blurry-but-correct approximation). The XNA
+                    // path never needs this - it can new BitmapFont(...) at any size.
+                    // The close tag must end that run too (#6468): back to the enclosing [FontSize] when
+                    // one is still open, else 0, which means "back to the base font" and which Text does
+                    // not treat as a size run. Without it the open run would stretch to the end of the text.
+                    castedValue ??= pushed ? fontStacks.FontSize.Peek()
+                        : fontStacks.FontSize.Count > 1 ? fontStacks.FontSize.Peek() : 0f;
+                }
+#endif
+            }
+
+            if (castedValue != null)
+            {
+                if (lastFontInlineVariable != null)
+                {
+                    lastFontInlineVariable.CharacterCount = tag.StartStrippedIndex - lastFontInlineVariable.StartIndex;
+                }
+
+                var inlineVariable = new InlineVariable
+                {
+                    StartIndex = tag.StartStrippedIndex,
+                    VariableName = convertedName,
+                    Value = castedValue
+                };
+
+                asText.InlineVariables.Add(inlineVariable);
+
+                lastFontInlineVariable = inlineVariable;
+            }
+        }
+
+        // Close off the last font run so it extends to the end of the text.
+        if (lastFontInlineVariable != null)
+        {
+            lastFontInlineVariable.CharacterCount = (asText.RawText?.Length ?? 0) - lastFontInlineVariable.StartIndex;
+        }
+
+        // Creates (or returns a cached) resolved font for the current stack state. Only the font-CREATION
+        // body is platform-specific; everything above is shared on every platform. Returns null when no
+        // creator is available or creation fails - the caller then leaves the range at the base font (no
+        // run) or, for a [FontSize] tag, falls back to scaling the base atlas (Raylib only). The Raylib body
+        // preserves the Dispose-then-AddDisposable cache-heal from the former TryGetOrCreateFontAtSize.
+        ResolvedFont? GetAndCreateFontIfNecessary()
+        {
+            // A TextRuntime with no Font or CustomFontFile (e.g. AssignFontInConstructor = false) has no
+            // family to resolve a run font from, so the range stays at the base font.
+            string? currentFontName = fontStacks.FontName.Peek();
+            if (string.IsNullOrEmpty(currentFontName))
+            {
+                return null;
+            }
+
+#if !RAYLIB
+            var fontFileName = GetFontFileName(currentFontName);
+
+            var font = global::RenderingLibrary.Content.LoaderManager.Self.GetDisposable(fontFileName) as BitmapFont;
+
+            if (font == null)
+            {
+                font = GetFontDisposable(fontFileName);
+            }
+
+            // no cache, does it need to be created?
+            if (font == null)
+            {
+                // Try in-memory font creation first (no disk I/O)
+                if (InMemoryFontCreator != null)
+                {
+                    try
+                    {
+                        string? bbFontFile = BmfcSave.IsFontFilePath(currentFontName) ? currentFontName : null;
+
+                        BmfcSave bmfcSave = BuildInlineRunBmfcSave(
+                            fontStacks.FontSize.Peek(), fontStacks.OutlineThickness.Peek(), fontStacks.UseFontSmoothing.Peek(),
+                            fontStacks.IsItalic.Peek(), fontStacks.IsBold.Peek(), bbFontFile, currentFontName);
+
+                        font = InMemoryFontCreator.TryCreateFont(bmfcSave);
+                        if (font != null)
+                        {
+                            // #3530: Replace so re-adding an already-occupied key heals it instead of throwing.
+                            global::RenderingLibrary.Content.LoaderManager.Self.AddDisposable(fontFileName, font,
+                                global::RenderingLibrary.Content.LoaderManager.ExistingContentBehavior.Replace);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Fall through to disk-based path, but surface the failure instead of leaving it
+                        // completely silent (previously: catch { } with zero diagnostics anywhere - #4464).
+                        RaisePropertyAssignmentError(
+                            $"Error creating in-memory font '{currentFontName}' via {InMemoryFontCreator.GetType().Name}:\n{ex}");
+                    }
+                }
+
+                // Fall back to disk-based font creation
+                if (font == null)
+                {
+                    // this could be a custom font, so let's see if it exists:
+
+                    string fileName = String.Empty;
+                    bool isFontBeingGenerated = false;
+                    if (ToolsUtilities.FileManager.FileExists(fontFileName))
+                    {
+                        fileName = fontFileName;
+                    }
+#if !FRB
+                    else if (FontService != null)
+                    {
+                        fileName = FontService.AbsoluteFontCacheFolder +
+                            ToolsUtilities.FileManager.RemovePath(fontFileName);
+                    }
+
+                    if (FontService != null && !ToolsUtilities.FileManager.FileExists(fileName))
+                    {
+                        // user could have typed anything in there, so who knows if this will succeed. Therefore, try/catch:
+                        try
+                        {
+                            string? bbFontFileForDisk = BmfcSave.IsFontFilePath(currentFontName) ? currentFontName : null;
+
+                            BmfcSave bmfcSave = new BmfcSave();
+                            bmfcSave.FontSize = fontStacks.FontSize.Peek();
+                            bmfcSave.OutlineThickness = fontStacks.OutlineThickness.Peek();
+                            bmfcSave.UseSmoothing = fontStacks.UseFontSmoothing.Peek();
+                            bmfcSave.IsItalic = fontStacks.IsItalic.Peek();
+                            bmfcSave.IsBold = fontStacks.IsBold.Peek();
+                            ApplyCurrentDropshadowTo(bmfcSave);
+                            ApplyFontCacheNaming(bmfcSave, bbFontFileForDisk);
+
+                            if (bbFontFileForDisk != null)
+                            {
+                                bmfcSave.FontFile = ResolveFontFilePath(bbFontFileForDisk);
+                                bmfcSave.FontName = System.IO.Path.GetFileNameWithoutExtension(bbFontFileForDisk);
+                            }
+                            else
+                            {
+                                bmfcSave.FontName = currentFontName;
+                            }
+#if !FRB
+                            // BBCode inline font creation: when BBCode tags like [FontSize=24] reference a font
+                            // that doesn't exist, create it on demand. This parallels the font creation in
+                            // UpdateToFontValues — both use FontService.CreateFontIfNecessary with the same pattern.
+                            var gumProject = ObjectFinder.Self.GumProjectSave;
+                            ApplyProjectFontRanges(bmfcSave, gumProject, bbFontFileForDisk ?? currentFontName);
+                            bmfcSave.SpacingHorizontal = gumProject?.FontSpacingHorizontal ?? 1;
+                            bmfcSave.SpacingVertical = gumProject?.FontSpacingVertical ?? 1;
+#endif
+
+                            isFontBeingGenerated = FontService.CreateFontIfNecessary(bmfcSave) == FontFileStatus.Generating;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Fall through to the default font, but surface the failure instead of
+                            // swallowing it (#4732).
+                            RaisePropertyAssignmentError(
+                                $"Error generating font '{currentFontName}' via {FontService.GetType().Name}:\n{ex}");
+                        }
+                    }
+#endif
+
+                    if (isFontBeingGenerated)
+                    {
+                        // #4799: another request is still writing this font's files. Use the default
+                        // font for now without caching it under this key, so the next resolution
+                        // loads the finished files instead of the placeholder.
+                        font = Text.DefaultBitmapFont;
+                    }
+                    else
+                    {
+                        if (ToolsUtilities.FileManager.FileExists(fileName))
+                        {
+                            font = new BitmapFont(fileName);
+                        }
+                        else
+                        {
+                            // This can happen when closing tags are encountered at the end of a font. If no font exists, we can just go to the default
+                            font = Text.DefaultBitmapFont;
+                        }
+                        // #3530: Replace so re-adding an already-occupied key heals it instead of throwing.
+                        // No default font loaded yet means nothing to cache.
+                        if (font != null)
+                        {
+                            global::RenderingLibrary.Content.LoaderManager.Self.AddDisposable(fontFileName, font,
+                                global::RenderingLibrary.Content.LoaderManager.ExistingContentBehavior.Replace);
+                        }
+                    }
+                }
+            }
+
+            return font;
+#else
+            // Raylib can only produce a crisp font for the current stack state via a wired IRaylibFontCreator
+            // (it cannot `new BitmapFont(file)` the way the XNA path does). The Raylib path always uses the
+            // FontCache key/creator - it does not branch on fontStacks.UseCustomFont (matching the pre-#3624
+            // behavior, where custom fonts were not re-generated per inline run).
+            if (InMemoryFontCreator == null || fontStacks.FontSize.Peek() <= 0)
+            {
+                return null;
+            }
+
+            var loaderManager = global::RenderingLibrary.Content.LoaderManager.Self;
+
+            try
+            {
+                string fontName = currentFontName;
+                string? bbCodeFontFilePath = BmfcSave.IsFontFilePath(fontName) ? fontName : null;
+
+                string fontCacheName = BmfcSave.GetFontCacheFileNameFor(
+                    fontStacks.FontSize.Peek(),
+                    fontName,
+                    fontStacks.OutlineThickness.Peek(),
+                    fontStacks.UseFontSmoothing.Peek(),
+                    fontStacks.IsItalic.Peek(),
+                    fontStacks.IsBold.Peek(),
+                    bbCodeFontFilePath,
+                    fontStacks.HasDropshadow.Peek(),
+                    currentDropshadowOffsetX,
+                    currentDropshadowOffsetY,
+                    currentDropshadowBlur,
+                    currentDropshadowRed,
+                    currentDropshadowGreen,
+                    currentDropshadowBlue,
+                    currentDropshadowAlpha,
+                    ProjectHashesFontCacheNames);
+                string fullFileName = ToolsUtilities.FileManager.Standardize(fontCacheName, preserveCase: true, makeAbsolute: true);
+
+                // Reuse an already-generated font (its Raylib_cs.Font wraps an unmanaged GPU texture, so
+                // regenerating every layout would leak VRAM). Mirrors the base-font cache check.
+                if (loaderManager.GetDisposable(fullFileName) is ManagedFont cachedManagedFont
+                    && cachedManagedFont.Font.BaseSize != 0)
+                {
+                    return cachedManagedFont.Font;
+                }
+
+                BmfcSave bmfcSave = BuildInlineRunBmfcSave(
+                    fontStacks.FontSize.Peek(), fontStacks.OutlineThickness.Peek(), fontStacks.UseFontSmoothing.Peek(),
+                    fontStacks.IsItalic.Peek(), fontStacks.IsBold.Peek(), bbCodeFontFilePath, fontName);
+
+                Raylib_cs.Font? createdFont = InMemoryFontCreator.TryCreateFont(bmfcSave);
+                if (createdFont.HasValue && createdFont.Value.BaseSize != 0)
+                {
+                    // Dispose first so a poisoned empty slot (see the base path) can't make AddDisposable
+                    // throw; then cache under the same FontCache key the base-font path uses so a base text
+                    // and an inline run at the same size/style share one atlas.
+                    loaderManager.Dispose(fullFileName);
+                    loaderManager.AddDisposable(fullFileName, new ManagedFont(createdFont.Value));
+                    return createdFont.Value;
+                }
+            }
+            catch (Exception ex)
+            {
+                // Fall through to null - the caller uses the base font / base-atlas scale fallback -
+                // but surface the failure instead of leaving it completely silent.
+                RaisePropertyAssignmentError(
+                    $"Error creating in-memory font '{currentFontName}' via {InMemoryFontCreator.GetType().Name}:\n{ex}");
+            }
+
+            return null;
+#endif
+        }
+
+#if !RAYLIB
+        string GetFontFileName(string fontName)
+        {
+            string fontFileNameName;
+            if (fontStacks.UseCustomFont.Peek())
+            {
+                fontFileNameName = fontName + ".fnt";
+            }
+            else
+            {
+                string? bbCodeFontFilePath = BmfcSave.IsFontFilePath(fontName) ? fontName : null;
+
+                fontFileNameName = global::RenderingLibrary.Graphics.Fonts.BmfcSave.GetFontCacheFileNameFor(
+                    fontStacks.FontSize.Peek(),
+                    fontName,
+                    fontStacks.OutlineThickness.Peek(),
+                    fontStacks.UseFontSmoothing.Peek(),
+                    fontStacks.IsItalic.Peek(),
+                    fontStacks.IsBold.Peek(),
+                    bbCodeFontFilePath,
+                    fontStacks.HasDropshadow.Peek(),
+                    currentDropshadowOffsetX,
+                    currentDropshadowOffsetY,
+                    currentDropshadowBlur,
+                    currentDropshadowRed,
+                    currentDropshadowGreen,
+                    currentDropshadowBlue,
+                    currentDropshadowAlpha,
+                    ProjectHashesFontCacheNames);
+
+            }
+
+            var fullFileName = ToolsUtilities.FileManager.RemoveDotDotSlash(ToolsUtilities.FileManager.Standardize(fontFileNameName, preserveCase: true, makeAbsolute: true));
+            return fullFileName;
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Sets <paramref name="bmfcSave"/>'s ranges from the project: the entry for <paramref name="fontIdentity"/>
+    /// (a system family name, or the font file path as typed), else the project-wide range, else the
+    /// default ranges when no project is loaded.
+    /// </summary>
+    internal static bool ProjectHashesFontCacheNames =>
+        ObjectFinder.Self.GumProjectSave?.UsesPathHashedFontCacheNames == true;
+
+    /// <summary>
+    /// Names <paramref name="bmfcSave"/>'s cache file the way the loaded project does (#6007): with a
+    /// hash of the font file's path from <c>GumxVersions.FontCachePathHash</c> on, without it below
+    /// that. <paramref name="fontFilePathAsReferenced"/> is the path as the Text typed it, because
+    /// <see cref="BmfcSave.FontFile"/> is usually already resolved to an absolute path by then and the
+    /// lookup of the baked .fnt uses the typed one.
+    /// </summary>
+    internal static void ApplyFontCacheNaming(BmfcSave bmfcSave, string? fontFilePathAsReferenced)
+    {
+        bmfcSave.IncludePathHashInCacheName = ProjectHashesFontCacheNames;
+        bmfcSave.FontFileAsReferenced = fontFilePathAsReferenced;
+    }
+
+    private static void ApplyProjectFontRanges(BmfcSave bmfcSave, GumProjectSave? gumProject, string? fontIdentity)
+    {
+        bool isFontSpecific = false;
+        bmfcSave.Ranges = gumProject?.GetFontRanges(fontIdentity, out isFontSpecific) ?? BmfcSave.GetEffectiveDefaultRanges();
+        bmfcSave.RangesAreFontSpecific = isFontSpecific;
+    }
+
+    /// <summary>
+    /// Resolves a font file path (from a <c>[Font=path]</c> tag, or a code-set CustomFontFile/Font
+    /// path) to an absolute path. Font generators (bmfont.exe/KernSmith) resolve relative paths
+    /// against their own working directory, not the project directory, so relative paths must be
+    /// made absolute here. Mirrors the XNA-side method of the same name.
+    /// </summary>
+    private static string ResolveFontFilePath(string fontFilePath)
+    {
+        if (System.IO.Path.IsPathRooted(fontFilePath))
+        {
+            return fontFilePath;
+        }
+
+        // A project built in code and never loaded from or saved to disk has no FullFileName, so
+        // there is no project directory to resolve against -- treat it like no project at all.
+        // FileManager.GetDirectory throws on null, and the FontService branch of GetOrCreateBakedFont
+        // swallows that, silently skipping font generation.
+        var gumProject = ObjectFinder.Self.GumProjectSave;
+        if (!string.IsNullOrEmpty(gumProject?.FullFileName))
+        {
+            string projectDir = ToolsUtilities.FileManager.GetDirectory(gumProject.FullFileName);
+            return System.IO.Path.GetFullPath(System.IO.Path.Combine(projectDir, fontFilePath));
+        }
+
+        // #3703: no .gumx project loaded (code-only games) -- fall back to FileManager.RelativeDirectory,
+        // matching the documented CustomFontFile contract ("relative to FileManager.RelativeDirectory,
+        // which is the Content folder for code-only projects, or the folder containing the .gumx
+        // project"). Previously this branch returned the path unresolved, so KernSmith/bmfont.exe
+        // received a relative path that resolved against the process's working directory instead --
+        // which may not be the exe's own directory.
+        return ToolsUtilities.FileManager.Standardize(fontFilePath, preserveCase: true, makeAbsolute: true);
+    }
+
+    /// <summary>
+    /// The canonical set of recognized BbCode tag names. Forwarder to the GumCommon-side
+    /// <see cref="BbCodeParser.KnownTags"/> so the Raylib and MonoGame paths recognize an identical tag set
+    /// (and a tag added to <see cref="BbCodeParser.KnownTags"/> is picked up here automatically). Kept as a
+    /// public member so existing callers referencing <c>CustomSetPropertyOnRenderable.Tags</c> still compile.
+    /// </summary>
+    public static HashSet<string> Tags => BbCodeParser.KnownTags;
+
+#if !RAYLIB
+    // #4563: signatures (GetOrCreateBakedFont's `fullFileName` cache key) for which every resolution
+    // tier has already failed. Checked up front so a repeated request for the identical signature
+    // short-circuits instead of re-running the in-memory-creator/FontService/disk cascade -- which can
+    // be slow to fail (e.g. a rasterizer backend unsupported on the current platform). This can't be
+    // folded into LoaderManager's own font cache: a `null` GetDisposable result there is indistinguishable
+    // from "never attempted", and Text.DefaultBitmapFont -- the fallback a naive fix might cache instead
+    // -- is itself null on most real hosts (SystemManagers/LoaderManager only populate it when the
+    // default font is a .fnt bitmap font, not the far more common SpriteFont/"hudFont" default).
+    private static readonly HashSet<string> _knownUnresolvableFontKeys = new();
+
+    /// <summary>
+    /// Resolves (loading/generating as needed) a <see cref="BitmapFont"/> for <paramref name="fontFilePath"/>
+    /// (a .ttf/.otf source, or null to resolve by family name) combined with <paramref name="textRuntime"/>'s
+    /// other font properties (size, outline, bold, italic, dropshadow). Shared by the family-name/Font path
+    /// and the CustomFontFile-as-.ttf/.otf path (#3703) so both bake through the same
+    /// cache/embedded-resource/InMemoryFontCreator/FontService/disk cascade.
+    /// </summary>
+#if FRB
+    // FRB doesn't yet have a TextRuntime, so we have to do this:
+    private static BitmapFont? GetOrCreateBakedFont(GraphicalUiElement textRuntime,
+        global::RenderingLibrary.Content.LoaderManager loaderManager, string? fontFilePath)
+#else
+    private static BitmapFont? GetOrCreateBakedFont(Gum.GueDeriving.TextRuntime textRuntime,
+        global::RenderingLibrary.Content.LoaderManager loaderManager, string? fontFilePath)
+#endif
+    {
+        BitmapFont? font = null;
+
+        string fontName = textRuntime.GetFontCacheFileName(fontFilePath);
+
+        string fullFileName = ToolsUtilities.FileManager.Standardize(fontName, preserveCase: true, makeAbsolute: true);
+
+        if (_knownUnresolvableFontKeys.Contains(fullFileName))
+        {
+            // The font may have been generated since (the tool saves the project before it writes the
+            // .fnt, and hot reload copies it in later); only a file that is still missing stays unresolvable.
+            if (!ToolsUtilities.FileManager.FileExists(fullFileName))
+            {
+                return null;
+            }
+
+            _knownUnresolvableFontKeys.Remove(fullFileName);
+        }
+
+        // Issue #4665: BitmapFont's "-shadow.fnt" sibling probe is opt-in (see
+        // BitmapFont.EnsureShadowChecked doc / the checkForShadowSibling constructor parameter) so it
+        // never runs for a font nobody configured with a dropshadow. Safe to key purely off
+        // HasDropshadow here (rather than deferring): GetFontCacheFileName already bakes dropshadow
+        // into fullFileName (a "_ds{blur}" suffix), so a dropshadow and non-dropshadow request for the
+        // same base font are never the same cache entry/BitmapFont instance to begin with.
+#if FRB
+        // FRB doesn't compile TextRuntime (GueDeriving), so there is no HasDropshadow to read here --
+        // textRuntime is the bare GraphicalUiElement param above.
+        bool wantsDropshadow = false;
+#else
+        bool wantsDropshadow = textRuntime.HasDropshadow;
+#endif
+
+        font = loaderManager.GetDisposable(fullFileName) as BitmapFont;
+
+        // Attempt to load from Embedded Resource
+
+        if (fontName != null && font == null)
+        {
+            font = GetFontDisposable(fontName);
+        }
+
+        // Try in-memory font creation first (no disk I/O)
+        if (font == null && InMemoryFontCreator != null)
+        {
+            try
+            {
+                BmfcSave bmfcSave = BuildFontSyncBmfcSave(textRuntime, fontFilePath);
+
+                font = InMemoryFontCreator.TryCreateFont(bmfcSave);
+                if (font != null)
+                {
+                    loaderManager.AddDisposable(fullFileName, font);
+                }
+            }
+            catch (Exception ex)
+            {
+                // Fall through to disk-based path, but surface the failure instead of leaving it
+                // completely silent (previously: catch { } with zero diagnostics anywhere - #4464).
+                RaisePropertyAssignmentError(
+                    $"Error creating in-memory font '{fontName}' via {InMemoryFontCreator.GetType().Name}:\n{ex}");
+            }
+        }
+
+#if !FRB
+        // Disk-based font creation: ask FontService to generate .fnt/.png files,
+        // then load from disk. This is the fallback when no InMemoryFontCreator
+        // is available or when in-memory creation fails.
+        if (font == null && FontService != null)
+        {
+            try
+            {
+                BmfcSave bmfcSave = BuildFontSyncBmfcSave(textRuntime, fontFilePath);
+
+                if (FontService.CreateFontIfNecessary(bmfcSave) == FontFileStatus.Generating)
+                {
+                    // #4799: another request is still writing this font's files. Neither the
+                    // placeholder that would load now nor an "unresolvable" mark may be cached, or
+                    // the text stays wrong after generation finishes; the caller falls back to the
+                    // default font and asks again on its next resolution.
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                // Font creation can fail for many reasons (invalid font name, missing bmfont.exe, etc.)
+                // Fall through to the disk load attempt or default font fallback, but surface the
+                // failure -- previously a bare catch { } left only the generic "nothing resolved"
+                // message below, which blames the wrong tier (#4732).
+                RaisePropertyAssignmentError(
+                    $"Error generating font '{fontName}' via {FontService.GetType().Name}:\n{ex}");
+            }
+        }
+#endif
+
+        if (font == null || font.Texture?.IsDisposed == true)
+        {
+#if KNI
+                try
+                {
+                    // this could be running in browser where we don't have File.Exists, so JUST DO IT
+                    font = new BitmapFont(fullFileName, checkForShadowSibling: wantsDropshadow);
+
+                    loaderManager.AddDisposable(fullFileName, font);
+                }
+                catch
+                {
+                    // font doesn't exist, carry on...
+                }
+#else
+            // so normally we would just let the content loader check if the file exists but since we're not going to
+            // use the content loader for BitmapFont, we're going to protect this with a file.exists.
+            if (ToolsUtilities.FileManager.FileExists(fullFileName))
+            {
+                // kill the old font:
+                if(font?.Texture?.IsDisposed == true)
+                {
+                    loaderManager.Dispose(fullFileName);
+                }
+
+                try
+                {
+                    font = new BitmapFont(fullFileName, checkForShadowSibling: wantsDropshadow);
+                    loaderManager.AddDisposable(fullFileName, font);
+                }
+                catch (System.Text.DecoderFallbackException exception)
+                {
+                    throw new Exception($"Error trying to load font from file {fullFileName}:\n" + exception, exception);
+                }
+            }
+#endif
+        }
+
+        // FRB may dispose fonts, so let's check:
+
+#if FULL_DIAGNOSTICS
+        if (font?.Textures.Any(item => item?.IsDisposed == true) == true)
+        {
+            throw new InvalidOperationException("The returned font has a disposed texture");
+        }
+#endif
+
+        // Surface it once NOTHING resolved a usable font (embedded resource, in-memory creator, disk
+        // FontService generation, and a pre-existing disk file all failed) -- regardless of whether an
+        // InMemoryFontCreator was even wired. A host that never wires InMemoryFontCreator/FontService at
+        // all (e.g. gumcli's screenshot pipeline, or any runtime with no KernSmith/bmfont integration
+        // configured) used to fall back to the default font with zero diagnostics anywhere - #4553.
+        if (font == null)
+        {
+            RaisePropertyAssignmentError(
+                $"No usable font could be resolved for '{fontName}' (in-memory creator, disk cache, and font service all failed) - falling back to the default font.");
+
+            // #4563: remember this signature is unresolvable so a repeated request (e.g. every other
+            // Text-bearing control sharing a broken/unsupported font) short-circuits at the
+            // top-of-function check above instead of re-running the whole cascade.
+            _knownUnresolvableFontKeys.Add(fullFileName);
+        }
+
+        return font;
+    }
+#endif
+
+#if RAYLIB
+    /// <summary>
+    /// Resolves (loading/generating as needed) a <see cref="Raylib_cs.Font"/> for <paramref name="fontFilePath"/>
+    /// (a .ttf source, or null to resolve by family name) combined with <paramref name="textRuntime"/>'s
+    /// other font properties (size, outline, bold, italic, dropshadow). Mirrors the XNALIKE side's
+    /// <c>GetOrCreateBakedFont</c> (BitmapFont) cascade -- shared by the family-name/Font path and the
+    /// CustomFontFile-as-.ttf path (#4558) so both bake through the same cache/InMemoryFontCreator/disk
+    /// cascade, and so <c>UseAutomaticFontGrowth</c> can track either identity.
+    /// </summary>
+    private static Raylib_cs.Font GetOrCreateBakedFont(Gum.GueDeriving.TextRuntime textRuntime,
+        global::RenderingLibrary.Content.LoaderManager loaderManager, string? fallbackFontFamily, string? fontFilePath)
+    {
+        string fontName = textRuntime.GetFontCacheFileName(fontFilePath);
+        string fullFileName = ToolsUtilities.FileManager.Standardize(fontName, preserveCase: true, makeAbsolute: true);
+
+        // Cache hit: reuse the already-generated/loaded font rather than regenerating. A Raylib_cs.Font
+        // wraps an unmanaged GPU texture, so regenerating on every font property change would leak VRAM
+        // (the previous texture is never reclaimed).
+        //
+        // Only short-circuit on a USABLE cached font (BaseSize != 0). When no FontCache .fnt exists on
+        // disk and no stream hook supplies it, the loader caches an empty default(Font) (BaseSize 0)
+        // under this key (ContentLoader.LoadFont). Without this guard the early-return would hand that
+        // empty font to every text after the first instead of falling through to the disk / system-font
+        // fallback below.
+        //
+        // A font the native TTF fallback loaded is reused only while no creator is wired; once one is, the
+        // creator's font replaces it, as it replaces an empty placeholder.
+        if (loaderManager.GetDisposable(fullFileName) is ManagedFont cachedManagedFont
+            && cachedManagedFont.Font.BaseSize != 0
+            && !(cachedManagedFont is NativeFallbackManagedFont && InMemoryFontCreator != null))
+        {
+            return cachedManagedFont.Font;
+        }
+
+        // In-memory font creation (no disk I/O). BuildFontSyncBmfcSave is shared with the XNALIKE
+        // path's GetOrCreateBakedFont; only the created-font type (Raylib_cs.Font vs BitmapFont) and how
+        // it is cached are necessarily platform-gated. Null/failure falls through to the disk/system-font
+        // path below.
+        if (InMemoryFontCreator != null)
+        {
+            try
+            {
+                BmfcSave bmfcSave = BuildFontSyncBmfcSave(textRuntime, fontFilePath);
+
+                Raylib_cs.Font? createdFont = InMemoryFontCreator.TryCreateFont(bmfcSave);
+                if (createdFont.HasValue && createdFont.Value.BaseSize != 0)
+                {
+                    // Heal a poisoned cache slot: the disk-fallback path below can legitimately cache an
+                    // empty (BaseSize 0) placeholder under this exact key when no FontCache .fnt exists on
+                    // disk (see the cache-hit guard above) -- e.g. when a font is requested before
+                    // InMemoryFontCreator gets wired up. AddDisposable's default
+                    // ExistingContentBehavior.ThrowException would throw on that occupied slot; left
+                    // unguarded, the caller's catch swallows it and the newly created (working) font --
+                    // and its GPU texture -- is discarded, forever re-triggering this (expensive)
+                    // rasterization on every subsequent request. Dispose the old entry first (a no-op if
+                    // nothing is cached) so the slot is free.
+                    loaderManager.Dispose(fullFileName);
+                    loaderManager.AddDisposable(fullFileName, new ManagedFont(createdFont.Value));
+                    return createdFont.Value;
+                }
+            }
+            catch (Exception ex)
+            {
+                // Fall through to the disk / system-font path, but surface the failure - previously
+                // silent, leaving Raylib's default font on screen with no indication the in-memory
+                // creator failed.
+                RaisePropertyAssignmentError(
+                    $"Error creating in-memory font '{fontName}' via {InMemoryFontCreator.GetType().Name}:\n{ex}");
+            }
+        }
+
+        var fontFromGum = loaderManager.LoadContent<Raylib_cs.Font>(fullFileName);
+        // Font can be null when only CustomFontFile is set; there is then no family to fall back to.
+        if (fontFromGum.BaseSize == 0 && fallbackFontFamily != null)
+        {
+            fontFromGum = LoadNativeFallbackFont(textRuntime, loaderManager, fullFileName, fallbackFontFamily);
+        }
+        // A wired InMemoryFontCreator declining (returning null) is a documented, normal signal --
+        // IRaylibFontCreator.TryCreateFont falls through to disk/system-font on purpose, and that
+        // fallback succeeding here is not a failure worth reporting. Only surface it once NOTHING
+        // resolved a usable font -- regardless of whether an InMemoryFontCreator was even wired, so a
+        // host that never wires one at all (e.g. no KernSmith integration configured) isn't silent
+        // either - #4553.
+        if (fontFromGum.BaseSize == 0)
+        {
+            RaisePropertyAssignmentError(
+                $"No usable font could be resolved for '{fontName}' (in-memory creator, disk cache, and system font all failed) - falling back to raylib's default font.");
+        }
+
+        return fontFromGum;
+    }
+
+    /// <summary>
+    /// Loads <paramref name="fontFamily"/> (a family name or font file path) natively at the Text's FontSize and
+    /// caches it under <paramref name="cacheKey"/>, which carries the size, so each size gets its own atlas and
+    /// is disposed through <see cref="ManagedFont"/> (#6591). A system family loads its bold/italic cut, as on
+    /// Skia (#6620). A custom content loader is asked first and its
+    /// font is used as it returns it; a name no font file matches still goes through
+    /// <see cref="global::RenderingLibrary.Content.LoaderManager.LoadContent{T}"/>.
+    /// </summary>
+    private static Raylib_cs.Font LoadNativeFallbackFont(Gum.GueDeriving.TextRuntime textRuntime,
+        global::RenderingLibrary.Content.LoaderManager loaderManager, string cacheKey, string fontFamily)
+    {
+        if (loaderManager.ContentLoader is not global::RenderingLibrary.Content.ContentLoader)
+        {
+            Raylib_cs.Font customFont = loaderManager.LoadContent<Raylib_cs.Font>(fontFamily);
+            if (customFont.BaseSize != 0)
+            {
+                return customFont;
+            }
+        }
+
+        int fontSize = System.Math.Max(1, (int)System.MathF.Round(textRuntime.FontSize));
+        Raylib_cs.Font? nativeFont = global::RenderingLibrary.Content.ContentLoader.TryLoadTtfFont(
+            fontFamily, fontSize, textRuntime.IsBold, textRuntime.IsItalic);
+        if (nativeFont == null)
+        {
+            return loaderManager.LoadContent<Raylib_cs.Font>(fontFamily);
+        }
+
+        // The slot may hold the empty placeholder cached when no FontCache .fnt was found under this key.
+        loaderManager.Dispose(cacheKey);
+        loaderManager.AddDisposable(cacheKey, new NativeFallbackManagedFont(nativeFont.Value));
+        // A plain TTF atlas has no outline; Text draws one from this (#6639). A thickness of 0 clears a stale entry.
+        global::RenderingLibrary.RaylibFontOutlineRegistry.Register(nativeFont.Value.Texture.Id, textRuntime.OutlineThickness);
+        return nativeFont.Value;
+    }
+#endif
+
+    public static void UpdateToFontValues(IText text, GraphicalUiElement graphicalUiElement)
+    {
+        // Resolve the font against the service the element belongs to, not whichever is current (#6066).
+        using global::Gum.GumContext.DefaultScope defaultScope = global::Gum.GumContext.EnterDefault(global::Gum.GumContext.OwnerOf(graphicalUiElement));
+        UpdateToFontValuesInContext(text, graphicalUiElement);
+    }
+
+    private static void UpdateToFontValuesInContext(IText text, GraphicalUiElement graphicalUiElement)
+    {
+        // The XNA-like and raylib font loader, wired to GraphicalUiElement.UpdateFontFromProperties.
+        // Both the direct setters and the string path reach it through
+        // GraphicalUiElement.UpdateToFontValues, which defers while layout is suspended (#4567) and
+        // lays out afterward. The check below keeps a direct call deferring the same way.
+        if (GraphicalUiElement.IsAllLayoutSuspended || graphicalUiElement.IsLayoutSuspended)
+        {
+            graphicalUiElement.IsFontDirty = true;
+            return;
+        }
+
+        // Skip entirely (no IsFontDirty flag, no auto-flush) -- the tool clears this flag and
+        // re-invokes SetProperty with the final value on the full commit, which is what actually
+        // performs the (single) real generation. See GraphicalUiElement.SuppressFontRegeneration.
+        if (GraphicalUiElement.SuppressFontRegeneration)
+        {
+            return;
+        }
+
+        var asText = (Text)text;
+
+#if !RAYLIB
+        // Residual properties could exist on a Text instance, so we need to
+        // tolerate a missing item and not crash.
+
+#if FRB
+        // FRB doesn't yet have a TextRuntime, so we have to do this:
+        var textRuntime = graphicalUiElement;
+#else
+        var textRuntime = graphicalUiElement as Gum.GueDeriving.TextRuntime;
+
+        // A font property being re-resolved (through either this string path or the direct
+        // TextRuntime property setters, which funnel back into this same method via the
+        // UpdateFontFromProperties delegate -- see the gum-property-assignment skill) means
+        // whatever automatic font oversampling (issue #4317) was in effect is stale: it compensated
+        // for the OLD FontSize's raster, not the new font this method is about to assign. Reset here,
+        // the single point both paths converge on, so a Font/FontSize change never leaves an old
+        // compensation ratio applied to a newly-resolved font -- which would otherwise render at the
+        // wrong size until the next zoom change happened to trigger a fresh regeneration. Guarded by
+        // textRuntime != null below (a bare Text renderable with no owning TextRuntime never has
+        // oversampling applied to begin with).
+#endif
+        if (text == null || textRuntime == null)
+        {
+            return;
+        }
+
+#if XNALIKE && !FRB
+        // This file also compiles (unchanged) for SilkNetGum (SKIA), which has no oversampling
+        // machinery at all -- so this must stay XNALIKE-gated even though it's already inside the
+        // non-FRB branch above. RaylibGum (via the namespace-swapped #else branch below) has its own
+        // equivalent reset (issue #4330, Raylib parity for #4317). FRB is excluded too: an FRB build
+        // that also defines XNALIKE would otherwise see textRuntime typed as the plain
+        // GraphicalUiElement from the #if FRB branch above (no TextRuntime type available there yet),
+        // not TextRuntime.
+        if (asText.OversampleCompensationScale != 1f)
+        {
+            asText.OversampleCompensationScale = 1f;
+        }
+        textRuntime.ResetAutomaticOversamplingState();
+#endif
+
+        BitmapFont? font = null;
+
+        var loaderManager = global::RenderingLibrary.Content.LoaderManager.Self;
+
+        if (textRuntime.UseCustomFont)
+        {
+            // #3670/#3703: a .ttf CustomFontFile routes through the same bake cascade as
+            // Font-as-path (below) rather than the .fnt-only BitmapFont load — CustomFontFile
+            // previously silently no-op'd on TTF paths since BitmapFont only parses .fnt.
+            // BmfcSave.ResolveTtfSourcePath is the single shared "is this a font file" decision
+            // every backend's font-loading path uses (also called from Skia's GumFontMapper).
+            string? customTtfPath = BmfcSave.ResolveTtfSourcePath(
+                useCustomFont: true, textRuntime.CustomFontFile, textRuntime.Font);
+
+            if (customTtfPath != null)
+            {
+                font = GetOrCreateBakedFont(textRuntime, loaderManager, customTtfPath);
+            }
+            else if (!string.IsNullOrEmpty(textRuntime.CustomFontFile))
+            {
+                // Keyed by the absolute path (which includes the project folder) so two projects that
+                // both use a relative name like Fonts/MyFont.fnt do not share one cache entry.
+                string customFontCacheKey = ToolsUtilities.FileManager.Standardize(
+                    textRuntime.CustomFontFile, preserveCase: true, makeAbsolute: true);
+                font = loaderManager.GetDisposable(customFontCacheKey) as BitmapFont;
+                if (font == null)
+                {
+#if KNI
+                        try
+                        {
+                            // this could be running in browser where we don't have File.Exists, so JUST DO IT
+                            font = new BitmapFont(textRuntime.CustomFontFile);
+                            loaderManager.AddDisposable(customFontCacheKey, font);
+                        }
+                        catch
+                        {
+                            // font doesn't exist, carry on...
+                        }
+#else
+                    // so normally we would just let the content loader check if the file exists but since we're not going to
+                    // use the content loader for BitmapFont, we're going to protect this with a file.exists.
+                    if (ToolsUtilities.FileManager.FileExists(textRuntime.CustomFontFile))
+                    {
+                        try
+                        {
+                            font = new BitmapFont(textRuntime.CustomFontFile);
+                            loaderManager.AddDisposable(customFontCacheKey, font);
+
+                        }
+                        catch(System.Text.DecoderFallbackException exception)
+                        {
+                            throw new Exception($"Error trying to load font from file {textRuntime.CustomFontFile}:\n" + exception, exception);
+                        }
+                    }
+#endif
+                }
+                else if (font.Textures.Any(item => item?.IsDisposed == true))
+                {
+                    // The BitmapFont is cached by Gum, but the underlying Texture2D might be managed by something else (like FRB).
+                    // This means that the Texture can be disposed without the BitmapFont being disposed. If this is the case we should
+                    // ask the underlying system for a new .png, but we can keep the same BitmapFont since that should stay the same and
+                    // .fnt parsing can be the slow part for large fonts.
+                    font.ReAssignTextures();
+                }
+            }
+
+
+        }
+        else
+        {
+            if (textRuntime.FontSize > 0 && !string.IsNullOrEmpty(textRuntime.Font))
+            {
+                string? fontFilePath = BmfcSave.ResolveTtfSourcePath(
+                    useCustomFont: false, customFontFile: null, textRuntime.Font);
+                font = GetOrCreateBakedFont(textRuntime, loaderManager, fontFilePath);
+            }
+        }
+
+        var fontToSet = font ?? Text.DefaultBitmapFont;
+
+        // No layout here: GraphicalUiElement.UpdateToFontValues, the only caller, lays out when
+        // the measured size changed.
+        if (asText.BitmapFont != fontToSet)
+        {
+            asText.BitmapFont = fontToSet;
+        }
+#else
+        var textRuntime = graphicalUiElement as TextRuntime;
+
+        var loaderManager = global::RenderingLibrary.Content.LoaderManager.Self;
+
+        if(textRuntime != null)
+        {
+            // A font property being re-resolved means whatever automatic font oversampling (issue
+            // #4330, Raylib parity for #4317) was in effect is stale: it compensated for the OLD
+            // FontSize's raster, not the new font this method is about to assign. Reset here, the
+            // single point both the direct-property-setter and string/state paths converge on, so a
+            // Font/FontSize change never leaves a stale compensation ratio applied to a newly-resolved
+            // font. Mirrors the XNALIKE branch above.
+            if (asText.OversampleCompensationScale != 1f)
+            {
+                asText.OversampleCompensationScale = 1f;
+            }
+            textRuntime.ResetAutomaticOversamplingState();
+
+            // The font family and size are authoritative on the TextRuntime — both the direct
+            // property setters and the string/state path write them there. Sync them onto the
+            // renderable so its font-based fallbacks (and rendering) stay correct. This subsumes
+            // what the former HandleUpdateFontValues stub did, but also actually loads the font.
+            asText.FontFamily = textRuntime.Font;
+            // Skip the size sync when unchanged: the setter recomputes line height (a native text
+            // measure), and on the double-call string path the second pass would otherwise repeat it.
+            if (asText.FontSize != textRuntime.FontSize)
+            {
+                asText.FontSize = textRuntime.FontSize;
+            }
+
+            // #3703: guard against a null/empty CustomFontFile -- UseCustomFont can be (and, per
+            // the sample demo, commonly is) set to true before CustomFontFile is assigned, and
+            // FileManager.Standardize(null, ...) throws ArgumentException rather than returning
+            // gracefully. Mirrors the XNA-like branch's !string.IsNullOrEmpty(CustomFontFile) guard.
+            if (textRuntime.UseCustomFont == true && !string.IsNullOrEmpty(textRuntime.CustomFontFile))
+            {
+                // #4558: a .ttf CustomFontFile routes through the same bake cascade (cache/
+                // InMemoryFontCreator/disk, via GetOrCreateBakedFont below) as Font-as-path uses,
+                // instead of loading natively via LoaderManager.LoadContent -- otherwise
+                // UseAutomaticFontGrowth has no InMemoryFontCreator-tracked identity to grow. Mirrors
+                // the XNALIKE branch's #3670/#3703 CustomFontFile-as-.ttf handling.
+                string? customTtfPath = BmfcSave.ResolveTtfSourcePath(
+                    useCustomFont: true, textRuntime.CustomFontFile, textRuntime.Font);
+
+                if (customTtfPath != null)
+                {
+                    var bakedFont = GetOrCreateBakedFont(textRuntime, loaderManager, asText.FontFamily, customTtfPath);
+                    AssignFontIfChanged(asText, bakedFont);
+                }
+                else
+                {
+                    // A non-.ttf CustomFontFile (e.g. an already-baked format raylib can't grow): load
+                    // it natively, same as before this fix. UseAutomaticFontGrowth doesn't apply here
+                    // since there's no InMemoryFontCreator-tracked identity for it.
+                    string fullFileName = ToolsUtilities.FileManager.Standardize(
+                        textRuntime.CustomFontFile, preserveCase: true, makeAbsolute: true);
+
+                    var fontFromGum = loaderManager.LoadContent<Raylib_cs.Font>(fullFileName);
+                    if (fontFromGum.BaseSize == 0 && asText.FontFamily != null)
+                    {
+                        string familyCacheKey = ToolsUtilities.FileManager.Standardize(
+                            textRuntime.GetFontCacheFileName(null), preserveCase: true, makeAbsolute: true);
+                        fontFromGum = LoadNativeFallbackFont(textRuntime, loaderManager, familyCacheKey, asText.FontFamily);
+                    }
+                    AssignFontIfChanged(asText, fontFromGum);
+                }
+            }
+            else
+            {
+                if (textRuntime.FontSize > 0 && !string.IsNullOrEmpty(textRuntime.Font))
+                {
+                    // Same "which property is a font file" decision the XNA-like branch makes, so a
+                    // Font value that points at a .ttf/.otf rasterizes from that file instead of
+                    // being looked up as a system family name (#4515).
+                    string? fontFilePath = BmfcSave.ResolveTtfSourcePath(
+                        useCustomFont: false, customFontFile: null, textRuntime.Font);
+
+                    var bakedFont = GetOrCreateBakedFont(textRuntime, loaderManager, asText.FontFamily, fontFilePath);
+                    AssignFontIfChanged(asText, bakedFont);
+                }
+            }
+        }
+#endif
+
+        // Re-parse BBCode segments so they pick up the new base font values. Without this, only the
+        // non-tagged text updates; segments after BBCode tags retain old font properties because their
+        // InlineVariables still reference the previous resolved font.
+        if (!string.IsNullOrEmpty(asText.StoredMarkupText))
+        {
+            asText.InlineVariables.Clear();
+            SetBbCodeText(asText, graphicalUiElement, asText.StoredMarkupText);
+        }
+    }
+
+#if RAYLIB
+    // Mirrors the MonoGame loader's `if (BitmapFont != fontToSet)` guard. A single SetProperty can
+    // reach this loader twice — once via the TextRuntime setter (UpdateFontFromProperties) and once
+    // via the explicit ReactToFontValueChange call — and with font caching on the second load is a
+    // cache hit, so skipping the redundant reassignment keeps it to one font assignment.
+    // Raylib_cs.Font is a struct, so font identity is compared via the loaded atlas texture id.
+    private static void AssignFontIfChanged(Text asText, Raylib_cs.Font font)
+    {
+        if (asText.Font.Texture.Id != font.Texture.Id)
+        {
+            asText.Font = font;
+        }
+    }
+#endif
+
+#if !RAYLIB
+    private static BitmapFont? GetFontDisposable(string fontName)
+    {
+#if KNI
+        string prefix = "KniGum";
+#elif FNA
+        string prefix = "FnaGum";
+#else
+        string prefix = "MonoGameGum.Content";
+#endif
+
+        string fontFilenameOnly = Path.GetFileName(fontName);
+        string embeddedFontName = $"EmbeddedResource.{prefix}.{fontFilenameOnly}";
+        return global::RenderingLibrary.Content.LoaderManager.Self.GetDisposable(embeddedFontName) as BitmapFont;
+    }
+#endif
+
+    #endregion
+
+#if !RAYLIB
+    private static bool TrySetPropertyOnLineRectangle(IRenderableIpso mContainedObjectAsIpso, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        bool handled = false;
+
+        if (propertyName == "Alpha")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineRectangle)mContainedObjectAsIpso).Color;
+            color = color.WithAlpha((byte)valueAsInt);
+
+            ((LineRectangle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Red")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineRectangle)mContainedObjectAsIpso).Color;
+            color = color.WithRed((byte)valueAsInt);
+
+            ((LineRectangle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Green")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineRectangle)mContainedObjectAsIpso).Color;
+            color = color.WithGreen((byte)valueAsInt);
+
+            ((LineRectangle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Blue")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineRectangle)mContainedObjectAsIpso).Color;
+            color = color.WithBlue((byte)valueAsInt);
+
+            ((LineRectangle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+        else if (propertyName == "Color")
+        {
+            //var valueAsColor = (Color)value;
+            //((LineRectangle)mContainedObjectAsIpso).Color = valueAsColor;
+            var lineRectangle = (LineRectangle) mContainedObjectAsIpso;
+            //var valueAsColor = (Color)value;
+            if (value is System.Drawing.Color drawingColor)
+            {
+                lineRectangle.Color = drawingColor;
+            }
+            else if (value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                lineRectangle.Color = xnaColor.ToSystemDrawing();
+
+            }
+
+            handled = true;
+        }
+        else if(propertyName == "IsRenderTarget")
+        {
+            ((LineRectangle)mContainedObjectAsIpso).IsRenderTarget = value as bool? ?? false;
+            handled = true;
+        }
+        else if (propertyName == "SourceShaderFile")
+        {
+            // The Gum editor backs Containers with a LineRectangle, so the render-target
+            // post-process shader resolves onto the LineRectangle's IRenderTargetRenderable slot
+            // (the runtime's InvisibleRenderable path does the same in TrySetPropertyOnContainer).
+            AssignSourceShaderFileOnContainer((LineRectangle)mContainedObjectAsIpso, graphicalUiElement, value as string);
+            handled = true;
+        }
+        else if (propertyName == "ShaderParameters")
+        {
+            AssignShaderParametersOnContainer((LineRectangle)mContainedObjectAsIpso, graphicalUiElement, value as string);
+            handled = true;
+        }
+        else
+        {
+            // A saved shader parameter variable such as Outline_Thickness (#7010).
+            handled = ShaderParameterVariables.TrySetVariable((LineRectangle)mContainedObjectAsIpso, propertyName, value);
+        }
+
+        return handled;
+    }
+#endif
+
+#if !RAYLIB
+    private static bool TrySetPropertyOnLineCircle(IRenderableIpso mContainedObjectAsIpso, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        bool handled = false;
+
+        if (propertyName == "Alpha")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineCircle)mContainedObjectAsIpso).Color;
+            color = color.WithAlpha((byte)valueAsInt);
+
+            ((LineCircle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Red")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineCircle)mContainedObjectAsIpso).Color;
+            color = color.WithRed((byte)valueAsInt);
+
+            ((LineCircle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Green")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineCircle)mContainedObjectAsIpso).Color;
+            color = color.WithGreen((byte)valueAsInt);
+
+            ((LineCircle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Blue")
+        {
+            int valueAsInt = (int)value;
+
+            var color =
+                ((LineCircle)mContainedObjectAsIpso).Color;
+            color = color.WithBlue((byte)valueAsInt);
+
+            ((LineCircle)mContainedObjectAsIpso).Color = color;
+            handled = true;
+        }
+
+        else if (propertyName == "Color")
+        {
+            if(value is System.Drawing.Color drawingColor)
+            {
+                ((LineCircle)mContainedObjectAsIpso).Color = drawingColor;
+            }
+            else if(value is Microsoft.Xna.Framework.Color xnaColor)
+            {
+                ((LineCircle)mContainedObjectAsIpso).Color = xnaColor.ToSystemDrawing();
+            }
+            handled = true;
+        }
+
+        else if (propertyName == "Radius")
+        {
+            var valueAsFloat = (float)value;
+            ((LineCircle)mContainedObjectAsIpso).Width = 2 * valueAsFloat;
+            ((LineCircle)mContainedObjectAsIpso).Height = 2 * valueAsFloat;
+            ((LineCircle)mContainedObjectAsIpso).Radius = valueAsFloat;
+            graphicalUiElement.Width = 2 * valueAsFloat;
+            graphicalUiElement.Height = 2 * valueAsFloat;
+        }
+
+        return handled;
+    }
+#endif
+
+#if !RAYLIB
+    private static bool TrySetPropertyOnLinePolygon(IRenderableIpso mContainedObjectAsIpso, GraphicalUiElement graphicalUiElement, string propertyName, object value)
+    {
+        bool handled = false;
+
+        var polygonRuntime = graphicalUiElement as PolygonRuntimeType;
+
+        if (propertyName == "Alpha")
+        {
+            int valueAsInt = (int)value;
+
+            if (polygonRuntime != null)
+            {
+                polygonRuntime.Alpha = valueAsInt;
+            }
+            handled = true;
+        }
+
+        else if (propertyName == "Red")
+        {
+            int valueAsInt = (int)value;
+
+            if (polygonRuntime != null)
+            {
+                polygonRuntime.Red = valueAsInt;
+            }
+            handled = true;
+        }
+
+        else if (propertyName == "Green")
+        {
+            int valueAsInt = (int)value;
+
+            if (polygonRuntime != null)
+            {
+                polygonRuntime.Green = valueAsInt;
+            }
+            handled = true;
+        }
+
+        else if (propertyName == "Blue")
+        {
+            int valueAsInt = (int)value;
+
+            if (polygonRuntime != null)
+            {
+                polygonRuntime.Blue = valueAsInt;
+            }
+            handled = true;
+        }
+
+        else if (propertyName == "Color")
+        {
+            var valueAsColor = (Color)value;
+#if FRB
+            ((LinePolygon)mContainedObjectAsIpso).Color = valueAsColor;
+#else
+            if (polygonRuntime != null)
+            {
+                polygonRuntime.Color = valueAsColor.ToUserColor();
+            }
+#endif
+            handled = true;
+        }
+
+
+        else if (propertyName == "Points")
+        {
+            var points = (List<Vector2>)value;
+
+            ((LinePolygon)mContainedObjectAsIpso).SetPoints(points);
+            handled = true;
+        }
+
+        return handled;
+    }
+#endif
+
+    public static bool AssignSourceFileOnSprite(Sprite sprite, GraphicalUiElement graphicalUiElement, string? value)
+    {
+        // Resolve the file against the service the element belongs to, not whichever is current (#6066).
+        using global::Gum.GumContext.DefaultScope defaultScope = global::Gum.GumContext.EnterDefault(global::Gum.GumContext.OwnerOf(graphicalUiElement));
+        return AssignSourceFileOnSpriteInContext(sprite, graphicalUiElement, value);
+    }
+
+    private static bool AssignSourceFileOnSpriteInContext(Sprite sprite, GraphicalUiElement graphicalUiElement, string? value)
+    {
+        bool handled;
+
+        var loaderManager =
+            global::RenderingLibrary.Content.LoaderManager.Self;
+
+        if (string.IsNullOrEmpty(value))
+        {
+            sprite.Texture = null;
+
+            graphicalUiElement.UpdateLayout();
+        }
+        else if (AnimationChainListFileLoader.IsAnimationChainFile(value))
+        {
+            AnimationChainList? animationChainList = null;
+            try
+            {
+                animationChainList = AnimationChainListFileLoader.Load(ref value, loaderManager);
+                sprite.AnimationChains = animationChainList;
+            }
+            catch(Exception ex)
+            {
+                string message = $"Error setting SourceFile to on Sprite";
+
+                if (graphicalUiElement.Tag != null)
+                {
+                    message += $" in {graphicalUiElement.Tag}";
+                }
+                message += $"\n{value}";
+                message += "\nCheck if the file exists. If necessary, set FileManager.RelativeDirectory";
+                message += "\nThe current relative directory is:\n" + ToolsUtilities.FileManager.RelativeDirectory;
+                if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+                {
+                    if (ObjectFinder.Self.GumProjectSave == null)
+                    {
+                        message += "\nNo Gum project has been loaded";
+                    }
+
+                    throw new System.IO.FileNotFoundException(message, ex);
+                }
+                sprite.AnimationChains = null;
+
+                RaisePropertyAssignmentError(message + "\n" + ex.ToString());
+            }
+
+
+            sprite.RefreshCurrentChainToDesiredName();
+
+            sprite.UpdateToCurrentAnimationFrame();
+
+            graphicalUiElement.UpdateTextureValuesFrom(sprite);
+            handled = true;
+        }
+        else
+        {
+            if (ToolsUtilities.FileManager.IsRelative(value) && ToolsUtilities.FileManager.IsUrl(value) == false)
+            {
+                value = ToolsUtilities.FileManager.RelativeDirectory + value;
+
+                value = ToolsUtilities.FileManager.RemoveDotDotSlash(value);
+            }
+
+            // We used to check if the file exists. But internally something may
+            // alias a file. Ultimately the content loader should make that decision,
+            // not the GUE
+            Texture2D? texture = null;
+            Exception? loadException = null;
+            try
+            {
+                texture = loaderManager.LoadContent<Texture2D>(value);
+            }
+            catch (Exception ex)
+            // Jan 1, 2025 - we used to only catch certain types of exceptions, but this list keeps growing as there
+            // are a variety of types of crashes that can occur. NineSlice catches all exceptions, so let's just do that!
+            //when (ex is System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException or WebException or IOException)
+            {
+                loadException = ex;
+            }
+
+            if (texture == null)
+            {
+                // On desktop the loader returns null for a missing file instead of throwing, and a
+                // genuine load error is funneled here too (loadException). Report it the same way the
+                // catch used to.
+                string message = $"Error setting SourceFile on Sprite";
+
+                if (graphicalUiElement.Tag != null)
+                {
+                    message += $" in {graphicalUiElement.Tag}";
+                }
+                message += $"\n{value}";
+                message += "\nCheck if the file exists. If necessary, set FileManager.RelativeDirectory";
+                message += "\nThe current relative directory is:\n" + ToolsUtilities.FileManager.RelativeDirectory;
+                if (GraphicalUiElement.MissingFileBehavior == MissingFileBehavior.ThrowException)
+                {
+                    if (ObjectFinder.Self.GumProjectSave == null)
+                    {
+                        message += "\nNo Gum project has been loaded";
+                    }
+
+                    throw new System.IO.FileNotFoundException(message, loadException);
+                }
+                sprite.Texture = null;
+
+                RaisePropertyAssignmentError(loadException != null ? message + "\n" + loadException.ToString() : message);
+            }
+            else
+            {
+                sprite.Texture = texture;
+            }
+            graphicalUiElement.UpdateLayout();
+        }
+        handled = true;
+        return handled;
+    }
+
+    public static void AddRenderableToManagers(IRenderableIpso renderable, ISystemManagers iSystemManagers, Layer? layer)
+    {
+        var managers = (SystemManagers)iSystemManagers;
+
+#if !RAYLIB
+        if (renderable is Sprite sprite)
+        {
+            managers.SpriteManager.Add(sprite, layer);
+        }
+        else if (renderable is NineSlice nineSlice)
+        {
+            managers.SpriteManager.Add(nineSlice, layer);
+        }
+        else if (renderable is LineRectangle lineRectangle)
+        {
+            managers.ShapeManager.Add(lineRectangle, layer);
+        }
+        else if (renderable is SolidRectangle solidRectangle)
+        {
+            managers.ShapeManager.Add(solidRectangle, layer);
+        }
+        else if (renderable is Text text)
+        {
+            managers.TextManager.Add(text, layer);
+        }
+        else if (renderable is LineCircle lineCircle)
+        {
+            managers.ShapeManager.Add(lineCircle, layer);
+        }
+        else if (renderable is LinePolygon linePolygon)
+        {
+            managers.ShapeManager.Add(linePolygon, layer);
+        }
+        else if (renderable is InvisibleRenderable invisibleRenderable)
+        {
+            managers.SpriteManager.Add(invisibleRenderable, layer);
+        }
+        else
+#endif
+        {
+            if (layer == null)
+            {
+                managers.Renderer.Layers[0].Add(renderable);
+            }
+            else
+            {
+                layer.Add(renderable);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Detaches <paramref name="renderable"/> from the renderer so it stops drawing. On raylib,
+    /// where the add path (<see cref="AddRenderableToManagers"/>) is purely layer-based (no
+    /// Sprite/Shape/TextManager), removal just searches the renderer's layers for the renderable
+    /// and removes it (issue #3048). On XNA-like backends, removal dispatches by renderable type
+    /// to the matching manager, mirroring the type-dispatch add path.
+    /// </summary>
+    public static void RemoveRenderableFromManagers(IRenderableIpso renderable, ISystemManagers iSystemManagers)
+    {
+#if RAYLIB
+        if (renderable == null)
+        {
+            return;
+        }
+
+        var managers = (SystemManagers)iSystemManagers;
+
+        foreach (var layer in managers.Renderer.Layers)
+        {
+            if (layer.Renderables.Contains(renderable))
+            {
+                layer.Remove(renderable);
+                return;
+            }
+        }
+#else
+        var managers = (SystemManagers)iSystemManagers;
+
+        if (renderable is Sprite asSprite)
+        {
+            managers.SpriteManager.Remove(asSprite);
+        }
+        else if (renderable is NineSlice asNineSlice)
+        {
+            managers.SpriteManager.Remove(asNineSlice);
+        }
+        else if (renderable is global::RenderingLibrary.Math.Geometry.LineRectangle asLineRectangle)
+        {
+            managers.ShapeManager.Remove(asLineRectangle);
+        }
+        else if (renderable is global::RenderingLibrary.Math.Geometry.LinePolygon asLinePolygon)
+        {
+            managers.ShapeManager.Remove(asLinePolygon);
+        }
+        else if (renderable is global::RenderingLibrary.Graphics.SolidRectangle solidRectangle)
+        {
+            managers.ShapeManager.Remove(solidRectangle);
+        }
+        else if (renderable is Text asText)
+        {
+            managers.TextManager.Remove(asText);
+        }
+        else if (renderable is LineCircle asLineCircle)
+        {
+            managers.ShapeManager.Remove(asLineCircle);
+        }
+        else if (renderable is InvisibleRenderable asInvisibleRenderable)
+        {
+            managers.SpriteManager.Remove(asInvisibleRenderable);
+        }
+        else if (renderable != null)
+        {
+            // This could be a custom visual object, so don't do anything:
+            //throw new NotImplementedException();
+            managers.Renderer.RemoveRenderable(renderable);
+        }
+        if (renderable is IManagedObject asManagedObject)
+        {
+            asManagedObject.RemoveFromManagers();
+        }
+#endif
+    }
+
+    public static void ThrowExceptionsForMissingFiles(GraphicalUiElement graphicalUiElement)
+    {
+#if XNALIKE
+        // We can't throw exceptions when assigning values on fonts because the font values get set one-by-one
+        // and the end result of all values determines which file to load. For example, an object may set the following
+        // variables one-by-one:
+        // * FontSize
+        // * Font
+        // * OutlineThickness
+        // Let's say the Font gets set to Arial. The FontSize may not have been set yet, so whatever value happens
+        // to be there will be used to load the font (like 12). But the user may not have Arial12 in their project,
+        // and if we threw an exception on-the-spot, the user would see a message about missing Arial12, even though
+        // the project doesn't actually use Arial12.
+        // We need to wait until the graphical UI element is fully created before we try to throw an exception, so
+        // that's what we're going to do here:
+        if (graphicalUiElement.RenderableComponent is Text asText)
+        {
+
+#if FRB
+        // FRB doesn't yet have a TextRuntime, so we have to do this:
+        var textRuntime = graphicalUiElement;
+#else
+            // Outside FRB a Text renderable is always wrapped in a TextRuntime.
+            var textRuntime = (Gum.GueDeriving.TextRuntime)graphicalUiElement;
+
+#endif
+
+
+            // check it
+            if (asText.BitmapFont == null)
+            {
+                if (textRuntime.UseCustomFont)
+                {
+                    var fontName = ToolsUtilities.FileManager.Standardize(textRuntime.CustomFontFile ?? string.Empty, preserveCase: true, makeAbsolute: true);
+
+                    throw new System.IO.FileNotFoundException($"Missing:{fontName}");
+                }
+                else
+                {
+                    if (textRuntime.FontSize > 0 && !string.IsNullOrEmpty(textRuntime.Font))
+                    {
+                        string fontName = textRuntime.GetFontCacheFileName(
+                            BmfcSave.IsFontFilePath(textRuntime.Font) ? textRuntime.Font : null);
+
+                        var standardized = ToolsUtilities.FileManager.Standardize(fontName, preserveCase: true, makeAbsolute: true);
+
+                        throw new System.IO.FileNotFoundException($"Missing:{standardized}");
+                    }
+                }
+            }
+            else
+            {
+                // we have a valid font file, so let's make sure the BitmapFont matches the expected font
+                if (textRuntime.UseCustomFont)
+                {
+                    var expectedFont = textRuntime.CustomFontFile?.Replace("\\", "/");
+                    var currentFont = asText.BitmapFont.FontFile?.Replace("\\", "/");
+
+                    if (expectedFont != null && !expectedFont.Equals(currentFont, StringComparison.InvariantCultureIgnoreCase))
+                    {
+                        throw new System.IO.FileNotFoundException($"Expected:{expectedFont} but currently using:{currentFont}");
+                    }
+                }
+            }
+        }
+#endif
+
+        foreach (var element in graphicalUiElement.ContainedElements)
+        {
+            ThrowExceptionsForMissingFiles(element);
+        }
+    }
+
+#if RAYLIB
+    private static bool TrySetPropertyOnArcRuntime(Gum.GueDeriving.ArcRuntime arcRuntime, string propertyName, object value)
+    {
+        if (propertyName == "Thickness")
+        {
+            arcRuntime.Thickness = System.Convert.ToSingle(value);
+            return true;
+        }
+        return TrySetGradientUnit(arcRuntime.RenderableComponent as Gum.Renderables.GradientShapeRenderable, propertyName, value);
+    }
+
+    // The gradient *Units variables arrive as PositionUnitType (endpoints) or DimensionUnitType
+    // (radii). With no dispatch they fell to SetPropertyThroughReflection and were lost, so a
+    // percent-authored gradient was read as raw pixels (#7306, #7312). Shared by Arc, Circle and
+    // Rectangle: all three renderables resolve the units the same way.
+    private static bool TrySetGradientUnit(Gum.Renderables.GradientShapeRenderable? renderable, string propertyName, object value)
+    {
+        if (renderable == null)
+        {
+            return false;
+        }
+        switch (propertyName)
+        {
+            case "GradientX1Units":
+                renderable.GradientX1Units = Gum.Converters.UnitConverter.ConvertToGeneralUnit(value);
+                return true;
+            case "GradientY1Units":
+                renderable.GradientY1Units = Gum.Converters.UnitConverter.ConvertToGeneralUnit(value);
+                return true;
+            case "GradientX2Units":
+                renderable.GradientX2Units = Gum.Converters.UnitConverter.ConvertToGeneralUnit(value);
+                return true;
+            case "GradientY2Units":
+                renderable.GradientY2Units = Gum.Converters.UnitConverter.ConvertToGeneralUnit(value);
+                return true;
+            case "GradientInnerRadiusUnits":
+                renderable.GradientInnerRadiusUnits = (DimensionUnitType)value;
+                return true;
+            case "GradientOuterRadiusUnits":
+                renderable.GradientOuterRadiusUnits = (DimensionUnitType)value;
+                return true;
+        }
+        return false;
+    }
+#endif
+
+#if !FRB
+    // Issue #2925 — legacy variable routing for the two-slot CircleRuntime. The legacy
+    // properties (Color/Alpha/Red/Green/Blue) on the runtime are intentionally obsolete and
+    // already route to the stroke slot internally, preserving pre-two-slot behavior. Going
+    // through them here means the helper does not need to know which slot is the contained
+    // object or which backend produced the renderable.
+    private static bool TrySetPropertyOnCircleRuntime(Gum.GueDeriving.CircleRuntime circleRuntime, string propertyName, object value)
+    {
+#pragma warning disable CS0618 // legacy obsolete properties are the public surface this dispatch was written against
+        switch (propertyName)
+        {
+            // #4176: CircleRuntime.Color is backend-typed (Raylib_cs.Color on raylib,
+            // Microsoft.Xna.Framework.Color elsewhere), so the conversion branches by platform.
+            // Mirrors the raylib NineSlice/Sprite/Text "Color" cases elsewhere in this file: only
+            // System.Drawing.Color arrives from a loaded project, so that's the only branch needed.
+            case "Color":
+#if RAYLIB
+                if (value is System.Drawing.Color raylibDrawingColor)
+                {
+                    circleRuntime.Color = raylibDrawingColor.ToRaylib();
+                }
+                else
+                {
+                    return false;
+                }
+#else
+                if (value is System.Drawing.Color drawingColor)
+                {
+                    circleRuntime.Color = new Microsoft.Xna.Framework.Color(drawingColor.R, drawingColor.G, drawingColor.B, drawingColor.A);
+                }
+                else if (value is Microsoft.Xna.Framework.Color xnaColor)
+                {
+                    circleRuntime.Color = xnaColor;
+                }
+                else
+                {
+                    return false;
+                }
+#endif
+                return true;
+            case "Alpha":
+                circleRuntime.Alpha = (int)value;
+                return true;
+            case "Red":
+                circleRuntime.Red = (int)value;
+                return true;
+            case "Green":
+                circleRuntime.Green = (int)value;
+                return true;
+            case "Blue":
+                circleRuntime.Blue = (int)value;
+                return true;
+            case "Radius":
+                circleRuntime.Radius = System.Convert.ToSingle(value);
+                return true;
+            // Issue #2768 v3 shape surface (fill/stroke as independent channels) — these
+            // properties only exist on the runtime, not on either renderable slot, so without
+            // an explicit case they fell through to SetPropertyThroughReflection, which
+            // reflects on the contained renderable slot and silently drops them (a Circle
+            // saved with IsFilled=true loaded back unfilled).
+            case "IsFilled":
+                circleRuntime.IsFilled = (bool)value;
+                return true;
+            case "FillRed":
+                circleRuntime.FillRed = (int)value;
+                return true;
+            case "FillGreen":
+                circleRuntime.FillGreen = (int)value;
+                return true;
+            case "FillBlue":
+                circleRuntime.FillBlue = (int)value;
+                return true;
+            case "FillAlpha":
+                circleRuntime.FillAlpha = (int)value;
+                return true;
+            case "StrokeRed":
+                circleRuntime.StrokeRed = (int)value;
+                return true;
+            case "StrokeGreen":
+                circleRuntime.StrokeGreen = (int)value;
+                return true;
+            case "StrokeBlue":
+                circleRuntime.StrokeBlue = (int)value;
+                return true;
+            case "StrokeAlpha":
+                circleRuntime.StrokeAlpha = (int)value;
+                return true;
+            case "StrokeWidth":
+                circleRuntime.StrokeWidth = System.Convert.ToSingle(value);
+                return true;
+            case "Blend":
+                circleRuntime.Blend = (Gum.RenderingLibrary.Blend)value;
+                return true;
+            // #4169: Dropshadow* is the same runtime-only shape as the Fill/Stroke cases above -
+            // no case at all here (not even a legacy-era one), so it fell straight through to
+            // SetPropertyThroughReflection and was silently dropped.
+            case "HasDropshadow":
+                circleRuntime.HasDropshadow = (bool)value;
+                return true;
+            // DropshadowColor is backend-typed same as "Color" above.
+            case "DropshadowColor":
+#if RAYLIB
+                if (value is System.Drawing.Color raylibDropshadowDrawingColor)
+                {
+                    circleRuntime.DropshadowColor = raylibDropshadowDrawingColor.ToRaylib();
+                }
+                else
+                {
+                    return false;
+                }
+#else
+                if (value is System.Drawing.Color dropshadowDrawingColor)
+                {
+                    circleRuntime.DropshadowColor = new Microsoft.Xna.Framework.Color(dropshadowDrawingColor.R, dropshadowDrawingColor.G, dropshadowDrawingColor.B, dropshadowDrawingColor.A);
+                }
+                else if (value is Microsoft.Xna.Framework.Color xnaDropshadowColor)
+                {
+                    circleRuntime.DropshadowColor = xnaDropshadowColor;
+                }
+                else
+                {
+                    return false;
+                }
+#endif
+                return true;
+            case "DropshadowAlpha":
+                circleRuntime.DropshadowAlpha = (int)value;
+                return true;
+            case "DropshadowRed":
+                circleRuntime.DropshadowRed = (int)value;
+                return true;
+            case "DropshadowGreen":
+                circleRuntime.DropshadowGreen = (int)value;
+                return true;
+            case "DropshadowBlue":
+                circleRuntime.DropshadowBlue = (int)value;
+                return true;
+            case "DropshadowOffsetX":
+                circleRuntime.DropshadowOffsetX = System.Convert.ToSingle(value);
+                return true;
+            case "DropshadowOffsetY":
+                circleRuntime.DropshadowOffsetY = System.Convert.ToSingle(value);
+                return true;
+            case "DropshadowBlur":
+                circleRuntime.DropshadowBlur = System.Convert.ToSingle(value);
+                return true;
+        }
+#if RAYLIB
+        return TrySetGradientUnit(circleRuntime.RenderableComponent as Gum.Renderables.GradientShapeRenderable, propertyName, value);
+#else
+        return false;
+#endif
+#pragma warning restore CS0618
+    }
+
+    // Issue #2925 — same pattern for RectangleRuntime.
+    private static bool TrySetPropertyOnRectangleRuntime(Gum.GueDeriving.RectangleRuntime rectangleRuntime, string propertyName, object value)
+    {
+#pragma warning disable CS0618
+        switch (propertyName)
+        {
+            // #4176: RectangleRuntime.Color is backend-typed (Raylib_cs.Color on raylib,
+            // Microsoft.Xna.Framework.Color elsewhere), so the conversion branches by platform.
+            // Mirrors the raylib NineSlice/Sprite/Text "Color" cases elsewhere in this file: only
+            // System.Drawing.Color arrives from a loaded project, so that's the only branch needed.
+            case "Color":
+#if RAYLIB
+                if (value is System.Drawing.Color raylibDrawingColor)
+                {
+                    rectangleRuntime.Color = raylibDrawingColor.ToRaylib();
+                }
+                else
+                {
+                    return false;
+                }
+#else
+                if (value is System.Drawing.Color drawingColor)
+                {
+                    rectangleRuntime.Color = new Microsoft.Xna.Framework.Color(drawingColor.R, drawingColor.G, drawingColor.B, drawingColor.A);
+                }
+                else if (value is Microsoft.Xna.Framework.Color xnaColor)
+                {
+                    rectangleRuntime.Color = xnaColor;
+                }
+                else
+                {
+                    return false;
+                }
+#endif
+                return true;
+            case "Alpha":
+                rectangleRuntime.Alpha = (int)value;
+                return true;
+            case "Red":
+                rectangleRuntime.Red = (int)value;
+                return true;
+            case "Green":
+                rectangleRuntime.Green = (int)value;
+                return true;
+            case "Blue":
+                rectangleRuntime.Blue = (int)value;
+                return true;
+            case "CornerRadius":
+                rectangleRuntime.CornerRadius = System.Convert.ToSingle(value);
+                return true;
+            case "CustomRadiusTopLeft":
+                rectangleRuntime.CustomRadiusTopLeft = (float?)value;
+                return true;
+            case "CustomRadiusTopRight":
+                rectangleRuntime.CustomRadiusTopRight = (float?)value;
+                return true;
+            case "CustomRadiusBottomLeft":
+                rectangleRuntime.CustomRadiusBottomLeft = (float?)value;
+                return true;
+            case "CustomRadiusBottomRight":
+                rectangleRuntime.CustomRadiusBottomRight = (float?)value;
+                return true;
+            // Issue #2768 v3 shape surface (fill/stroke as independent channels) — these
+            // properties only exist on the runtime, not on either renderable slot, so without
+            // an explicit case they fell through to SetPropertyThroughReflection, which
+            // reflects on the contained renderable slot and silently drops them (a Rectangle
+            // saved with IsFilled=true loaded back unfilled).
+            case "IsFilled":
+                rectangleRuntime.IsFilled = (bool)value;
+                return true;
+            case "FillRed":
+                rectangleRuntime.FillRed = (int)value;
+                return true;
+            case "FillGreen":
+                rectangleRuntime.FillGreen = (int)value;
+                return true;
+            case "FillBlue":
+                rectangleRuntime.FillBlue = (int)value;
+                return true;
+            case "FillAlpha":
+                rectangleRuntime.FillAlpha = (int)value;
+                return true;
+            case "StrokeRed":
+                rectangleRuntime.StrokeRed = (int)value;
+                return true;
+            case "StrokeGreen":
+                rectangleRuntime.StrokeGreen = (int)value;
+                return true;
+            case "StrokeBlue":
+                rectangleRuntime.StrokeBlue = (int)value;
+                return true;
+            case "StrokeAlpha":
+                rectangleRuntime.StrokeAlpha = (int)value;
+                return true;
+            case "StrokeWidth":
+                rectangleRuntime.StrokeWidth = System.Convert.ToSingle(value);
+                return true;
+            case "Blend":
+                rectangleRuntime.Blend = (Gum.RenderingLibrary.Blend)value;
+                return true;
+            // #4169: Dropshadow* is the same runtime-only shape as the Fill/Stroke cases above -
+            // no case at all here (not even a legacy-era one), so it fell straight through to
+            // SetPropertyThroughReflection and was silently dropped.
+            case "HasDropshadow":
+                rectangleRuntime.HasDropshadow = (bool)value;
+                return true;
+            // DropshadowColor is backend-typed same as "Color" above.
+            case "DropshadowColor":
+#if RAYLIB
+                if (value is System.Drawing.Color raylibDropshadowDrawingColor)
+                {
+                    rectangleRuntime.DropshadowColor = raylibDropshadowDrawingColor.ToRaylib();
+                }
+                else
+                {
+                    return false;
+                }
+#else
+                if (value is System.Drawing.Color dropshadowDrawingColor)
+                {
+                    rectangleRuntime.DropshadowColor = new Microsoft.Xna.Framework.Color(dropshadowDrawingColor.R, dropshadowDrawingColor.G, dropshadowDrawingColor.B, dropshadowDrawingColor.A);
+                }
+                else if (value is Microsoft.Xna.Framework.Color xnaDropshadowColor)
+                {
+                    rectangleRuntime.DropshadowColor = xnaDropshadowColor;
+                }
+                else
+                {
+                    return false;
+                }
+#endif
+                return true;
+            case "DropshadowAlpha":
+                rectangleRuntime.DropshadowAlpha = (int)value;
+                return true;
+            case "DropshadowRed":
+                rectangleRuntime.DropshadowRed = (int)value;
+                return true;
+            case "DropshadowGreen":
+                rectangleRuntime.DropshadowGreen = (int)value;
+                return true;
+            case "DropshadowBlue":
+                rectangleRuntime.DropshadowBlue = (int)value;
+                return true;
+            case "DropshadowOffsetX":
+                rectangleRuntime.DropshadowOffsetX = System.Convert.ToSingle(value);
+                return true;
+            case "DropshadowOffsetY":
+                rectangleRuntime.DropshadowOffsetY = System.Convert.ToSingle(value);
+                return true;
+            case "DropshadowBlur":
+                rectangleRuntime.DropshadowBlur = System.Convert.ToSingle(value);
+                return true;
+        }
+#if RAYLIB
+        return TrySetGradientUnit(rectangleRuntime.RenderableComponent as Gum.Renderables.GradientShapeRenderable, propertyName, value);
+#else
+        return false;
+#endif
+#pragma warning restore CS0618
+    }
+#endif
+}
+
+#if FRB
+// FRB compiles Gum source without a TextRuntime, so the shared font-loading code above uses
+// GraphicalUiElement directly and cannot see TextRuntime's font-cache helpers (which live behind
+// #if !FRB). These extension methods provide the same helpers on GraphicalUiElement for the FRB
+// build. FRB's GraphicalUiElement has no dropshadow font properties, so dropshadow is intentionally
+// omitted here (matching the pre-#3413 inline behavior on FRB).
+internal static class FrbGraphicalUiElementFontExtensions
+{
+    internal static string GetFontCacheFileName(this GraphicalUiElement textRuntime, string? fontFilePath)
+    {
+        return BmfcSave.GetFontCacheFileNameFor(
+            textRuntime.FontSize,
+            textRuntime.Font,
+            textRuntime.OutlineThickness,
+            textRuntime.UseFontSmoothing,
+            textRuntime.IsItalic,
+            textRuntime.IsBold,
+            fontFilePath,
+            includePathHash: CustomSetPropertyOnRenderable.ProjectHashesFontCacheNames);
+    }
+
+    internal static void CopyFontGenerationFieldsTo(this GraphicalUiElement textRuntime,
+        BmfcSave bmfcSave, string? resolvedFontFilePath)
+    {
+        bmfcSave.FontSize = textRuntime.FontSize;
+        bmfcSave.OutlineThickness = textRuntime.OutlineThickness;
+        bmfcSave.UseSmoothing = textRuntime.UseFontSmoothing;
+        bmfcSave.IsItalic = textRuntime.IsItalic;
+        bmfcSave.IsBold = textRuntime.IsBold;
+
+        if (resolvedFontFilePath != null)
+        {
+            bmfcSave.FontFile = resolvedFontFilePath;
+            bmfcSave.FontName = System.IO.Path.GetFileNameWithoutExtension(resolvedFontFilePath);
+        }
+        else
+        {
+            bmfcSave.FontName = textRuntime.Font;
+            bmfcSave.FontFile = null;
+        }
+    }
+}
+#endif

@@ -1,0 +1,2048 @@
+﻿using Gum.DataTypes;
+#if RAYLIB
+using Gum.Renderables;
+using RaylibGum.Helpers;
+using RaylibGum.Renderables;
+// This file (via Gum/Wireframe/CustomSetPropertyOnRenderable.cs, RAYLIB-namespaced) is the same
+// shared dispatcher source XNALIKE compiles, just under a different namespace -- see that file's
+// own #if RAYLIB/#else namespace switch.
+using CustomSetPropertyOnRenderableType = RaylibGum.Renderables.CustomSetPropertyOnRenderable;
+#elif SKIA
+using SkiaGum;
+using SkiaGum.Helpers;
+using SkiaSharp;
+using CustomSetPropertyOnRenderableType = SkiaGum.CustomSetPropertyOnRenderable;
+#else
+using Gum.Graphics;
+using Gum.RenderingLibrary;
+using CustomSetPropertyOnRenderableType = Gum.Wireframe.CustomSetPropertyOnRenderable;
+#endif
+using Gum.Wireframe;
+using RenderingLibrary;
+using RenderingLibrary.Graphics;
+using RenderingLibrary.Graphics.Fonts;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+#if RAYLIB
+using Raylib_cs;
+#elif SKIA
+using Color = SkiaSharp.SKColor;
+#else
+using Color = Microsoft.Xna.Framework.Color;
+#endif
+
+#if FRB
+namespace MonoGameGum.GueDeriving;
+#else
+namespace Gum.GueDeriving;
+#endif
+
+/// <summary>
+/// A visual text element which can display a string.
+/// </summary>
+public class TextRuntime : InteractiveGue
+{
+    Text? _containedText;
+    Text ContainedText
+    {
+        get
+        {
+            if (_containedText == null)
+            {
+                _containedText = (Text?)this.RenderableComponent
+                    ?? throw new System.InvalidOperationException(
+                        "This TextRuntime has no Text renderable. It was created with fullInstantiation: false and none was assigned.");
+#if XNALIKE || RAYLIB
+                _containedText.OnPreRender = UpdateAutomaticFontOversampling;
+                _containedText.OnGlyphGrowthCheck = CheckAndGrowFont;
+#endif
+            }
+            return _containedText;
+        }
+    }
+
+#if !RAYLIB && !SKIA
+    /// <summary>
+    /// The XNA blend state used when rendering the text. This controls how
+    /// color and alpha values blend with the background.
+    /// </summary>
+    public Microsoft.Xna.Framework.Graphics.BlendState? BlendState
+    {
+        get => ContainedText.BlendState.ToXNA();
+        set
+        {
+            ContainedText.BlendState = value.ToGum();
+            NotifyPropertyChanged();
+            NotifyPropertyChanged(nameof(Blend));
+        }
+    }
+#endif
+
+    /// <summary>
+    /// The Gum-specific Blend mode for the text. Null means "use the renderer's current
+    /// blend mode" (typically alpha blending).
+    /// </summary>
+    public Gum.RenderingLibrary.Blend? Blend
+    {
+        get
+        {
+#if XNALIKE
+            return Gum.RenderingLibrary.BlendExtensions.ToBlend(ContainedText.BlendState);
+#else
+            // RAYLIB and SKIA renderables expose Blend directly (no XNA BlendState to translate).
+            return ContainedText.Blend;
+#endif
+        }
+        set
+        {
+#if XNALIKE
+            if (value.HasValue)
+            {
+                BlendState = value.Value.ToBlendState().ToXNA();
+            }
+            // NotifyPropertyChanged handled by BlendState:
+#else
+            ContainedText.Blend = value;
+            NotifyPropertyChanged();
+#endif
+        }
+    }
+
+    /// <summary>
+    /// The red component of the text color. Ranges from 0 to 255.
+    /// </summary>
+    public int Red
+    {
+        get => ContainedText.Red;
+        set
+        {
+            ContainedText.Red = value;
+            ReportTypedPropertyChanged(nameof(Red));
+        }
+    }
+
+    /// <summary>
+    /// The green component of the text color. Ranges from 0 to 255.
+    /// </summary>
+    public int Green
+    {
+        get => ContainedText.Green;
+        set
+        {
+            ContainedText.Green = value;
+            ReportTypedPropertyChanged(nameof(Green));
+        }
+    }
+
+    /// <summary>
+    /// The blue component of the text color. Ranges from 0 to 255.
+    /// </summary>
+    public int Blue
+    {
+        get => ContainedText.Blue;
+        set
+        {
+            ContainedText.Blue = value;
+            ReportTypedPropertyChanged(nameof(Blue));
+        }
+    }
+
+    /// <summary>
+    /// The alpha (opacity) component of the text color. Ranges from 0 (fully transparent) to 255 (fully opaque).
+    /// </summary>
+    public int Alpha
+    {
+        get => ContainedText.Alpha;
+        set
+        {
+            ContainedText.Alpha = value;
+            ReportTypedPropertyChanged(nameof(Alpha));
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the color used to render the text. This includes color and alpha (opacity) components.
+    /// </summary>
+    public Color Color
+    {
+        get => ContainedText.Color.ToUserColor();
+        set
+        {
+            ContainedText.Color = value.ToContainerColor();
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// The horizontal alignment of the text within its bounding box.
+    /// </summary>
+    public HorizontalAlignment HorizontalAlignment
+    {
+        get => ContainedText.HorizontalAlignment;
+        set
+        {
+            ContainedText.HorizontalAlignment = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// The vertical alignment of the text within its bounding box.
+    /// </summary>
+    public VerticalAlignment VerticalAlignment
+    {
+        get => ContainedText.VerticalAlignment;
+        set
+        {
+            ContainedText.VerticalAlignment = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// The maximum number of characters to display visually. Characters beyond this count
+    /// are hidden but remain in the text string. This is a display-only
+    /// property useful for typewriter-style effects where text prints out letter-by-letter.
+    /// </summary>
+    public int? MaxLettersToShow
+    {
+        get => ContainedText.MaxLettersToShow;
+        set
+        {
+            ContainedText.MaxLettersToShow = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+
+    /// <summary>
+    /// The maximum number of lines to display. This can be used to
+    /// limit how many lines of text are displayed at one time.
+    /// </summary>
+    public int? MaxNumberOfLines
+    {
+        get => ContainedText.MaxNumberOfLines;
+        set
+        {
+            if (value != MaxNumberOfLines)
+            {
+                ContainedText.MaxNumberOfLines = value;
+                NotifyPropertyChanged();
+                UpdateLayout();
+            }
+        }
+    }
+
+#if RAYLIB
+    /// <summary>
+    /// The concrete font object currently active on this text -- whatever <see cref="Font"/>/
+    /// <see cref="FontSize"/> resolved to, or an explicitly assigned override. Same concept as
+    /// XNALIKE's and Skia's <c>Typeface</c>, typed to this backend's own font representation.
+    /// </summary>
+    public Font Typeface
+    {
+        get => ContainedText.Font;
+        set
+        {
+            ContainedText.Font = value;
+            NotifyPropertyChanged();
+            UpdateLayout();
+        }
+    }
+
+    [Obsolete("Use Typeface instead.")]
+    public Font CustomFont
+    {
+        get => Typeface;
+        set => Typeface = value;
+    }
+#elif SKIA
+    /// <inheritdoc cref="Typeface"/>
+    public SKTypeface? Typeface
+    {
+        get => ContainedText.Typeface;
+        set
+        {
+            if (value != Typeface)
+            {
+                ContainedText.Typeface = value;
+                NotifyPropertyChanged();
+                UpdateLayout();
+            }
+        }
+    }
+#else
+    /// <summary>
+    /// The concrete font object currently active on this text -- whatever <see cref="Font"/>/
+    /// <see cref="FontSize"/> resolved to, or an explicitly assigned override. Same concept as
+    /// Raylib's and Skia's <c>Typeface</c>, typed to this backend's own font representation.
+    /// </summary>
+    public BitmapFont? Typeface
+    {
+        get => ContainedText.BitmapFont;
+        set
+        {
+            if (value != Typeface)
+            {
+                ContainedText.BitmapFont = value;
+                NotifyPropertyChanged();
+                UpdateLayout();
+            }
+        }
+    }
+
+    [Obsolete("Use Typeface instead.")]
+    public BitmapFont? BitmapFont
+    {
+        get => Typeface;
+        set => Typeface = value;
+    }
+#endif
+
+#if RAYLIB || XNALIKE
+    /// <summary>
+    /// A multiplier used when rendering the text. The default value is 1.0.
+    /// </summary>
+    /// <remarks>
+    /// Setting this value to a value other than 1 scales the text accordingly. This is
+    /// a scalue value applied to the existing font, so a value larger than 1 can result
+    /// in the font appearing pixellated.
+    ///
+    /// Since this value does not affect the underlying Font, it can be changed without
+    /// requiring a dedicated font asset.
+    /// </remarks>
+#else
+    /// <summary>
+    /// A multiplier used when rendering the text. The default value is 1.0.
+    /// </summary>
+#endif
+    public float FontScale
+    {
+        get => ContainedText.FontScale;
+        set
+        {
+            if (value != FontScale)
+            {
+                ContainedText.FontScale = value;
+                NotifyPropertyChanged();
+                UpdateLayout();
+            }
+        }
+    }
+
+    public float LineHeightMultiplier
+    {
+        get => ContainedText.LineHeightMultiplier;
+        set
+        {
+            if (value != LineHeightMultiplier)
+            {
+                ContainedText.LineHeightMultiplier = value;
+                NotifyPropertyChanged();
+                UpdateLayout();
+            }
+        }
+    }
+
+    bool useCustomFont;
+    /// <summary>
+    /// Whether to use the CustomFontFile to determine the font value. 
+    /// If false, then the font is determiend by looking for an existing
+    /// font based on:
+    /// * Font
+    /// * FontSize
+    /// * IsItalic
+    /// * IsBold
+    /// * UseFontSmoothing
+    /// * OutlineThickness
+    /// * HasDropshadow and dropshadow fields (when <see cref="HasDropshadow"/> is true)
+    /// </summary>
+    public bool UseCustomFont
+    {
+        get { return useCustomFont; }
+        set { useCustomFont = value; UpdateToFontValues(); NotifyPropertyChanged(); }
+    }
+
+    string? customFontFile;
+    /// <summary>
+    /// Specifies the name of the custom font. This can be specified relative to
+    /// FileManager.RelativeDirectory, which is the Content folder for code-only projects,
+    /// or the folder containing the .gumx project if loading a Gum project. Accepts either
+    /// a pre-baked <c>.fnt</c> atlas (loaded directly) or a <c>.ttf</c>/<c>.otf</c> source
+    /// (baked via the same bmfont.exe/KernSmith cascade <see cref="Font"/>-as-path uses, on
+    /// XNA-like backends; raylib resolves TTF natively regardless of extension).
+    /// </summary>
+    public string? CustomFontFile
+    {
+        get { return customFontFile; }
+        set { customFontFile = value; UpdateToFontValues(); NotifyPropertyChanged(); }
+    }
+
+    string? font;
+    /// <summary>
+    /// The font name, such as "Arial", which is used to load fonts from
+    /// </summary>
+    public string? Font
+    {
+        get => FontFamily;
+        set
+        {
+            FontFamily = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// The font name, such as "Arial", which is used to load fonts from
+    /// </summary>
+    public string? FontFamily
+    {
+        get { return font; }
+        set { font = value; UpdateToFontValues(); }
+    }
+
+    float fontSize;
+    public float FontSize
+    {
+        get { return fontSize; }
+        set { fontSize = value; UpdateToFontValues(); ReportTypedPropertyChanged(nameof(FontSize)); }
+    }
+
+    bool isItalic;
+    public bool IsItalic
+    {
+        get => isItalic;
+        set { isItalic = value; UpdateToFontValues(); ReportTypedPropertyChanged(nameof(IsItalic)); }
+    }
+
+#if SKIA
+    float _boldWeight = 1;
+    /// <summary>
+    /// Gets or sets the weight multiplier for bold text rendering.
+    /// A value of 1.0 represents regular weight, while higher values
+    /// increase the thickness of strokes (e.g., 1.5 for bold).
+    /// </summary>
+    /// <remarks>
+    /// Skia-only: MonoGame/Raylib bake <see cref="IsBold"/> into the font atlas at generation time
+    /// (no runtime scalar exists). KernSmith's underlying generator does have a variable-font weight
+    /// axis (<c>VariationAxes["wght"]</c>) that could unlock a continuous weight there too, but Gum's
+    /// generator mapping doesn't wire it up -- not currently planned; no user demand for it (issue #3708).
+    /// </remarks>
+    public float BoldWeight
+    {
+        get => _boldWeight;
+        set
+        {
+            _boldWeight = value;
+            ChangeRenderableAndUpdateLayout((text: ContainedText, value), static state => state.text.BoldWeight = state.value);
+        }
+    }
+
+    public bool IsBold
+    {
+        get => _boldWeight > 1;
+        set { BoldWeight = value ? 1.5f : 1f; ReportTypedPropertyChanged(nameof(IsBold)); }
+    }
+#else
+    bool isBold;
+    public bool IsBold
+    {
+        get => isBold;
+        set { isBold = value; UpdateToFontValues(); ReportTypedPropertyChanged(nameof(IsBold)); }
+    }
+#endif
+
+    // Not sure if we need to make this a public value, but we do need to store it
+    // Update - yes we do need this to be public so it can be assigned in codegen:
+    bool useFontSmoothing = true;
+    public bool UseFontSmoothing
+    {
+        get { return useFontSmoothing; }
+        set { useFontSmoothing = value; UpdateToFontValues(); NotifyPropertyChanged(); }
+    }
+
+    int outlineThickness;
+    public int OutlineThickness
+    {
+        get { return outlineThickness; }
+        set { outlineThickness = value; UpdateToFontValues(); ReportTypedPropertyChanged(nameof(OutlineThickness)); }
+    }
+
+#if SKIA
+    // Defaults to opaque black (not default(Color), which is fully transparent) to match
+    // SkiaGum.Text's own constructor default -- UpdateFonts pushes this to the contained Text
+    // unconditionally whenever UpdateToFontValues runs, including as a side effect of setting only
+    // OutlineThickness, so an uninitialized transparent default silently clobbered Text's halo
+    // color and made RichTextKit's `Style.HaloColor != SKColor.Empty` gate skip the halo draw
+    // entirely (issue #4077).
+    Color _outlineColor = SkiaSharp.SKColors.Black;
+    /// <summary>
+    /// The color of the outline drawn when <see cref="OutlineThickness"/> is greater than zero.
+    /// Skia-only: MonoGame/Raylib bake the outline into the font atlas at generation time and expose
+    /// no runtime outline-color concept, so there is no cross-backend property to mirror. Not
+    /// currently planned for XNALIKE/Raylib; no user demand for it (issue #3708).
+    /// </summary>
+    public Color OutlineColor
+    {
+        get => _outlineColor;
+        set { _outlineColor = value; UpdateToFontValues(); }
+    }
+#endif
+
+    bool hasDropshadow;
+    /// <summary>
+    /// When true, KernSmith bakes a drop shadow into the font atlas using the dropshadow fields below.
+    /// </summary>
+    public bool HasDropshadow
+    {
+        get => hasDropshadow;
+        set
+        {
+            if (value && !hasDropshadow)
+            {
+                SeedDefaultDropshadowIfUnset();
+            }
+
+            hasDropshadow = value;
+            UpdateToFontValues();
+            ApplyDropshadowToRenderable();
+            NotifyPropertyChanged();
+        }
+    }
+
+    byte dropshadowRed;
+    byte dropshadowGreen;
+    byte dropshadowBlue;
+    byte dropshadowAlpha = 180;
+
+    /// <summary>
+    /// Color of the baked glyph drop shadow. Alpha is decomposed into KernSmith opacity at generation time.
+    /// </summary>
+    public Color DropshadowColor
+    {
+        get => new Color(dropshadowRed, dropshadowGreen, dropshadowBlue, dropshadowAlpha);
+        set
+        {
+#if SKIA
+            dropshadowRed = value.Red;
+            dropshadowGreen = value.Green;
+            dropshadowBlue = value.Blue;
+            dropshadowAlpha = value.Alpha;
+#else
+            dropshadowRed = value.R;
+            dropshadowGreen = value.G;
+            dropshadowBlue = value.B;
+            dropshadowAlpha = value.A;
+#endif
+            UpdateToFontValues();
+            ApplyDropshadowToRenderable();
+            NotifyPropertyChanged();
+        }
+    }
+
+    public int DropshadowRed
+    {
+        get => dropshadowRed;
+        set { dropshadowRed = (byte)value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    public int DropshadowGreen
+    {
+        get => dropshadowGreen;
+        set { dropshadowGreen = (byte)value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    public int DropshadowBlue
+    {
+        get => dropshadowBlue;
+        set { dropshadowBlue = (byte)value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    public int DropshadowAlpha
+    {
+        get => dropshadowAlpha;
+        set { dropshadowAlpha = (byte)value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    float dropshadowOffsetX;
+    public float DropshadowOffsetX
+    {
+        get => dropshadowOffsetX;
+        set { dropshadowOffsetX = value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    float dropshadowOffsetY;
+    public float DropshadowOffsetY
+    {
+        get => dropshadowOffsetY;
+        set { dropshadowOffsetY = value; UpdateToFontValues(); ApplyDropshadowToRenderable(); NotifyPropertyChanged(); }
+    }
+
+    float dropshadowBlur;
+    /// <summary>
+    /// Blur radius for the baked drop shadow, passed to KernSmith as a single scalar.
+    /// </summary>
+    /// <remarks>
+    /// On Skia this also seeds <c>DropshadowBlurX</c>/<c>DropshadowBlurY</c> equally,
+    /// so callers that only ever set this scalar keep behaving the same as before those per-axis
+    /// properties existed. Set the per-axis properties explicitly to diverge the two.
+    /// </remarks>
+    public float DropshadowBlur
+    {
+        get => dropshadowBlur;
+        set
+        {
+            dropshadowBlur = Math.Max(0f, value);
+#if SKIA
+            _dropshadowBlurX = dropshadowBlur;
+            _dropshadowBlurY = dropshadowBlur;
+#endif
+            UpdateToFontValues();
+            NotifyPropertyChanged();
+        }
+    }
+
+#if SKIA
+    float _dropshadowBlurX;
+    /// <summary>
+    /// Skia-only independent horizontal blur axis for the drop shadow. Setting <see cref="DropshadowBlur"/>
+    /// seeds this and <see cref="DropshadowBlurY"/> equally; set this explicitly to diverge the two,
+    /// which the XNALIKE/Raylib baked shadow can't do. Not currently planned for XNALIKE/Raylib; no
+    /// user demand for it (issue #3708).
+    /// </summary>
+    public float DropshadowBlurX
+    {
+        get => _dropshadowBlurX;
+        set { _dropshadowBlurX = value; UpdateToFontValues(); }
+    }
+
+    float _dropshadowBlurY;
+    /// <inheritdoc cref="DropshadowBlurX"/>
+    public float DropshadowBlurY
+    {
+        get => _dropshadowBlurY;
+        set { _dropshadowBlurY = value; UpdateToFontValues(); }
+    }
+#endif
+
+    /// <summary>
+    /// Applies the first-enable defaults for baked shadow so toggling <see cref="HasDropshadow"/>
+    /// on at runtime produces a visible dark shadow without further setup.
+    /// </summary>
+    void SeedDefaultDropshadowIfUnset()
+    {
+        if (dropshadowOffsetX == 0f && dropshadowOffsetY == 0f && dropshadowBlur == 0f)
+        {
+            dropshadowOffsetY = 3f;
+            dropshadowBlur = 2f;
+#if SKIA
+            _dropshadowBlurX = dropshadowBlur;
+            _dropshadowBlurY = dropshadowBlur;
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Issues #4001/#4057: forwards the dropshadow color/offset to the Text renderable so the runtime
+    /// draws the shadow as a second (offset, independently tinted) pass under the glyphs. Skia renders
+    /// its own blurred shadow instead, so this is XNALIKE/Raylib-only.
+    /// </summary>
+    void ApplyDropshadowToRenderable()
+    {
+#if XNALIKE || RAYLIB
+        ContainedText.HasDropshadow = HasDropshadow;
+        ContainedText.DropshadowColor = DropshadowColor.ToContainerColor();
+        ContainedText.DropshadowOffsetX = DropshadowOffsetX;
+        ContainedText.DropshadowOffsetY = DropshadowOffsetY;
+#endif
+    }
+
+#if !FRB
+    /// <summary>
+    /// Copies font-generation fields (including dropshadow) onto a <c>RenderingLibrary.Graphics.Fonts.BmfcSave</c>
+    /// for KernSmith or disk-cache font creation.
+    /// </summary>
+    internal void CopyFontGenerationFieldsTo(BmfcSave bmfcSave, string? resolvedFontFilePath)
+    {
+        bmfcSave.FontSize = FontSize;
+        bmfcSave.OutlineThickness = OutlineThickness;
+        bmfcSave.UseSmoothing = UseFontSmoothing;
+        bmfcSave.IsItalic = IsItalic;
+        bmfcSave.IsBold = IsBold;
+        bmfcSave.HasDropshadow = HasDropshadow;
+        bmfcSave.DropshadowOffsetX = DropshadowOffsetX;
+        bmfcSave.DropshadowOffsetY = DropshadowOffsetY;
+        bmfcSave.DropshadowBlur = DropshadowBlur;
+        bmfcSave.DropshadowRed = dropshadowRed;
+        bmfcSave.DropshadowGreen = dropshadowGreen;
+        bmfcSave.DropshadowBlue = dropshadowBlue;
+        bmfcSave.DropshadowAlpha = dropshadowAlpha;
+        // The path hash in the cache name comes from the path as typed (#6007); callers that resolve
+        // the path to an absolute one before the generator sees it override FontFileAsReferenced.
+        bmfcSave.IncludePathHashInCacheName = Gum.Managers.ObjectFinder.Self.GumProjectSave?.UsesPathHashedFontCacheNames == true;
+        bmfcSave.FontFileAsReferenced = resolvedFontFilePath;
+
+        if (resolvedFontFilePath != null)
+        {
+            bmfcSave.FontFile = resolvedFontFilePath;
+            bmfcSave.FontName = System.IO.Path.GetFileNameWithoutExtension(resolvedFontFilePath);
+        }
+        else
+        {
+            // An unset Font (AssignFontInConstructor = false) keeps the BmfcSave default family.
+            if (Font != null)
+            {
+                bmfcSave.FontName = Font;
+            }
+            bmfcSave.FontFile = null;
+        }
+    }
+
+    /// <summary>
+    /// Gets the FontCache file name for the current font property tuple, including dropshadow when enabled.
+    /// </summary>
+    internal string GetFontCacheFileName(string? fontFilePath)
+    {
+        // Callers either pass a font file path (which takes priority over Font) or check Font first.
+        return BmfcSave.GetFontCacheFileNameFor(
+            FontSize,
+            Font ?? string.Empty,
+            OutlineThickness,
+            UseFontSmoothing,
+            IsItalic,
+            IsBold,
+            fontFilePath,
+            HasDropshadow,
+            DropshadowOffsetX,
+            DropshadowOffsetY,
+            DropshadowBlur,
+            dropshadowRed,
+            dropshadowGreen,
+            dropshadowBlue,
+            dropshadowAlpha,
+            includePathHash: Gum.Managers.ObjectFinder.Self.GumProjectSave?.UsesPathHashedFontCacheNames == true);
+    }
+
+#if XNALIKE || RAYLIB
+    /// <summary>
+    /// Builds the <see cref="BmfcSave"/> for an in-memory bake or growth of this text's font at
+    /// <paramref name="fontSize"/>. BmfcSave's own 512x256 output default is sized for a small disk
+    /// cache file and would cap an in-memory font at a handful of glyphs; see
+    /// <see cref="MaxInMemoryFontAtlasSize"/>.
+    /// </summary>
+    BmfcSave CreateInMemoryBmfcSave(float fontSize)
+    {
+        string? fontFilePath = BmfcSave.ResolveTtfSourcePath(UseCustomFont, CustomFontFile, Font);
+        BmfcSave bmfcSave = new BmfcSave();
+        CopyFontGenerationFieldsTo(bmfcSave, fontFilePath);
+        bmfcSave.FontSize = fontSize;
+        bmfcSave.OutputWidth = MaxInMemoryFontAtlasSize;
+        bmfcSave.OutputHeight = MaxInMemoryFontAtlasSize;
+        return bmfcSave;
+    }
+
+    /// <summary>
+    /// Regenerates this text's font at <paramref name="oversampleRatio"/> times its drawn size
+    /// (<see cref="FontSize"/> times <see cref="FontScale"/>, and GlobalFontScale on XNALIKE) via
+    /// <see cref="CustomSetPropertyOnRenderableType.InMemoryFontCreator"/>, then compensates with
+    /// the contained Text's internal-only <see cref="Text.OversampleCompensationScale"/> so the
+    /// on-screen size is unchanged -- the glyphs are just rasterized at a higher pixel density
+    /// (issue #4302). Unlike the compensation this replaced, it composes with the public
+    /// <see cref="FontScale"/> instead of overwriting it (issue #4317), so a caller's own FontScale
+    /// (including inline [FontScale] BBCode runs, XNALIKE only -- see the Raylib-side gap noted on
+    /// <see cref="Text.OversampleCompensationScale"/>) keeps working while oversampling is active.
+    /// </summary>
+    /// <param name="oversampleRatio">How many times larger than its drawn size to rasterize
+    /// the font, e.g. the current effective camera/layer zoom. Requested as an exact fraction --
+    /// KernSmith's rasterizer has fractional precision (see issue #4304), so this is not rounded. The
+    /// raster never goes below <see cref="FontSize"/>.</param>
+    /// <returns>
+    /// True if the font was regenerated. False if <see cref="UseFontOversampling"/> is off,
+    /// <paramref name="oversampleRatio"/> is not positive, or nothing could supply the raster size:
+    /// no in-memory font creator is registered (Raylib), or the creator returned nothing and the
+    /// project's FontCache has no pre-built font at that size (MonoGame, KNI, FNA; issue #7157).
+    /// </returns>
+    public bool RegenerateOversampledFont(float oversampleRatio)
+    {
+        if (oversampleRatio <= 0)
+        {
+            return false;
+        }
+
+        return RegenerateOversampledFontAtRasterSize(GetOversampleRasterFontSize(oversampleRatio));
+    }
+
+    bool RegenerateOversampledFontAtRasterSize(float rasterFontSize)
+    {
+        if (!CanOversample)
+        {
+            return false;
+        }
+
+        rasterFontSize = System.MathF.Max(1f, rasterFontSize);
+
+        // ReplayGrownCharacters below also reuses this as the growth ceiling for this same font.
+        BmfcSave bmfcSave = CreateInMemoryBmfcSave(rasterFontSize);
+
+#if XNALIKE
+        BitmapFont? font = FindSharedOversampledFont(bmfcSave.FontCacheFileName);
+        try
+        {
+            font ??= CustomSetPropertyOnRenderableType.InMemoryFontCreator?.TryCreateFont(bmfcSave);
+        }
+        catch (Exception ex)
+        {
+            // This runs from Text.OnPreRender, which the GumBatch entry path (Renderer.Draw(IRenderableIpso),
+            // used by FRB2's GumRenderBatch) invokes between Begin() and End() -- an uncaught exception here
+            // would escape past End(), leaving the SpriteBatch open and every subsequent frame's Begin()
+            // throwing "Begin has already been called" (found via a BlazorGL/WASM repro where the default
+            // FreeType rasterizer backend can't run and TryCreateFont throws instead of returning null).
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error creating oversampled font via {CustomSetPropertyOnRenderableType.InMemoryFontCreator!.GetType().Name}:\n{ex}");
+            return false;
+        }
+
+        // Issue #7157: a size the project built ahead of time (gumcli fonts) needs no runtime creator.
+        font ??= TryLoadPrebuiltOversampledFont(bmfcSave.FontCacheFileName);
+        if (font == null)
+        {
+            return false;
+        }
+
+        // Issue #4542: this freshly-generated font was built from BmfcSave.Ranges alone -- it knows
+        // nothing about characters grown in at runtime, so replay this Text's own growth history into
+        // it before it becomes live, or continuous zooming would silently drop them on every regenerate.
+        ReplayGrownCharacters(font, bmfcSave);
+        UseSharedOversampledFont(bmfcSave.FontCacheFileName, font);
+
+        // Issue #4309: pins the OUTGOING (native) font as the measurement source, if nothing is pinned
+        // yet, before swapping in this new (oversampled) display font -- see Text.SetOversampledDisplayFont.
+        ContainedText.SetOversampledDisplayFont(font);
+
+        // Issue #6814: exactly the inverse of the raster ratio, so each atlas pixel lands on one screen
+        // pixel. Fitting the drawn width to the pinned box instead (#4309) resamples every glyph, because
+        // hinting rounds advances differently at each raster size. The drawn text can then differ from
+        // the box by that rounding; Text aligns on the drawn width so it stays centered or right-aligned.
+        ContainedText.OversampleCompensationScale = FontSize / rasterFontSize;
+#else
+        // Raylib parity for #4317 (issue #4330): same shape as the XNALIKE branch above, but against
+        // Raylib_cs.Font (a live GPU-resident font, not a BitmapFont) -- see IRaylibFontCreator and
+        // Text.SetOversampledDisplayFont/MeasureLinesWidth (Runtimes/RaylibGum/Renderables/Text.cs).
+        Raylib_cs.Font? font = FindSharedOversampledFont(bmfcSave.FontCacheFileName);
+        try
+        {
+            font ??= CustomSetPropertyOnRenderableType.InMemoryFontCreator.TryCreateFont(bmfcSave);
+        }
+        catch (Exception ex)
+        {
+            // See the matching try/catch in the XNALIKE branch above -- same render-time reentrancy risk.
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error creating oversampled font via {CustomSetPropertyOnRenderableType.InMemoryFontCreator.GetType().Name}:\n{ex}");
+            return false;
+        }
+        if (font == null || font.Value.BaseSize == 0)
+        {
+            return false;
+        }
+
+        // Issue #4546: mirrors the XNALIKE ReplayGrownCharacters call above -- this freshly-generated
+        // font was built from BmfcSave.Ranges alone, so replay this Text's own growth history into it
+        // before it becomes live, or continuous zooming would silently drop previously-grown
+        // characters on every regenerate.
+        Font replayedFont = font.Value;
+        ReplayGrownCharacters(ref replayedFont, bmfcSave);
+        font = replayedFont;
+        UseSharedOversampledFont(bmfcSave.FontCacheFileName, replayedFont);
+
+        ContainedText.SetOversampledDisplayFont(font.Value);
+
+        // See the XNALIKE branch above (#6814). Raylib already aligns each line on its drawn width.
+        ContainedText.OversampleCompensationScale = FontSize / rasterFontSize;
+#endif
+
+        _oversampledRasterFontSize = rasterFontSize;
+
+        // BitmapFont/OversampleCompensationScale are renderable-level properties -- assigning them
+        // directly (bypassing the normal property-setter cascade a call like FontSize= goes through)
+        // never notifies this element's own layout. Without this, a RelativeToChildren box keeps
+        // whatever Width it measured against the OLD font and wraps the NEW font's (differently-
+        // measuring) glyphs against it.
+        UpdateLayout();
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether oversampling can currently produce a font. On MonoGame, KNI and FNA a size the project
+    /// built ahead of time into its FontCache is enough, so no <see cref="IInMemoryFontCreator"/> is
+    /// required (issue #7157); Raylib still needs its creator.
+    /// </summary>
+    static bool CanOversample =>
+        UseFontOversampling
+#if XNALIKE
+        ;
+#else
+        && CustomSetPropertyOnRenderableType.InMemoryFontCreator != null;
+#endif
+
+#if XNALIKE
+    // Test seam for the retry delay below.
+    internal static Func<DateTime> PrebuiltFontClock = () => DateTime.UtcNow;
+
+    // Paths with no usable pre-built font, and when each was found missing or broken. Automatic
+    // oversampling asks every frame for every zoomed text, so without this each one would probe the disk
+    // (or, on KNI, throw) per frame. Retried after a second because a font written later, such as by hot
+    // reload, has no hook into TextRuntime. Bounded by the distinct sizes a game asks for.
+    static readonly Dictionary<string, DateTime> _prebuiltFontMisses = new(StringComparer.OrdinalIgnoreCase);
+    static readonly TimeSpan PrebuiltFontRetryDelay = TimeSpan.FromSeconds(1);
+    const int MaxPrebuiltFontMisses = 256;
+
+    /// <summary>
+    /// Loads <paramref name="fontCacheFileName"/> (a project-relative FontCache path) as a new
+    /// instance, or null if the project did not build that size or the file is unusable (reported
+    /// through PropertyAssignmentError). Never the LoaderManager's shared instance, because the
+    /// oversampled-font map disposes its font once no text uses it. Never throws: this runs from
+    /// Text.OnPreRender, where an escaping exception leaves the SpriteBatch open.
+    /// </summary>
+    BitmapFont? TryLoadPrebuiltOversampledFont(string fontCacheFileName)
+    {
+        string fullFileName = ToolsUtilities.FileManager.Standardize(fontCacheFileName, preserveCase: true, makeAbsolute: true);
+        DateTime now = PrebuiltFontClock();
+        lock (_prebuiltFontMisses)
+        {
+            if (_prebuiltFontMisses.TryGetValue(fullFileName, out DateTime missedAt) && now - missedAt < PrebuiltFontRetryDelay)
+            {
+                return null;
+            }
+        }
+
+        BitmapFont? font = null;
+#if KNI
+        // Browser builds have no File.Exists, so try the load and treat a failure as "not built".
+        try
+        {
+            font = new BitmapFont(fullFileName, checkForShadowSibling: HasDropshadow);
+        }
+        catch (Exception ex) when (ex is not (System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException))
+        {
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error loading pre-built oversampled font '{fullFileName}', keeping the native font:\n{ex}");
+        }
+        catch (Exception)
+        {
+            // Not built.
+        }
+#else
+        if (ToolsUtilities.FileManager.FileExists(fullFileName))
+        {
+            try
+            {
+                font = new BitmapFont(fullFileName, checkForShadowSibling: HasDropshadow);
+            }
+            catch (Exception ex)
+            {
+                CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                    $"Error loading pre-built oversampled font '{fullFileName}', keeping the native font:\n{ex}");
+            }
+        }
+#endif
+
+        lock (_prebuiltFontMisses)
+        {
+            if (font == null)
+            {
+                if (_prebuiltFontMisses.Count >= MaxPrebuiltFontMisses)
+                {
+                    _prebuiltFontMisses.Clear();
+                }
+                _prebuiltFontMisses[fullFileName] = now;
+            }
+            else
+            {
+                _prebuiltFontMisses.Remove(fullFileName);
+            }
+        }
+        return font;
+    }
+#endif
+
+    // The raster size of the live oversampled display font, or null while this text draws with its
+    // native font. Automatic oversampling compares against it, and glyph growth bakes at it.
+    float? _oversampledRasterFontSize;
+
+    /// <summary>
+    /// The raster size that draws this text's glyphs one atlas pixel per screen pixel at
+    /// <paramref name="oversampleRatio"/> (the zoom): its drawn size times the ratio (issue #6816).
+    /// Never below <see cref="FontSize"/>, since oversampling only raises resolution.
+    /// </summary>
+    float GetOversampleRasterFontSize(float oversampleRatio) =>
+        FontSize * System.Math.Max(1f, ContainedText.NominalFontScale * oversampleRatio);
+
+    /// <summary>
+    /// Wired to <see cref="Text.OnPreRender"/> so it runs once per frame for every visible Text on
+    /// the layered draw path -- resolves the current effective camera/layer zoom and delegates the
+    /// actual regenerate-or-not decision to <see cref="UpdateAutomaticFontOversampling(float)"/>.
+    /// Replaces the #4302 manual "press R" trigger with the render-time mechanism issue #4317 asks for.
+    /// </summary>
+    void UpdateAutomaticFontOversampling()
+    {
+        var camera = EffectiveManagers?.Renderer?.Camera;
+        if (camera != null)
+        {
+            UpdateAutomaticFontOversampling(GetEffectiveZoom(this.Layer, camera));
+        }
+    }
+
+    /// <summary>
+    /// Given the current effective screen scale (see <see cref="GetEffectiveZoom"/>), re-rasterizes
+    /// this Text's font only when the requested raster pixel size would move by at least
+    /// <see cref="OversamplingRegenerateThresholdPixels"/> from what it was last rasterized at -- so
+    /// continuously zooming doesn't regenerate every frame for imperceptible deltas. Split out from
+    /// the parameterless <see cref="UpdateAutomaticFontOversampling()"/> so the decision logic is
+    /// testable without a real Camera/Layer/SystemManagers graph.
+    /// </summary>
+    /// <returns>True if the font was regenerated.</returns>
+    internal bool UpdateAutomaticFontOversampling(float effectiveZoom)
+    {
+        if (!CanOversample)
+        {
+            // Issue #4330 (manual-test finding): oversampling is meant to be a live toggle, not a
+            // one-way ratchet -- if this Text was already oversampled, re-resolve the font through the
+            // normal (non-oversampled) property cascade so it actually reverts to native, instead of
+            // silently leaving the last-oversampled raster/compensation in place forever just because
+            // no further regeneration is happening. UpdateToFontValues also resets
+            // OversampleCompensationScale and the hysteresis state (_oversampledRasterFontSize) via
+            // CustomSetPropertyOnRenderable.UpdateToFontValues, so this only fires once per
+            // enabled-to-disabled transition, not every frame.
+            if (_oversampledRasterFontSize != null)
+            {
+                UpdateToFontValues();
+            }
+            return false;
+        }
+
+        // The full scaled raster size is compared, so a FontScale change regenerates on the same
+        // threshold a zoom change does.
+        float rasterFontSize = GetOversampleRasterFontSize(effectiveZoom);
+        float currentRasterFontSize = _oversampledRasterFontSize ?? FontSize;
+
+        var rasterDelta = System.MathF.Abs(rasterFontSize - currentRasterFontSize);
+        return rasterDelta >= OversamplingRegenerateThresholdPixels && RegenerateOversampledFontAtRasterSize(rasterFontSize);
+    }
+
+    /// <summary>
+    /// The effective screen scale a Text on <paramref name="layer"/> renders at -- composes the main
+    /// <paramref name="camera"/>'s zoom with the layer's own <see cref="LayerCameraSettings.Zoom"/>
+    /// override. Mirrors <c>SpriteRenderer.GetZoomAndMatrix</c>'s zoom resolution; kept as a small,
+    /// independent copy here (rather than a shared call into that method) since it sits in
+    /// matrix-routing code documented as historically regression-prone -- see the
+    /// gum-monogame-rendering skill's "Matrix Routing" section.
+    /// </summary>
+    internal static float GetEffectiveZoom(Layer? layer, Camera camera)
+    {
+        var layerCameraSettings = layer?.LayerCameraSettings;
+        if (layerCameraSettings == null)
+        {
+            return camera.Zoom;
+        }
+
+        return layerCameraSettings.IsInScreenSpace
+            ? layerCameraSettings.Zoom ?? 1f
+            : layerCameraSettings.Zoom ?? camera.Zoom;
+    }
+
+    /// <summary>
+    /// Called by <see cref="CustomSetPropertyOnRenderable.UpdateToFontValues"/> (the single choke
+    /// point both the direct-property-setter and string/state-based <c>SetProperty</c> paths
+    /// converge on -- see the gum-property-assignment skill) whenever a font property (Font,
+    /// FontSize, IsBold, etc.) is re-resolved. Resets the automatic-oversampling hysteresis cache so
+    /// the next PreRender re-evaluates against the NEW FontSize instead of comparing it to a ratio
+    /// computed for the OLD one, which could otherwise read as "no change" and leave oversampling
+    /// stale (issue #4317). <see cref="Text.OversampleCompensationScale"/> itself is reset by the
+    /// caller directly, since it lives on the renderable that caller already has a reference to.
+    /// </summary>
+    internal void ResetAutomaticOversamplingState()
+    {
+        _oversampledRasterFontSize = null;
+        // The caller is about to put this text back on its native font. The font is not disposed here,
+        // since this runs before the native font replaces it on the renderable.
+        ReleaseSharedOversampledFont(disposeWhenUnused: false);
+    }
+
+    sealed class SharedOversampledFont
+    {
+        public string Key = null!;
+        public object? Creator;
+#if XNALIKE
+        public BitmapFont Font = null!;
+#else
+        public Raylib_cs.Font Font;
+#endif
+        public int UserCount;
+    }
+
+    // Issue #6810: oversampled fonts in use, keyed by BmfcSave.FontCacheFileName, so texts asking for the
+    // same font at the same raster size share one generation instead of each building its own. A font
+    // leaves the map when the last text using it moves to another raster size or back to its native
+    // font, so continuous zooming does not keep every size alive. The map owns disposal (#6814): a font
+    // is disposed when the last text using it moves to another oversampled font (#4364), never while
+    // another text still draws it.
+    static readonly Dictionary<string, SharedOversampledFont> _sharedOversampledFonts = new(StringComparer.OrdinalIgnoreCase);
+
+    SharedOversampledFont? _sharedOversampledFont;
+
+#if XNALIKE
+    static BitmapFont? FindSharedOversampledFont(string key)
+#else
+    static Raylib_cs.Font? FindSharedOversampledFont(string key)
+#endif
+    {
+        // A font made by a creator that has since been replaced is not reused.
+        if (_sharedOversampledFonts.TryGetValue(key, out SharedOversampledFont? shared)
+            && shared.Creator == CustomSetPropertyOnRenderableType.InMemoryFontCreator)
+        {
+            return shared.Font;
+        }
+        return null;
+    }
+
+#if XNALIKE
+    void UseSharedOversampledFont(string key, BitmapFont font)
+#else
+    void UseSharedOversampledFont(string key, Raylib_cs.Font font)
+#endif
+    {
+        object? creator = CustomSetPropertyOnRenderableType.InMemoryFontCreator;
+        if (!_sharedOversampledFonts.TryGetValue(key, out SharedOversampledFont? shared) || shared.Creator != creator)
+        {
+            shared = new SharedOversampledFont { Key = key, Creator = creator };
+            _sharedOversampledFonts[key] = shared;
+        }
+        // On Raylib, growth hands back an updated copy of the font, so keep the latest one.
+        shared.Font = font;
+
+        if (_sharedOversampledFont == shared)
+        {
+            return;
+        }
+        ReleaseSharedOversampledFont(disposeWhenUnused: true);
+        shared.UserCount++;
+        _sharedOversampledFont = shared;
+    }
+
+    void ReleaseSharedOversampledFont(bool disposeWhenUnused)
+    {
+        SharedOversampledFont? shared = _sharedOversampledFont;
+        if (shared == null)
+        {
+            return;
+        }
+        _sharedOversampledFont = null;
+        shared.UserCount--;
+        if (shared.UserCount > 0)
+        {
+            return;
+        }
+        // The map may already hold a newer entry under this key, made after the creator changed.
+        if (_sharedOversampledFonts.TryGetValue(shared.Key, out SharedOversampledFont? current) && current == shared)
+        {
+            _sharedOversampledFonts.Remove(shared.Key);
+        }
+        if (disposeWhenUnused)
+        {
+#if XNALIKE
+            shared.Font.Dispose();
+#else
+            // ManagedFont also unloads the drop-shadow companion and clears the line-metrics entry.
+            new ManagedFont(shared.Font).Dispose();
+#endif
+        }
+    }
+#endif
+#endif
+
+#if XNALIKE || RAYLIB
+    // Issue #4542 (#4546 for Raylib): characters this Text has ever asked to grow into a font, at any
+    // raster size -- survives a RegenerateOversampledFont building a brand-new font (replayed via
+    // ReplayGrownCharacters below). Kept per-instance, not per-font-identity: each Text only needs to
+    // guarantee ITS OWN previously-required glyphs survive ITS OWN regenerate. On XNALIKE, a shared
+    // BitmapFont's in-place mutation (KernSmithFontCreator.TryAddGlyphs -> BitmapFont.AddOrUpdateCharacter)
+    // already makes growth visible to every other Text sharing that same font OBJECT -- no cross-instance
+    // ledger is needed for that case, only for "a fresh font object was just built from Ranges alone".
+    // Raylib_cs.Font is a value type, not a shared object, so this ledger additionally carries growth
+    // across the per-instance struct copies GrowIfNeeded/CheckAndGrowFont reassign below -- see
+    // IGrowableRaylibFontCreator's own remarks.
+    readonly HashSet<char> _grownCharacters = new();
+
+    // Characters already reported as unrenderable for this Text (design decision #4's warning fired at
+    // least once for them). A single property assignment (e.g. Text = "...") can trigger several
+    // Text.UpdateWrappedText passes internally (width-reset dance in CustomSetPropertyOnRenderable.SetText,
+    // then the actual RawText assignment) -- without this, a persistently-unrenderable character would
+    // re-attempt growth and re-raise the same warning on every single pass, and again on every later
+    // property change that forces a re-wrap.
+    readonly HashSet<char> _failedGrowthCharacters = new();
+
+    /// <summary>
+    /// Issue #4542 (#4546 for Raylib): when <see cref="UseAutomaticFontGrowth"/> is on, checks this
+    /// Text's current <see cref="Text.RawText"/> against its live font(s) for characters they don't
+    /// have yet, and grows them in place via <see cref="CustomSetPropertyOnRenderableType.InMemoryFontCreator"/>
+    /// cast to the platform's growable-creator interface. Wired to <see cref="Text.OnGlyphGrowthCheck"/>,
+    /// invoked synchronously at the top of every <see cref="Text.UpdateWrappedText"/> call so wrap
+    /// measurement sees the grown glyph's real metrics immediately -- unlike oversampling regeneration,
+    /// this can't be deferred to the next frame's PreRender: a property setter like <see cref="Text"/>
+    /// wraps before it returns (e.g. a TextBox keystroke).
+    /// </summary>
+    void CheckAndGrowFont()
+    {
+        if (!UseAutomaticFontGrowth && MissingCharacterBehavior == MissingCharacterBehavior.ConsumeSilently)
+        {
+            return;
+        }
+
+        string? text = ContainedText.RawText;
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (UseAutomaticFontGrowth)
+        {
+            GrowFontIfNeeded(text);
+        }
+
+        // #7293: while the font load is deferred (layout suspended, as during a project load) the Text is
+        // still on its previous or the default font, so a character it lacks says nothing about the font
+        // that will draw. The load re-wraps, which checks again against the real font.
+        if (MissingCharacterBehavior != MissingCharacterBehavior.ConsumeSilently && !IsFontDirty)
+        {
+#if XNALIKE
+            // A Text with no font of its own draws with the default font.
+            BitmapFont? font = ContainedText.MeasurementFont ?? ContainedText.BitmapFont ?? global::RenderingLibrary.Graphics.Text.DefaultBitmapFont;
+            // A font with no characters at all failed to load, which is reported where it loads.
+            string missing = font?.GetCharacterInfo(' ') == null ? string.Empty : font.GetMissingCharacters(text);
+#else
+            Font font = ContainedText.MeasurementFont ?? ContainedText.Font;
+            string missing = font.GlyphCount == 0 ? string.Empty : font.GetMissingCharacters(text);
+#endif
+            HandleMissingCharacters(missing);
+        }
+    }
+
+    // Font identity (as the report names it) mapped to the characters already reported for it, shared
+    // by every Text so a missing character is reported once per font rather than once per Text.
+    static readonly Dictionary<string, HashSet<char>> _reportedMissingCharacters = new();
+
+    void HandleMissingCharacters(string missing)
+    {
+        if (missing.Length == 0)
+        {
+            return;
+        }
+
+        string? fontFilePath = BmfcSave.ResolveTtfSourcePath(UseCustomFont, CustomFontFile, Font);
+        string fontIdentity = (UseCustomFont ? CustomFontFile : fontFilePath ?? Font) ?? "(default)";
+        string key = $"{fontIdentity}|{FontSize}|{IsBold}|{IsItalic}|{OutlineThickness}|{UseFontSmoothing}";
+        if (!_reportedMissingCharacters.TryGetValue(key, out HashSet<char>? reported))
+        {
+            reported = new HashSet<char>();
+            _reportedMissingCharacters[key] = reported;
+        }
+
+        bool shouldThrow = MissingCharacterBehavior == MissingCharacterBehavior.ThrowException;
+        List<char> toReport = new();
+        foreach (char c in missing)
+        {
+            // Line breaks and tabs are layout, not glyphs.
+            if (char.IsControl(c))
+            {
+                continue;
+            }
+            // Throwing happens every time. A report happens once, and a failed growth was already reported.
+            if (shouldThrow || (!_failedGrowthCharacters.Contains(c) && reported.Add(c)))
+            {
+                toReport.Add(c);
+            }
+        }
+        if (toReport.Count == 0)
+        {
+            return;
+        }
+
+        string characters = string.Join(", ", toReport.Select(c => $"'{c}' (U+{(int)c:X4})"));
+        string codes = string.Join(",", toReport.Select(c => ((int)c).ToString()));
+        bool isPregeneratedFile = UseCustomFont && CustomFontFile?.EndsWith(".fnt", StringComparison.OrdinalIgnoreCase) == true;
+        string fix = isPregeneratedFile
+            ? $"Regenerate '{CustomFontFile}' with code point(s) {codes}."
+            : $"Add {codes} to FontRanges.";
+        string message = $"Text '{Name ?? "(unnamed)"}' uses {characters}, which font '{fontIdentity}' at size {FontSize} " +
+            $"does not have, so they draw as '?'. {fix}";
+        if (shouldThrow)
+        {
+            throw new InvalidOperationException(message);
+        }
+        CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(message);
+    }
+
+#if XNALIKE
+    void GrowFontIfNeeded(string text)
+    {
+        if (CustomSetPropertyOnRenderableType.InMemoryFontCreator is not IGrowableFontCreator growCreator)
+        {
+            return;
+        }
+
+        // MeasurementFont is only pinned once oversampling has actually fired at least once (see
+        // Text.SetOversampledDisplayFont); before that, BitmapFont itself is the effective measurement
+        // font, matching Text.EffectiveMeasurementFont's own fallback order.
+        BitmapFont? measurementFont = ContainedText.MeasurementFont;
+        BitmapFont? displayFont = ContainedText.BitmapFont;
+        BitmapFont? primaryFont = measurementFont ?? displayFont;
+        if (primaryFont == null)
+        {
+            return;
+        }
+
+        GrowIfNeeded(growCreator, primaryFont, FontSize, text);
+
+        // Oversampling active: the separately-rasterized display font also needs the character, or
+        // drawing would disagree with wrapping about whether it exists (design decision #3).
+        if (measurementFont != null && displayFont != null && displayFont != measurementFont)
+        {
+            GrowIfNeeded(growCreator, displayFont, _oversampledRasterFontSize ?? FontSize, text);
+        }
+    }
+#else
+    void GrowFontIfNeeded(string text)
+    {
+        if (CustomSetPropertyOnRenderableType.InMemoryFontCreator is not IGrowableRaylibFontCreator growCreator)
+        {
+            return;
+        }
+
+        // MeasurementFont is only pinned once oversampling has actually fired at least once (see
+        // Text.SetOversampledDisplayFont); before that, Font itself is the effective measurement font,
+        // matching Text.EffectiveMeasurementFont's own fallback order.
+        Font? measurementFont = ContainedText.MeasurementFont;
+        Font displayFont = ContainedText.Font;
+        Font primaryFont = measurementFont ?? displayFont;
+
+        // Font is a value type (see IGrowableRaylibFontCreator's own remarks) -- GrowIfNeeded returns
+        // the (possibly replaced) font via ref, so a successful grow must be written back onto
+        // whichever of MeasurementFont/Font this Text's own copy actually came from.
+        if (GrowIfNeeded(growCreator, ref primaryFont, FontSize, text))
+        {
+            if (measurementFont != null)
+            {
+                ContainedText.MeasurementFont = primaryFont;
+            }
+            else
+            {
+                ContainedText.Font = primaryFont;
+            }
+        }
+
+        // Oversampling active: the separately-rasterized display font also needs the character, or
+        // drawing would disagree with wrapping about whether it exists (design decision #3).
+        if (measurementFont != null && displayFont.Texture.Id != measurementFont.Value.Texture.Id)
+        {
+            if (GrowIfNeeded(growCreator, ref displayFont, _oversampledRasterFontSize ?? FontSize, text))
+            {
+                ContainedText.Font = displayFont;
+            }
+        }
+    }
+#endif
+
+#if XNALIKE
+    void GrowIfNeeded(IGrowableFontCreator growCreator, BitmapFont font, float fontSize, string text)
+    {
+        string missing = font.GetMissingCharacters(text);
+        if (missing.Length == 0)
+        {
+            return;
+        }
+
+        if (_failedGrowthCharacters.Count > 0)
+        {
+            missing = new string(missing.Where(c => !_failedGrowthCharacters.Contains(c)).ToArray());
+            if (missing.Length == 0)
+            {
+                return;
+            }
+        }
+
+        BmfcSave bmfcSave = CreateInMemoryBmfcSave(fontSize);
+
+        try
+        {
+            IReadOnlyList<char>? failed = growCreator.TryAddGlyphs(font, bmfcSave, missing);
+            if (failed is { Count: > 0 })
+            {
+                // Design decision #4: a glyph the font genuinely cannot render (no glyph in the source
+                // font file) surfaces as a warning, matching PropertyAssignmentError's existing
+                // pattern -- never a silent fallback to the space glyph. Remembered so it isn't
+                // re-attempted (and re-warned) on every subsequent wrap.
+                foreach (char c in failed)
+                {
+                    _failedGrowthCharacters.Add(c);
+                }
+                // fontFilePath is null for a family-name-resolved system font (UseCustomFont false);
+                // Font is the only identity that applies there. When UseCustomFont is true, Font
+                // still holds whatever unrelated default/last value it was constructed or last set
+                // to (e.g. "Arial") -- CustomFontFile/fontFilePath is the actual font in that case.
+                string? fontIdentity = BmfcSave.ResolveTtfSourcePath(UseCustomFont, CustomFontFile, Font) ?? Font;
+                CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                    $"Font '{fontIdentity}' cannot render character(s) \"{new string(failed.ToArray())}\" -- " +
+                    "no glyph for them exists in the font file.");
+            }
+
+            foreach (char c in missing)
+            {
+                if (failed == null || !failed.Contains(c))
+                {
+                    _grownCharacters.Add(c);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // Mirrors the try/catch around InMemoryFontCreator.TryCreateFont elsewhere in this file --
+            // this can run synchronously from inside a property setter (Text=), so an uncaught
+            // exception here would escape into arbitrary game code instead of a render-time hook. The
+            // whole batch is remembered as failed too (can't tell which characters caused it, e.g. the
+            // atlas hit its max size), so it isn't retried (and re-warned) on every subsequent wrap.
+            foreach (char c in missing)
+            {
+                _failedGrowthCharacters.Add(c);
+            }
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error growing font via {growCreator.GetType().Name}:\n{ex}");
+        }
+    }
+#else
+    /// <returns>
+    /// True if <paramref name="font"/> was replaced with the creator's current canonical font for this
+    /// identity (growth supported and attempted) -- the caller must write it back onto whichever of
+    /// its own Font/MeasurementFont properties it came from. False if growth isn't supported for this
+    /// font (nothing to write back) or nothing was missing.
+    /// </returns>
+    bool GrowIfNeeded(IGrowableRaylibFontCreator growCreator, ref Font font, float fontSize, string text)
+    {
+        string missing = font.GetMissingCharacters(text);
+        if (missing.Length == 0)
+        {
+            return false;
+        }
+
+        if (_failedGrowthCharacters.Count > 0)
+        {
+            missing = new string(missing.Where(c => !_failedGrowthCharacters.Contains(c)).ToArray());
+            if (missing.Length == 0)
+            {
+                return false;
+            }
+        }
+
+        BmfcSave bmfcSave = CreateInMemoryBmfcSave(fontSize);
+
+        try
+        {
+            IReadOnlyList<char>? failed = growCreator.TryAddGlyphs(ref font, bmfcSave, missing);
+            if (failed == null)
+            {
+                // Not created by this creator (or growth otherwise unsupported for it, e.g. a system
+                // font with no backing file) -- font was left untouched, nothing to write back.
+                return false;
+            }
+
+            if (failed.Count > 0)
+            {
+                // Design decision #4: a glyph the font genuinely cannot render (no glyph in the source
+                // font file) surfaces as a warning, matching PropertyAssignmentError's existing
+                // pattern -- never a silent fallback to the space glyph. Remembered so it isn't
+                // re-attempted (and re-warned) on every subsequent wrap.
+                foreach (char c in failed)
+                {
+                    _failedGrowthCharacters.Add(c);
+                }
+                // fontFilePath is null for a family-name-resolved system font (UseCustomFont false);
+                // Font is the only identity that applies there. When UseCustomFont is true, Font
+                // still holds whatever unrelated default/last value it was constructed or last set
+                // to (e.g. "Arial") -- CustomFontFile/fontFilePath is the actual font in that case.
+                string? fontIdentity = BmfcSave.ResolveTtfSourcePath(UseCustomFont, CustomFontFile, Font) ?? Font;
+                CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                    $"Font '{fontIdentity}' cannot render character(s) \"{new string(failed.ToArray())}\" -- " +
+                    "no glyph for them exists in the font file.");
+            }
+
+            foreach (char c in missing)
+            {
+                if (!failed.Contains(c))
+                {
+                    _grownCharacters.Add(c);
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Mirrors the try/catch around InMemoryFontCreator.TryCreateFont elsewhere in this file --
+            // this can run synchronously from inside a property setter (Text=), so an uncaught
+            // exception here would escape into arbitrary game code instead of a render-time hook. The
+            // whole batch is remembered as failed too (can't tell which characters caused it, e.g. the
+            // atlas hit its max size), so it isn't retried (and re-warned) on every subsequent wrap.
+            foreach (char c in missing)
+            {
+                _failedGrowthCharacters.Add(c);
+            }
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error growing font via {growCreator.GetType().Name}:\n{ex}");
+            return false;
+        }
+    }
+#endif
+
+#if XNALIKE
+    /// <summary>
+    /// Replays <see cref="_grownCharacters"/> into <paramref name="font"/>, a brand-new BitmapFont
+    /// <see cref="RegenerateOversampledFont"/> just built from <see cref="BmfcSave.Ranges"/> alone --
+    /// see design decision #3. A no-op when nothing has ever been grown, or growth isn't supported.
+    /// </summary>
+    void ReplayGrownCharacters(BitmapFont font, BmfcSave bmfcSave)
+    {
+        if (_grownCharacters.Count == 0)
+        {
+            return;
+        }
+
+        if (CustomSetPropertyOnRenderableType.InMemoryFontCreator is not IGrowableFontCreator growCreator)
+        {
+            return;
+        }
+
+        string replay = new string(_grownCharacters.ToArray());
+        try
+        {
+            growCreator.TryAddGlyphs(font, bmfcSave, replay);
+        }
+        catch (Exception ex)
+        {
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error replaying grown characters into oversampled font via {growCreator.GetType().Name}:\n{ex}");
+        }
+    }
+#else
+    /// <summary>
+    /// Replays <see cref="_grownCharacters"/> into <paramref name="font"/>, a brand-new font
+    /// <see cref="RegenerateOversampledFont"/> just built from <see cref="BmfcSave.Ranges"/> alone --
+    /// see design decision #3. A no-op when nothing has ever been grown, or growth isn't supported.
+    /// </summary>
+    void ReplayGrownCharacters(ref Font font, BmfcSave bmfcSave)
+    {
+        if (_grownCharacters.Count == 0)
+        {
+            return;
+        }
+
+        if (CustomSetPropertyOnRenderableType.InMemoryFontCreator is not IGrowableRaylibFontCreator growCreator)
+        {
+            return;
+        }
+
+        string replay = new string(_grownCharacters.ToArray());
+        try
+        {
+            growCreator.TryAddGlyphs(ref font, bmfcSave, replay);
+        }
+        catch (Exception ex)
+        {
+            CustomSetPropertyOnRenderableType.RaisePropertyAssignmentError(
+                $"Error replaying grown characters into oversampled font via {growCreator.GetType().Name}:\n{ex}");
+        }
+    }
+#endif
+#endif
+
+    public TextOverflowHorizontalMode TextOverflowHorizontalMode
+    {
+        // Currently GraphicalUiElement doesn't expose this property so we have to go through setting it by string:
+        get => ContainedText.IsTruncatingWithEllipsisOnLastLine ? TextOverflowHorizontalMode.EllipsisLetter : TextOverflowHorizontalMode.TruncateWord;
+        set
+        {
+            ContainedText.IsTruncatingWithEllipsisOnLastLine = value == TextOverflowHorizontalMode.EllipsisLetter;
+            NotifyPropertyChanged();
+            UpdateLayout();
+        }
+    }
+
+    /// <summary>
+    /// Whether the last visible line is truncated with a trailing ellipsis ("...") when the text
+    /// overflows -- either a single line wider than the box, or (with
+    /// <see cref="TextOverflowVerticalMode"/> set to <see cref="TextOverflowVerticalMode.TruncateLine"/>)
+    /// the lines that fall past the box height.
+    /// </summary>
+    public bool IsTruncatingWithEllipsisOnLastLine
+    {
+        get => ContainedText.IsTruncatingWithEllipsisOnLastLine;
+        set
+        {
+            ContainedText.IsTruncatingWithEllipsisOnLastLine = value;
+            NotifyPropertyChanged();
+            UpdateLayout();
+        }
+    }
+
+    // NOTE: TextOverflowVerticalMode is intentionally NOT declared here. GraphicalUiElement (our base)
+    // already exposes it with a backing field that its layout/pagination coordination reads (e.g.
+    // DialogBox pagination, RefreshTextOverflowVerticalMode). Redeclaring it here hides that property
+    // with a forward-to-renderable-only version, leaving the base field stuck at its default so
+    // truncation silently stops working (broke DialogBox multi-page splitting). The inherited property
+    // already forwards to the contained renderable, so no cast is needed to set it from a TextRuntime.
+
+    /// <summary>
+    /// Gets or sets the text rendering position mode to use for the contained text, overriding the default behavior if
+    /// specified.
+    /// </summary>
+    /// <remarks>Set this property to control how text positioning is handled during rendering. If the value
+    /// is <see langword="null"/>, the default rendering position mode is used. Changing this property affects only the
+    /// contained text and does not impact other elements.</remarks>
+    public TextRenderingPositionMode? TextRenderingPositionMode
+    {
+        get => ContainedText.OverrideTextRenderingPositionMode;
+        set => ContainedText.OverrideTextRenderingPositionMode = value;
+    }
+
+    /// <summary>
+    /// Gets or sets the raw text content displayed by the control. This is the value before line wrapping and bbcode parsing has been applied.
+    /// </summary>
+    /// <remarks>
+    /// Setting this property updates the displayed text and may trigger layout changes if the text
+    /// size affects the control's dimensions. If the control's width is set relative to its children and no maximum
+    /// width is specified, the text will not be line-wrapped.
+    /// If a <see cref="Gum.Localization.LocalizationService"/> is registered, the assigned value is passed through
+    /// <see cref="Gum.Localization.LocalizationService.Translate"/> before being applied. To bypass translation
+    /// (for example, for user-entered text), use <see cref="SetTextNoTranslate"/> instead.
+    /// </remarks>
+    public string? Text
+    {
+        get
+        {
+            return ContainedText.RawText;
+        }
+        set
+        {
+#if SKIA
+            // Skia's own SetProperty("Text", ...) dispatch (Runtimes/SkiaGum/CustomSetPropertyOnRenderable.cs)
+            // parses BBCode lazily at render time rather than eagerly like the shared SetText helper below,
+            // so it isn't safe to redirect here yet -- tracked as a separate follow-up on #3706.
+            var widthBefore = ContainedText.WrappedTextWidth;
+            var heightBefore = ContainedText.WrappedTextHeight;
+            if (this.WidthUnits == Gum.DataTypes.DimensionUnitType.RelativeToChildren)
+            {
+                if (this.EffectiveMaxWidth == null)
+                {
+                    // make it have no line wrap width before assignign the text:
+                    ContainedText.Width = null;
+                }
+                else
+                {
+                    ContainedText.Width = this.EffectiveMaxWidth;
+                }
+            }
+
+            // Use SetProperty so it goes through the BBCode-checking methods
+            this.SetProperty("Text", value);
+
+            NotifyPropertyChanged();
+            var shouldUpdate = widthBefore != ContainedText.WrappedTextWidth || heightBefore != ContainedText.WrappedTextHeight;
+            if (shouldUpdate)
+            {
+                UpdateLayout(
+                    Gum.Wireframe.GraphicalUiElement.ParentUpdateType.IfParentWidthHeightDependOnChildren |
+                    Gum.Wireframe.GraphicalUiElement.ParentUpdateType.IfParentStacks, int.MaxValue / 2);
+            }
+#else
+            CustomSetPropertyOnRenderableType.SetText(ContainedText, this, "Text", value);
+            NotifyPropertyChanged();
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Sets the text without applying localization/translation. Equivalent to calling
+    /// <c>SetProperty("TextNoTranslate", value)</c>.
+    /// </summary>
+    /// <remarks>
+    /// This is a method rather than a property because the "no translate" state is not preserved on
+    /// the underlying text renderable — only the final string is stored. A corresponding getter would
+    /// have no way to distinguish translated from untranslated text, so a property would be misleading.
+    /// Use this for text that should not be localized, such as user-entered input in a TextBox.
+    /// </remarks>
+    public void SetTextNoTranslate(string? value)
+    {
+#if SKIA
+        // See the Text setter above for why Skia stays on the SetProperty path for now.
+        var widthBefore = ContainedText.WrappedTextWidth;
+        var heightBefore = ContainedText.WrappedTextHeight;
+        if (this.WidthUnits == Gum.DataTypes.DimensionUnitType.RelativeToChildren)
+        {
+            if (this.EffectiveMaxWidth == null)
+            {
+                ContainedText.Width = null;
+            }
+            else
+            {
+                ContainedText.Width = this.EffectiveMaxWidth;
+            }
+        }
+
+        this.SetProperty("TextNoTranslate", value);
+
+        NotifyPropertyChanged(nameof(Text));
+        var shouldUpdate = widthBefore != ContainedText.WrappedTextWidth || heightBefore != ContainedText.WrappedTextHeight;
+        if (shouldUpdate)
+        {
+            UpdateLayout(
+                Gum.Wireframe.GraphicalUiElement.ParentUpdateType.IfParentWidthHeightDependOnChildren |
+                Gum.Wireframe.GraphicalUiElement.ParentUpdateType.IfParentStacks, int.MaxValue / 2);
+        }
+#else
+        CustomSetPropertyOnRenderableType.SetText(ContainedText, this, "TextNoTranslate", value);
+        NotifyPropertyChanged(nameof(Text));
+#endif
+    }
+
+    /// <summary>
+    /// Raises the <see cref="Text"/> PropertyChanged notification without touching the underlying
+    /// renderable. Used by Skia's property dispatcher (<c>Runtimes/SkiaGum/CustomSetPropertyOnRenderable.cs</c>),
+    /// which sets <c>Text</c>/<c>RawText</c> directly instead of delegating back into <see cref="Text"/>
+    /// or <see cref="SetTextNoTranslate"/> (doing so would re-enter <c>SetProperty</c> and recurse) —
+    /// so it has no other way to notify subscribers like <c>TextBoxBase.OnTextChanged</c>, which
+    /// TextBox's placeholder visibility and <c>TextChangedByUi</c> depend on. Internal: this is an
+    /// implementation seam for same-assembly property dispatchers, not public API.
+    /// </summary>
+    internal void NotifyTextChanged() => NotifyPropertyChanged(nameof(Text));
+
+    bool _localizeText = true;
+
+    /// <summary>
+    /// Whether this instance's <see cref="Text"/> is translated through the active
+    /// <see cref="Gum.Localization.LocalizationService"/>. Defaults to true.
+    /// </summary>
+    /// <remarks>
+    /// Unlike <see cref="SetTextNoTranslate"/>, which bypasses translation for a single assignment,
+    /// this is a persistent, per-instance setting - useful for elements whose text is never
+    /// translatable (e.g. numeric readouts). Toggling it re-derives the currently assigned text
+    /// under the new setting; it does not affect text assigned via <see cref="SetTextNoTranslate"/>.
+    /// </remarks>
+    public bool LocalizeText
+    {
+        get => _localizeText;
+        set
+        {
+            if (_localizeText != value)
+            {
+                _localizeText = value;
+                NotifyPropertyChanged();
+                string? originalText = CustomSetPropertyOnRenderableType.TryGetLocalizationKey(this);
+                if (originalText != null)
+                {
+                    this.Text = originalText;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The lines of text after wrapping and bbcode parsing have been applied.
+    /// </summary>
+    public IReadOnlyList<string> WrappedText => ContainedText.WrappedText;
+
+#if !RAYLIB && !SKIA
+    /// <summary>
+    /// Controls the draw order of letters within a line, which determines how
+    /// adjacent glyphs overlap. See <see cref="Gum.Graphics.OverlapDirection"/>
+    /// for details. Defaults to <see cref="OverlapDirection.RightOnTop"/>.
+    /// </summary>
+    /// <remarks>
+    /// Not supported on Raylib or SkiaGum. Both draw a whole line/run in a single call into their
+    /// respective text-rendering library (raylib's <c>DrawTextPro</c>, RichTextKit's
+    /// <c>TextBlock.Paint</c>) rather than looping per-glyph the way this XNALIKE path does, so
+    /// there's no per-glyph draw-order hook to expose. Intentionally XNALIKE-only.
+    /// </remarks>
+    public OverlapDirection OverlapDirection
+    {
+        get => ContainedText.OverlapDirection;
+        set => ContainedText.OverlapDirection = value;
+    }
+#endif
+
+    public override GraphicalUiElement Clone()
+    {
+        var toReturn = (TextRuntime)base.Clone();
+
+        toReturn._containedText = null;
+#if XNALIKE || RAYLIB
+        // The cloned Text drops the source's hooks; wire this clone's now, since its lazy
+        // ContainedText getter may not run before the first render.
+        if (toReturn.RenderableComponent is Text clonedText)
+        {
+            clonedText.OnPreRender = toReturn.UpdateAutomaticFontOversampling;
+            clonedText.OnGlyphGrowthCheck = toReturn.CheckAndGrowFont;
+        }
+#endif
+
+        return toReturn;
+    }
+
+    #region Defaults
+
+    // todo - add more here
+    public static string DefaultFont = "Arial";
+    public static int DefaultFontSize = 18;
+
+    /// <summary>
+    /// Whether <c>RegenerateOversampledFont</c> (MonoGame/FNA/KNI and raylib; no effect on Skia) is allowed to regenerate fonts at a higher
+    /// raster size than <see cref="FontSize"/> for crisper text under camera zoom. Off by default:
+    /// pixel-art games deliberately want blocky/nearest-neighbor text, and whether a project wants
+    /// oversampling at all is a project-wide decision, so a single global toggle (not a per-instance
+    /// one) is sufficient for now. A per-instance override (letting individual TextRuntimes opt out of
+    /// or into oversampling independently of this project-wide default) is a plausible future
+    /// extension if a real need for mixed pixel-art/crisp text within one project shows up, but is not
+    /// built here.
+    /// </summary>
+    public static bool UseFontOversampling = false;
+
+    /// <summary>
+    /// How far, in raster pixels, the requested oversampled size must move from what a Text was last
+    /// rasterized at before automatic oversampling regenerates its font
+    /// again. Debounces continuous zooming so it doesn't rebuild a font atlas every frame for
+    /// imperceptible deltas -- callers who want a different regenerate-vs-smoothness tradeoff (e.g. a
+    /// lower threshold so small FontSizes re-crisp sooner) can change this project-wide. Defaults to 1.
+    /// </summary>
+    public static float OversamplingRegenerateThresholdPixels = 1f;
+
+    /// <summary>
+    /// Whether a Text should automatically grow its live font's glyph atlas in place when
+    /// <see cref="Text"/> is assigned a character the font doesn't have yet (issue #4542), instead of
+    /// silently falling back to the space glyph. Off by default, mirroring <see cref="UseFontOversampling"/>'s
+    /// shape: games that never need it pay zero per-Text cost, and whether a project wants dynamic
+    /// glyph growth at all is a project-wide decision. Requires an in-memory font creator that also
+    /// implements the platform's growable-creator interface, registered via
+    /// <c>CustomSetPropertyOnRenderable.InMemoryFontCreator</c> (KernSmith implements both) --
+    /// <c>RenderingLibrary.Graphics.Fonts.IGrowableFontCreator</c> on MonoGame/KniGum/FnaGum,
+    /// <c>RaylibGum.Renderables.IGrowableRaylibFontCreator</c> on Raylib (issue #4546).
+    /// </summary>
+    public static bool UseAutomaticFontGrowth = false;
+
+    /// <summary>
+    /// What a Text does when its font has no glyph for a character it shows (issue #6818). Such a
+    /// character draws as blank space, so without a report a narrow font range fails silently. The
+    /// message names the Text, the font, its size and the code points to add to the font ranges.
+    /// Characters <see cref="UseAutomaticFontGrowth"/> adds never count as missing. Separate from
+    /// <c>GraphicalUiElement.MissingFileBehavior</c>, which games set to throw: a missing file is an
+    /// authoring mistake, but a missing character can come from runtime text such as a player name.
+    /// Not used by SkiaGum, which draws from the whole typeface.
+    /// </summary>
+    public static MissingCharacterBehavior MissingCharacterBehavior = MissingCharacterBehavior.Report;
+
+    /// <summary>
+    /// The page width/height, in pixels, used as the growth ceiling for a font <see cref="UseAutomaticFontGrowth"/>
+    /// grows, and as the bake size for a font <see cref="UseFontOversampling"/> regenerates -- both
+    /// in-memory-only KernSmith fonts, never disk-persisted. <see cref="BmfcSave.OutputWidth"/>/
+    /// <see cref="BmfcSave.OutputHeight"/>'s own default (512x256) is sized for a small persisted
+    /// .fnt/.png cache file; reused as a growth ceiling it fills after only a handful of glyphs at any
+    /// reasonable FontSize, throwing <c>KernSmith.AtlasPackingException</c>. 4096 matches
+    /// KernSmithRaylibFontCreator's own merged-atlas cap, kept in sync so raylib's growth parity
+    /// (issue #4546) can share the same ceiling. Lower this for a tighter VRAM budget.
+    /// </summary>
+    public static int MaxInMemoryFontAtlasSize = 4096;
+
+    /// <summary>
+    /// Indicates whether the font should be assigned during object construction.
+    /// </summary>
+    /// <remarks>Set this field to <see langword="true"/> to assign the font in the constructor, or to <see
+    /// langword="false"/> to defer font assignment until later in the object's lifecycle. This can be set to false
+    /// if TextRuntime instances are always given a custom font, so this can prevent unnecessary font loading/assignment.</remarks>
+    public static bool AssignFontInConstructor = true;
+
+    /// <summary>
+    /// A default Typeface to assign to all new TextRuntime instances during construction.
+    /// When set, this takes priority over <see cref="DefaultFont"/> and <see cref="DefaultFontSize"/>.
+    /// When null, the default font is constructed from <see cref="DefaultFont"/> and <see cref="DefaultFontSize"/>.
+    /// </summary>
+#if RAYLIB
+    public static Font? DefaultTypeface;
+
+    [Obsolete("Use DefaultTypeface instead.")]
+    public static Font? DefaultCustomFont
+    {
+        get => DefaultTypeface;
+        set => DefaultTypeface = value;
+    }
+#elif SKIA
+    public static SKTypeface? DefaultTypeface;
+#else
+    public static BitmapFont? DefaultTypeface;
+
+    [Obsolete("Use DefaultTypeface instead.")]
+    public static BitmapFont? DefaultCustomFont
+    {
+        get => DefaultTypeface;
+        set => DefaultTypeface = value;
+    }
+#endif
+
+    public float DefaultWidth = 0;
+    public float DefaultHeight = 0;
+
+    public DimensionUnitType DefaultWidthUnits = DimensionUnitType.RelativeToChildren;
+    public DimensionUnitType DefaultHeightUnits = DimensionUnitType.RelativeToChildren;
+
+    #endregion
+
+    public TextRuntime(bool fullInstantiation = true, SystemManagers? systemManagers = null)
+    {
+        if (fullInstantiation)
+        {
+            this.SuspendLayout();
+            var textRenderable = new Text(systemManagers ?? SystemManagers.Default);
+#if !RAYLIB && !SKIA
+            textRenderable.RenderBoundary = false;
+#endif
+#if XNALIKE || RAYLIB
+            // Issue #4330 (manual-test finding): this must be wired here, not left to ContainedText's
+            // lazy-init getter -- the field is assigned directly on the next line (not through that
+            // property), so the getter's "if (_containedText == null)" branch never runs again once a
+            // TextRuntime is constructed, and the automatic per-frame oversampling trigger (#4317)
+            // silently never engages for any normally-constructed instance.
+            textRenderable.OnPreRender = UpdateAutomaticFontOversampling;
+            // Same landmine as OnPreRender above (issue #4542, Raylib parity #4546): must be wired
+            // here too, or the automatic glyph-growth trigger silently never engages for any
+            // normally-constructed TextRuntime, since ContainedText's lazy-init getter never runs
+            // again once _containedText is assigned directly below.
+            textRenderable.OnGlyphGrowthCheck = CheckAndGrowFont;
+#endif
+            _containedText = textRenderable;
+
+            SetContainedObject(textRenderable);
+
+            Width = DefaultWidth;
+            WidthUnits = DefaultWidthUnits;
+            Height = DefaultHeight;
+            HeightUnits = DefaultHeightUnits;
+            if (AssignFontInConstructor)
+            {
+                if (DefaultTypeface != null)
+                {
+#if RAYLIB
+                    this.Typeface = DefaultTypeface.Value;
+#else
+                    this.Typeface = DefaultTypeface;
+#endif
+                }
+                else
+                {
+                    // The surrounding SuspendLayout/ResumeLayout pair coalesces these two
+                    // assignments into a single font load at construction time. For default
+                    // Arial-18 that load hits the embedded-resource cache and is free, but
+                    // if a consumer overrides DefaultFont/DefaultFontSize to anything not
+                    // pre-loaded, every `new TextRuntime()` pays a full font generation
+                    // before the caller can configure further properties. There is no
+                    // batching mechanism for "build many TextRuntimes, generate once."
+                    // TODO: consider a sentinel-default-font scheme that defers the first
+                    // load until the element is actually added to a managed root.
+                    this.FontSize = DefaultFontSize;
+                    this.Font = DefaultFont;
+                }
+            }
+            HasEvents = false;
+
+            textRenderable.RawText = "Hello World";
+            this.ResumeLayout();
+        }
+    }
+
+#if !RAYLIB && !SKIA
+    /// <inheritdoc cref="GraphicalUiElement.AddToManagers()"/>
+    // Intentionally NOT widened to RAYLIB/SKIA even though sibling runtimes (SpriteRuntime,
+    // ColoredRectangleRuntime, ContainerRuntime, etc.) already expose this wrapper on those
+    // platforms and the base method it calls works everywhere -- this member is [Obsolete], and
+    // gum-cross-platform-unification's rule is to never widen an obsolete member's footprint even
+    // when the "outlier" reasoning would otherwise apply. Narrower footprint wins. (#3709)
+    [Obsolete("Use the AddToRoot extension method instead (e.g. myText.AddToRoot()).")]
+    public new void AddToManagers() => base.AddToManagers(SystemManagers.Default, layer: null);
+#endif
+
+    /// <summary>
+    /// Returns the index of the character at the specified screen position. This returns the index
+    /// within the WrappedText, so to index in, you need to loop through each line.
+    /// </summary>
+    /// <param name="screenX">The screen x position, usually obtained by Cursor.XRespectingGumZoomAndBounds()</param>
+    /// <param name="screenY">The screen y position, usually obtained by Cursor.YRespectingGumZoomAndBounds()</param>
+    /// <returns>The index in the WrappedText</returns>
+    public int GetCharacterIndexAtPosition(float screenX, float screenY) => ContainedText.GetCharacterIndexAtPosition(screenX, screenY);
+
+    /// <summary>
+    /// Returns the BBCode tag named <paramref name="tagName"/> that contains the character at
+    /// <paramref name="index"/>, or null if there is none. The index is in the text as displayed (BBCode
+    /// removed), the same index <see cref="GetCharacterIndexAtPosition"/> returns, so the two combine to
+    /// find the tag under the cursor: <c>text.GetTagAtIndex("Link", text.GetCharacterIndexAtPosition(x, y))</c>.
+    /// </summary>
+    /// <remarks>
+    /// If tags of the same name are nested, the innermost one is returned. Only tags the parser
+    /// recognizes (see <see cref="BbCodeParser.KnownTags"/>) can be found, and a tag needs its closing
+    /// tag to be found.
+    /// </remarks>
+    /// <param name="tagName">The tag name, such as "Link". Case is ignored.</param>
+    /// <param name="index">The index in the text as displayed.</param>
+    /// <returns>The tag's name, argument, and range, or null if no such tag contains the index.</returns>
+    public TextTagSpan? GetTagAtIndex(string tagName, int index)
+    {
+        List<FoundTag>? tags = ContainedText.ParsedBbCodeTags;
+        if (tags == null)
+        {
+            return null;
+        }
+
+        // Tags are ordered by where they open, so the last match is the innermost.
+        TextTagSpan? innermost = null;
+        for (int i = 0; i < tags.Count; i++)
+        {
+            FoundTag tag = tags[i];
+            int start = tag.Open.StartStrippedIndex;
+            int end = tag.Close.StartStrippedIndex;
+            if (index >= start && index < end && string.Equals(tag.Name, tagName, StringComparison.OrdinalIgnoreCase))
+            {
+                innermost = new TextTagSpan(tag.Name, tag.Open.Argument, start, end);
+            }
+        }
+
+        return innermost;
+    }
+}
+
+/// <summary>
+/// What a Text does with a character its font has no glyph for. See
+/// <see cref="TextRuntime.MissingCharacterBehavior"/>.
+/// </summary>
+public enum MissingCharacterBehavior
+{
+    /// <summary>The character draws as '?' and nothing is reported.</summary>
+    ConsumeSilently,
+    /// <summary>
+    /// Raises <c>CustomSetPropertyOnRenderable.PropertyAssignmentError</c> (also written to
+    /// <see cref="System.Console.Error"/>) once per font and character for the whole process.
+    /// </summary>
+    Report,
+    /// <summary>
+    /// Throws an <see cref="System.InvalidOperationException"/> every time a Text wraps text holding
+    /// the character. Meant for debug builds and tests that should fail on a font range gap.
+    /// </summary>
+    ThrowException
+}

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Screens authored in the Gum tool, drawn by Gum's FNA runtime (Design/Ui.md of the game that brought it in).
+       The Gum source pin (ThirdParty/Gum/ORIGIN.md) is changed on its own, never inside other work. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <RootNamespace>CodexEngine.Ui</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../ThirdParty/FNA/FNA.Core.csproj" />
+    <!-- Gum's FNA runtime built from source (ThirdParty/Gum/ORIGIN.md: release Release_November_02_2026, the NuGet
+         Gum.FNA 2026.11.2.1, with the engine's patches). -->
+    <ProjectReference Include="../ThirdParty/Gum/src/MonoGameGum/FnaGum/FnaGum.csproj" />
+    <Content Include="../ThirdParty/Gum/Notices/*.txt"
+             Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

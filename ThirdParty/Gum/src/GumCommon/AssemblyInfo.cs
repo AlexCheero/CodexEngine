@@ -1,0 +1,40 @@
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("MonoGameGum.Tests")]
+[assembly: InternalsVisibleTo("MonoGameGum.Tests.V3")]
+[assembly: InternalsVisibleTo("MonoGameGum.TestsCommon")]
+[assembly: InternalsVisibleTo("RaylibGum.Tests")]
+[assembly: InternalsVisibleTo("SkiaGum.Tests")]
+[assembly: InternalsVisibleTo("Gum.Bundle.Tests")]
+[assembly: InternalsVisibleTo("Gum.Avalonia.Tests")]
+// Gum.Expressions shares the int-range guard (ElementSaveExtensions.IsInIntRange) with its CastTo.
+[assembly: InternalsVisibleTo("GumExpressions")]
+[assembly: InternalsVisibleTo("Gum.ProjectServices")]
+[assembly: InternalsVisibleTo("MonoGameGum.IntegrationTests")]
+// Moq builds proxies for IGumService, whose internal Context member is overridden by the proxy.
+[assembly: InternalsVisibleTo("DynamicProxyGenAssembly2")]
+
+// MonoGameGum, KniGum, and FnaGum each link in CustomSetPropertyOnRenderable.cs,
+// which writes to internal members on GraphicalUiElement (e.g., IsFontDirty.set).
+// These three assemblies are logically part of the same Gum runtime and are
+// expected to participate in the deferred-font-load contract.
+[assembly: InternalsVisibleTo("MonoGameGum")]
+[assembly: InternalsVisibleTo("KniGum")]
+[assembly: InternalsVisibleTo("FnaGum")]
+
+// RaylibGum/SokolGum source-link MonoGameGum's Forms control files (Forms/Controls/**/*.cs)
+// and need internal access to FrameworkElement.PropertyRegistry from those file's
+// SetBinding/IsDataBound code paths.
+[assembly: InternalsVisibleTo("RaylibGum")]
+[assembly: InternalsVisibleTo("SokolGum")]
+
+// SkiaGum's GumServiceSkiaBase shares GumService internals with the MonoGame/raylib GumService
+// (LanguageChangeSubscription, GumLoadResult.ThrowIfFailed).
+[assembly: InternalsVisibleTo("SkiaGum")]
+
+// The Skia input hosts source-link MonoGameGum/Input/CursorExtensions.cs, whose GetEventFailureReason
+// reads the cursor walk's cached subtree state (GraphicalUiElement._subtreeEventsState).
+[assembly: InternalsVisibleTo("KniSkiaGum")]
+[assembly: InternalsVisibleTo("SilkNetGum")]
+[assembly: InternalsVisibleTo("StrideGum")]
+[assembly: InternalsVisibleTo("UnityGum")]

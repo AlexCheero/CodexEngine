@@ -1,0 +1,42 @@
+# Gum runtime (FNA)
+
+`src/` holds the sources of Gum's FNA runtime, built from source by `Ui/CodexEngine.Ui.csproj` against the engine's
+FNA (`ThirdParty/FNA`) in place of the NuGet package `Gum.FNA` 2026.11.2.1 it was released as.
+
+- Upstream: [vchelaru/Gum](https://github.com/vchelaru/Gum), tag `Release_November_02_2026`, commit
+  `ad035443f8664fc4db9862b3e49e13dc41a3e8a4`. MIT: `src/LICENSE`, and `Notices/` for what ships to `Content/Licenses`.
+- What is here: exactly the files the two upstream projects compile and embed (`GumCommon/GumCommon.csproj` and
+  `MonoGameGum/FnaGum/FnaGum.csproj`, listed with `dotnet msbuild <project> -getItem:Compile -getItem:EmbeddedResource`),
+  in the upstream folder layout, plus those two project files. 474 files, 5.4 MB. The NuGet packages GumCommon
+  references (BrotliSharpLib, SharpCompress, CsvHelper, FlatRedBall.InterpolationCore) restore from nuget.org through
+  `src/NuGet.Config`.
+- The Gum tool (`Engine/Tools/EditUi.ps1`) stays the release of the same tag, so the tool and the runtime read the
+  project files the same way.
+
+## Changes to the upstream files
+
+Every change in a `.cs` file is marked with a `CodexEngine` comment. To move to a newer release: copy that release's
+files the same way, then carry these changes over (or drop the ones upstream has made).
+
+Project files:
+
+1. Both projects target `net10.0` only (upstream: `net8.0`, and `netstandard2.1` for GumCommon); `FnaGum.csproj`
+   references `../../../../FNA/FNA.Core.csproj`.
+2. `FULL_DIAGNOSTICS` is defined in Debug only. The released package defines it in Release too, and it turns on
+   checks that allocate every frame (a `ToHashSet` of the gamepads in `FormsUtilities.UpdateGamepads`, among others):
+   that was 296 of the 328 bytes a frame Gum allocated.
+3. No XML documentation output, analyzers off, the upstream projects' warnings quieted (`NoWarn`), and
+   `System.Numerics.Vectors` 4.5.0 dropped (part of .NET 10).
+
+Sources, each removing an allocation that happened every frame:
+
+| File | Change | Bytes a frame before |
+|---|---|---|
+| `MonoGameGum/Input/Cursor.cs`, `Cursor.MonoGame.cs` | the touches kept as a count and the first point for this frame and the last, read into a buffer kept for the cursor's life through FNA's `TouchPanel.CopyState` (an engine addition, `ThirdParty/FNA/ORIGIN.md`). `GetTouchCollection` stays for code that wants a collection; the cursor reads through the new virtual `ReadTouches` | 32 (FNA's `TouchPanel.GetState()` makes a new collection each call, with or without a touch device) |
+| `MonoGameGum/Input/Keyboard.cs` | `IInputReceiverKeyboard.KeysTyped` returns an empty array when nothing was typed, else a list kept for the keyboard's life, instead of a `yield` iterator | about 40 per key combination checked, for the focused control each frame (Enter, Space, Tab, Shift+Tab...) |
+| `GumRuntime/InteractiveGue.cs` | the focused control's preview pass reuses one `RoutedEventArgs` | 24 for each level above the focused control |
+| `MonoGameGum/Forms/FormsUtilities.cs` | the loops that raise the modal and popup roots index the layers instead of a `foreach` over a `ReadOnlyCollection` | 40 while a modal screen is up |
+| `GumRuntime/GraphicalUiElement.cs` | `FillColor`, `StrokeColor` and `DropshadowColor` report their channels by literal names | 96 each time such a colour is set |
+
+Measured with `GtaLike.exe --ui <screen> --frames 600 --alloc` (Design/Ui.md 11 of GTA-Like): Gum allocated 0 bytes
+a frame with no screen, the HUD and the modal pause menu, before 328, 328 and 328 + 256.

@@ -1,0 +1,1258 @@
+﻿using Gum.Wireframe;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+
+#if FRB
+using InteractiveGue = global::Gum.Wireframe.GraphicalUiElement;
+namespace FlatRedBall.Forms.Controls;
+#endif
+
+#if !FRB
+namespace Gum.Forms.Controls;
+
+#endif
+
+public class ItemsControl : ScrollViewer
+{
+    #region Fields/Properties
+
+    // Shared with ComboBox and ListBox, which expose the same reflective member by name.
+    internal const string DisplayMemberPathTrimMessage =
+        "DisplayMemberPath resolves the named property by reflection on each item's own type, so that " +
+        "property may be removed under PublishTrimmed if nothing else in the app references it. Assign " +
+        "a VisualTemplate whose content reads the property directly to avoid reflection entirely.";
+
+    // Preserving a member for reflection does not call it, so its own trim requirement is still
+    // enforced wherever it is actually used.
+    internal const string PreservedNotCalledJustification =
+        "The DynamicallyAccessedMembers annotation on FrameworkElement preserves this member without " +
+        "calling it. The trim requirement is still enforced at real call sites.";
+
+    [Obsolete("Use VisualTemplate")]
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
+    protected Type? ItemGumType { get; set; }
+
+    /// <summary>
+    /// The name of a property to read off each item for display, instead of the item's ToString.
+    /// </summary>
+    public virtual string DisplayMemberPath
+    {
+        get;
+        [RequiresUnreferencedCode(DisplayMemberPathTrimMessage)]
+        [UnconditionalSuppressMessage("Trimming", "IL2112", Justification = PreservedNotCalledJustification)]
+        set;
+    } = string.Empty;
+
+    IList? items = new ObservableCollection<object>();
+
+    // Set once Items is assigned, so the collection is the caller's rather than the control's own
+    // default. Never cleared: the default is not reachable again by assignment.
+    private bool _isItemsAssigned;
+    /// <summary>
+    /// The items contained by this ItemsControl. This can contain regular
+    /// data such as strings, instances of ViewModels, or FrameworkElement instances
+    /// such as ListBoxItem instances.
+    /// 
+    /// Typically the Items is assigned or bound to an ObservableCollection. In this case
+    /// the ItemsControl automatically creates FrameworkElements (such as ListBoxItem instances)
+    /// in response to items being added or removed from the Items list.
+    /// </summary>
+    /// <remarks>
+    /// The Items list is not guaranteed to reflect the items contained in the ItemsControl
+    /// if Visual elements have been added directly to the InnerPanel. This can happen if the
+    /// Visual's InnerPanel's Children are directly added to, or if an instance of an ItemsControl,
+    /// such as a ListBox, is loaded from the Gum tool pre-filled with ListBoxItems. 
+    /// 
+    /// If items are not added directly to the InnerPanel, then the Items list and the internal InnerPanel
+    /// Children will remain in sync since the ItemsControl automatically creates FrameworkElement instances
+    /// in response to the Items.
+    ///
+    /// Items is the assigned collection itself, not a copy, so changes made through Items also change
+    /// the view model's collection whatever the binding mode. Moving a child directly within the
+    /// InnerPanel's Children never reorders an item that is backed by other data (such as a view model);
+    /// the caller owns that collection, and code that bypasses the ItemsControl does not write back to it.
+    /// </remarks>
+    public IList? Items
+    {
+        get => items;
+        set
+        {
+            if (items != value)
+            {
+                RunWithAllLayoutSuspended(() =>
+                {
+                    if (items != null)
+                    {
+                        ClearVisualsInternal();
+                        // The old collection is going away, so this Reset must not rebuild its rows.
+                        _isReplacingItemsCollection = true;
+                        try
+                        {
+                            HandleItemsCollectionChanged(this,
+                                new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                        }
+                        finally
+                        {
+                            _isReplacingItemsCollection = false;
+                        }
+                    }
+
+                    if (items is INotifyCollectionChanged notifyCollectionChanged)
+                    {
+                        notifyCollectionChanged.CollectionChanged -= HandleItemsCollectionChanged;
+                    }
+                    items = value;
+                    _isItemsAssigned = true;
+                    _visualAuthoredItems.Clear();
+                    ForceUpdateToItems();
+                }, Visual);
+            }
+        }
+    }
+
+    private bool _isReplacingItemsCollection;
+
+    /// <summary>
+    /// Runs a bulk change with every layout deferred, then (unless an outer caller is already deferring)
+    /// runs the deferred work under <paramref name="flushRoot"/> and on any other element the change
+    /// dirtied, such as a ComboBox's text. A SuspendLayout the user set stays in place, with its work
+    /// left for the user's ResumeLayout.
+    /// </summary>
+    private static void RunWithAllLayoutSuspended(Action change, GraphicalUiElement? flushRoot) =>
+        GraphicalUiElement.RunWithAllLayoutSuspended(change, flushRoot);
+
+    private void ForceUpdateToItems()
+    {
+        if (items is INotifyCollectionChanged newNotifyCollectionChanged)
+        {
+            newNotifyCollectionChanged.CollectionChanged += HandleItemsCollectionChanged;
+        }
+
+        if (items?.Count > 0)
+        {
+            // refresh!
+            var args = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add,
+                items, startingIndex: 0);
+            HandleItemsCollectionChanged(this, args);
+        }
+    }
+
+    FrameworkElementTemplate? _frameworkElementTemplate;
+    public FrameworkElementTemplate? FrameworkElementTemplate 
+    {
+        get => _frameworkElementTemplate;
+        set
+        {
+            if(value != _frameworkElementTemplate)
+            {
+                _frameworkElementTemplate = value;
+                RunWithAllLayoutSuspended(() =>
+                {
+                    ClearVisualsInternal();
+
+                    if (items?.Count > 0)
+                    {
+                        // refresh!
+                        var args = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add,
+                            items, startingIndex: 0);
+                        HandleItemsCollectionChanged(this, args);
+                    }
+                }, Visual);
+            }
+        }
+    }
+
+    VisualTemplate? visualTemplate;
+    public VisualTemplate? VisualTemplate
+    {
+        get => visualTemplate;
+        set
+        {
+            if (value != visualTemplate)
+            {
+                visualTemplate = value;
+
+                if (items != null)
+                {
+                    ClearVisualsInternal();
+
+                    if (items.Count > 0)
+                    {
+                        // refresh!
+                        var args = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, items, startingIndex: 0);
+                        HandleItemsCollectionChanged(this, args);
+                    }
+                }
+            }
+        }
+    }
+
+    public event EventHandler<NotifyCollectionChangedEventArgs>? ItemsCollectionChanged;
+
+    public Orientation? Orientation
+    {
+        get
+        {
+            if(InnerPanel?.ChildrenLayout == global::Gum.Managers.ChildrenLayout.TopToBottomStack)
+            {
+                return Controls.Orientation.Vertical;
+            }
+            else if(InnerPanel?.ChildrenLayout == global::Gum.Managers.ChildrenLayout.LeftToRightStack)
+            {
+                return Controls.Orientation.Horizontal;
+            }
+            else
+            {
+                return null;
+            }
+        }
+        set
+        {
+            if(value.HasValue && InnerPanel != null)
+            {
+                if(value == Controls.Orientation.Horizontal)
+                {
+                    InnerPanel.ChildrenLayout =
+                        global::Gum.Managers.ChildrenLayout.LeftToRightStack;
+                }
+                else
+                {
+                    InnerPanel.ChildrenLayout =
+                        global::Gum.Managers.ChildrenLayout.TopToBottomStack;
+                }
+            }
+        }
+    }
+
+    #endregion
+
+    #region Events
+
+    /// <summary>
+    /// Occurs when an item is clicked. A click is defined by the cursor
+    /// primary button being pressed last frame, and released this frame.
+    /// </summary>
+    public event EventHandler? ItemClicked;
+    /// <summary>
+    /// Occurs when an item is pushed. A push is defined by the cursor
+    /// primary button being released last frame, and pressed this frame.
+    /// </summary>
+    public event EventHandler? ItemPushed;
+
+    #endregion
+
+    #region Constructor/Initialize
+
+    public ItemsControl() : base()
+    {
+        ForceUpdateToItems();
+    }
+
+    public ItemsControl(InteractiveGue visual) : base(visual)
+    {
+        ForceUpdateToItems();
+    }
+
+    protected override void ReactToVisualChanged()
+    {
+        base.ReactToVisualChanged();
+
+        // The row bookkeeping describes the previous Visual's panel (if any).
+        HandleCollectionReset();
+
+        if (InnerPanel != null)
+        {
+            List<(GraphicalUiElement Visual, FrameworkElement Row)> authoredRows = FindAuthoredRows();
+
+            if (items != null && _isItemsAssigned)
+            {
+                // Before subscribing, so the panel handler does not read the removal as an item removal.
+                DetachAuthoredRows(authoredRows);
+            }
+
+            InnerPanel.Children.CollectionChanged += HandleInnerPanelCollectionChanged;
+
+            // Items added in code are control data, not template, so they follow the control to the
+            // new Visual's panel. Items the previous Visual authored were dropped when it was removed.
+            List<object>? codeAddedItems = items?.Count > 0 ? items.Cast<object>().ToList() : null;
+
+            if (CanAdoptVisualAuthoredItems)
+            {
+                for (int i = 0; i < authoredRows.Count; i++)
+                {
+                    AdoptAuthoredRow(authoredRows[i].Row, i);
+                }
+            }
+
+            if (codeAddedItems != null)
+            {
+                AddItemsToInnerPanel(codeAddedItems);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the control is the kind of row a derived control brings over from content a Visual
+    /// authored (such as a ListBoxItem in a ListBox). Rows that are not already in
+    /// <see cref="Items"/> are adopted with <see cref="AdoptAuthoredRow"/>.
+    /// </summary>
+    protected virtual bool IsAuthoredRow(FrameworkElement control) => false;
+
+    /// <summary>
+    /// Brings a row the Visual authored into <see cref="Items"/> and the derived control's row list.
+    /// Implementations record the item with <see cref="AdoptVisualAuthoredItem"/> so it is dropped
+    /// again if the Visual is replaced. Only called when <see cref="CanAdoptVisualAuthoredItems"/> is true.
+    /// </summary>
+    /// <param name="row">The authored row, whose visual is already in the panel.</param>
+    /// <param name="rowIndex">The position among the rows being adopted, which is also their index at the front of Items.</param>
+    protected virtual void AdoptAuthoredRow(FrameworkElement row, int rowIndex) { }
+
+    /// <summary>
+    /// Whether content the Visual authored may be inserted into <see cref="Items"/>. False when Items
+    /// is a collection the caller assigned (such as a bound view model collection): the control does
+    /// not write its template content into data it does not own, and a typed collection could not
+    /// hold the authored controls at all.
+    /// </summary>
+    protected bool CanAdoptVisualAuthoredItems => items != null && !_isItemsAssigned;
+
+    private List<(GraphicalUiElement Visual, FrameworkElement Row)> FindAuthoredRows()
+    {
+        List<(GraphicalUiElement Visual, FrameworkElement Row)> rows = new();
+        if (InnerPanel == null || items == null)
+        {
+            return rows;
+        }
+
+        foreach (GraphicalUiElement child in InnerPanel.Children)
+        {
+            if (child is InteractiveGue interactiveGue &&
+                interactiveGue.FormsControlAsObject is FrameworkElement control &&
+                IsAuthoredRow(control) &&
+                !items.Contains(control))
+            {
+                rows.Add((child, control));
+            }
+        }
+        return rows;
+    }
+
+    // Authored rows removed from a panel because Items is user-assigned; they go back when the Visual is removed.
+    private readonly List<(GraphicalUiElement Panel, GraphicalUiElement Row, int Index)> _detachedAuthoredRows = new();
+
+    private void DetachAuthoredRows(List<(GraphicalUiElement Visual, FrameworkElement Row)> authoredRows)
+    {
+        foreach ((GraphicalUiElement visual, _) in authoredRows)
+        {
+            int index = InnerPanel.Children.IndexOf(visual);
+            InnerPanel.Children.RemoveAt(index);
+            _detachedAuthoredRows.Add((InnerPanel, visual, index));
+        }
+    }
+
+    private void RestoreDetachedAuthoredRows()
+    {
+        // Each index was recorded after the earlier rows were removed, so undo the removals last to first.
+        for (int i = _detachedAuthoredRows.Count - 1; i > -1; i--)
+        {
+            (GraphicalUiElement panel, GraphicalUiElement row, int index) = _detachedAuthoredRows[i];
+            panel.Children.Insert(global::System.Math.Min(index, panel.Children.Count), row);
+        }
+        _detachedAuthoredRows.Clear();
+    }
+
+    // Items that came from the Visual's authored content rather than from code. Compared by reference.
+    private readonly List<object> _visualAuthoredItems = new List<object>();
+    private bool _isSyncingVisualAuthoredItems;
+
+    /// <summary>
+    /// Inserts an item the Visual authored into <see cref="Items"/> without creating a visual for it
+    /// (it already has one in the Visual), and remembers it so it is dropped with the Visual.
+    /// </summary>
+    /// <param name="item">The item authored on the Visual.</param>
+    /// <param name="itemsIndex">The index in Items to insert at, or -1 to append.</param>
+    protected void AdoptVisualAuthoredItem(object item, int itemsIndex = -1)
+    {
+        if (items == null)
+        {
+            return;
+        }
+
+        _visualAuthoredItems.Add(item);
+        _isSyncingVisualAuthoredItems = true;
+        try
+        {
+            if (itemsIndex < 0 || itemsIndex > items.Count)
+            {
+                items.Add(item);
+            }
+            else
+            {
+                items.Insert(itemsIndex, item);
+            }
+        }
+        finally
+        {
+            _isSyncingVisualAuthoredItems = false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the item came from content authored on the current Visual.
+    /// </summary>
+    protected bool IsVisualAuthoredItem(object item)
+    {
+        for (int i = 0; i < _visualAuthoredItems.Count; i++)
+        {
+            if (ReferenceEquals(_visualAuthoredItems[i], item))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void DropVisualAuthoredItems()
+    {
+        if (_visualAuthoredItems.Count == 0)
+        {
+            return;
+        }
+
+        List<object> authored = _visualAuthoredItems.ToList();
+        _visualAuthoredItems.Clear();
+
+        if (items == null)
+        {
+            return;
+        }
+
+        // The panel is no longer observed, so only the Items entries are removed; the old Visual
+        // keeps its own content.
+        _isSyncingVisualAuthoredItems = true;
+        try
+        {
+            foreach (object item in authored)
+            {
+                for (int i = items.Count - 1; i > -1; i--)
+                {
+                    if (ReferenceEquals(items[i], item))
+                    {
+                        items.RemoveAt(i);
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _isSyncingVisualAuthoredItems = false;
+        }
+    }
+
+    private void AddItemsToInnerPanel(List<object> itemsToAdd)
+    {
+        // Appended after anything the Visual authored.
+        RunWithAllLayoutSuspended(() => HandleItemsCollectionChanged(this,
+            new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add,
+                itemsToAdd, startingIndex: InnerPanel.Children.Count)), Visual);
+    }
+
+    #endregion
+
+    #region Create New Item
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Automatic per-item BindingContext assignment when populating from a bound " +
+            "collection. Any by-name VM member resolution happens in the item template's own bindings, " +
+            "which already carry this warning at the SetBinding call that created them.")]
+    protected virtual FrameworkElement CreateNewItemFrameworkElement(object o)
+    {
+        if(FrameworkElementTemplate != null)
+        {
+            var frameworkElement = FrameworkElementTemplate.CreateContent();
+            frameworkElement.BindingContext = o;
+            return frameworkElement;
+        }
+        else
+        {
+
+            var label = new Label();
+            label.Text = o?.ToString() ?? string.Empty;
+            label.BindingContext = o;
+            return label;
+        }
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Only the obsolete DefaultFormsComponents branch reflects, and its value type " +
+            "is caller-supplied so Gum cannot preserve it. Assigning VisualTemplate constructs content " +
+            "without reflection.")]
+    protected virtual InteractiveGue CreateNewVisual(object vm)
+    {
+        if (VisualTemplate != null || DefaultFormsTemplates.ContainsKey(typeof(ListBoxItem)))
+        {
+            var template = VisualTemplate ?? DefaultFormsTemplates[typeof(ListBoxItem)];
+            var toReturn = template.CreateContent(vm);
+
+            if (toReturn != null && toReturn is not InteractiveGue)
+            {
+                throw new InvalidOperationException(
+                    "The visual template for this ListBox returned an instance which did not inherit from InteractiveGue. This is a requirement.");
+            }
+
+
+            return toReturn as InteractiveGue
+                ?? throw new InvalidOperationException("The visual template for this ListBox returned null.");
+
+        }
+        else
+        {
+#pragma warning disable CS0618 // we need this to support old projects
+            var listBoxItemGumType = ItemGumType;
+
+            if (listBoxItemGumType == null && DefaultFormsComponents.ContainsKey(typeof(ListBoxItem)))
+            {
+                listBoxItemGumType = DefaultFormsComponents[typeof(ListBoxItem)];
+            }
+#pragma warning restore CS0618 // Type or member is obsolete
+#if FULL_DIAGNOSTICS
+            if (listBoxItemGumType == null)
+            {
+                throw new Exception($"This {GetType().Name} named {this.Name} does not have a ItemGumType specified, " +
+                    $"nor does the DefaultFormsTemplates have an entry for ListBoxItem. " +
+                    "This property must be set before adding any items");
+            }
+#endif
+            // vic says - this uses reflection, could be made faster, somehow...
+
+            var gumConstructor = listBoxItemGumType.GetConstructor(new[] { typeof(bool), typeof(bool) });
+
+            if (gumConstructor == null)
+            {
+                throw new InvalidOperationException(
+                    $"The item type {listBoxItemGumType.Name} used by this {GetType().Name} has no " +
+                    "(bool fullInstantiation, bool tryCreateFormsObject) constructor, so Gum cannot create items " +
+                    "for it. Under a trimmed or Native AOT build that constructor may have been removed even " +
+                    "though it exists in source - assigning VisualTemplate instead of the obsolete ItemGumType " +
+                    "avoids reflection entirely.");
+            }
+
+            return gumConstructor.Invoke(new object[] { true, true }) as InteractiveGue
+                ?? throw new InvalidOperationException(
+                    $"The item type {listBoxItemGumType.Name} used by this {GetType().Name} does not inherit from InteractiveGue.");
+
+        }
+    }
+
+    #endregion
+
+    /// <inheritdoc/>
+    protected override void ReactToVisualRemoved()
+    {
+        base.ReactToVisualRemoved();
+
+        if (InnerPanel != null)
+        {
+            InnerPanel.Children.CollectionChanged -= HandleInnerPanelCollectionChanged;
+        }
+
+        RestoreDetachedAuthoredRows();
+        DropVisualAuthoredItems();
+    }
+
+    private void HandleInnerPanelCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add when e.NewItems != null:
+                {
+
+                    int absoluteIndex = e.NewStartingIndex;
+                    foreach (var item in e.NewItems)
+                    {
+                        var asGue = item as InteractiveGue;
+
+                        var newFrameworkItem = asGue?.FormsControlAsObject as FrameworkElement;
+
+                        if (newFrameworkItem != null)
+                        {
+                            HandleCollectionNewItemCreated(newFrameworkItem, absoluteIndex);
+                        }
+                        absoluteIndex++;
+                    }
+                }
+                break;
+            case NotifyCollectionChangedAction.Move:
+                if (!IsMovingInnerPanelChildInternally)
+                {
+                    HandleInnerPanelChildMovedExternally(e.NewStartingIndex);
+                }
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                {
+                    if(e.OldItems != null)
+                    {
+                        // Reverse order this so that as we are removing, the internal list count change doesn't
+                        // cause an out of bounds exception
+                        for(int i = e.OldItems.Count - 1; i > -1; i--)
+                        {
+                            var indexInItems = e.OldStartingIndex + i;
+                            var asGue = e.OldItems[i] as InteractiveGue;
+                            var newFrameworkItem = asGue?.FormsControlAsObject as FrameworkElement;
+                            if (newFrameworkItem != null)
+                            {
+                                HandleCollectionItemRemoved(indexInItems, newFrameworkItem);
+                            }
+                        }
+
+                        HandleCollectionItemsRemoved();
+                    }
+                }
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                var index = e.NewStartingIndex;
+
+                //var listItem = InnerPanel.Children[index];
+                HandleCollectionReplace(index);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                HandleCollectionReset();
+
+                break;
+        }
+    }
+
+    #region Decorations (issue #3305)
+
+    // Decorations are inert visuals (separators, headers, chrome) that live in InnerPanel.Children
+    // so they render between rows, but are in neither Items nor (for ListBox) ListBoxItems. Each is
+    // anchored to a data item so it follows that item on reorder and is removed with it. Because a
+    // decoration occupies an InnerPanel slot without an Items slot, the Items <-> InnerPanel index
+    // mapping is no longer 1:1; the translation helpers here keep item visuals inserted, moved, and
+    // removed at the correct panel slot. Follow-up to the reference-based selection work in #556.
+
+    private class DecorationInfo
+    {
+        public GraphicalUiElement Visual = null!;
+        public object? Anchor;
+        public bool After;
+    }
+
+    private readonly List<DecorationInfo> _decorations = new();
+    private bool _isReconcilingDecorations;
+
+    /// <summary>
+    /// Adds an inert decoration (such as a separator) after the last item currently in Items. If
+    /// Items is empty the decoration is placed at the end of the panel. The decoration is never
+    /// added to Items and never becomes selectable. See issue #3305.
+    /// </summary>
+    public void AddDecoration(GraphicalUiElement visual)
+    {
+        object? anchor = items != null && items.Count > 0 ? items[items.Count - 1] : null;
+        AddDecorationInternal(visual, anchor, after: true);
+    }
+
+    /// <summary>
+    /// Adds an inert decoration immediately after the given item's row. The decoration follows the
+    /// item if the list is reordered and is removed if the item is removed. See issue #3305.
+    /// </summary>
+    public void InsertDecorationAfter(object item, GraphicalUiElement visual)
+    {
+        if (items == null || !items.Contains(item))
+        {
+            throw new ArgumentException("The anchor item is not in the Items collection.", nameof(item));
+        }
+        AddDecorationInternal(visual, item, after: true);
+    }
+
+    /// <summary>
+    /// Adds an inert decoration immediately before the given item's row. The decoration follows the
+    /// item if the list is reordered and is removed if the item is removed. See issue #3305.
+    /// </summary>
+    public void InsertDecorationBefore(object item, GraphicalUiElement visual)
+    {
+        if (items == null || !items.Contains(item))
+        {
+            throw new ArgumentException("The anchor item is not in the Items collection.", nameof(item));
+        }
+        AddDecorationInternal(visual, item, after: false);
+    }
+
+    /// <summary>
+    /// Removes a decoration previously added via <see cref="AddDecoration"/> /
+    /// <see cref="InsertDecorationAfter"/> / <see cref="InsertDecorationBefore"/>. Returns true if
+    /// the visual was a tracked decoration. See issue #3305.
+    /// </summary>
+    public bool RemoveDecoration(GraphicalUiElement visual)
+    {
+        var info = _decorations.FirstOrDefault(d => d.Visual == visual);
+        if (info == null)
+        {
+            return false;
+        }
+        _decorations.Remove(info);
+        if (visual.Parent == InnerPanel)
+        {
+            visual.Parent = null;
+        }
+        return true;
+    }
+
+    private void AddDecorationInternal(GraphicalUiElement visual, object? anchor, bool after)
+    {
+        var existing = _decorations.FirstOrDefault(d => d.Visual == visual);
+        if (existing != null)
+        {
+            // Re-anchor an already-tracked decoration rather than adding it twice.
+            existing.Anchor = anchor;
+            existing.After = after;
+        }
+        else
+        {
+            _decorations.Add(new DecorationInfo { Visual = visual, Anchor = anchor, After = after });
+            if (InnerPanel != null && visual.Parent != InnerPanel)
+            {
+                // The final position is fixed up by ReconcileDecorations; just attach for now.
+                visual.Parent = InnerPanel;
+            }
+        }
+
+        ReconcileDecorations();
+    }
+
+    /// <summary>
+    /// Whether the given InnerPanel child is a decoration rather than an item visual. Used to skip
+    /// decoration slots when translating between Items-space and InnerPanel-space indices.
+    /// </summary>
+    private bool IsDecoration(GraphicalUiElement child)
+    {
+        for (int i = 0; i < _decorations.Count; i++)
+        {
+            if (_decorations[i].Visual == child)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Returns the InnerPanel.Children index of the item visual at the given Items-space index
+    /// (skipping decorations), or InnerPanel.Children.Count if there is no such item visual (for
+    /// example when appending). See issue #3305.
+    /// </summary>
+    protected int GetPanelIndexForItemIndex(int itemIndex)
+    {
+        if (InnerPanel == null)
+        {
+            return 0;
+        }
+        var children = InnerPanel.Children;
+        int seen = 0;
+        for (int p = 0; p < children.Count; p++)
+        {
+            if (IsDecoration(children[p]))
+            {
+                continue;
+            }
+            if (seen == itemIndex)
+            {
+                return p;
+            }
+            seen++;
+        }
+        return children.Count;
+    }
+
+    /// <summary>
+    /// Returns the Items-space index of the item visual at the given InnerPanel.Children index
+    /// (skipping decorations), or -1 if the panel index is out of range or refers to a decoration.
+    /// Inverse of <see cref="GetPanelIndexForItemIndex"/>. Resolving an item's position this way -
+    /// by counting panel positions rather than searching Items for a matching value - lets callers
+    /// (e.g. ListBox's selection tracking) recover the exact Items-space index of a specific row
+    /// even when the same data value appears at more than one index (issue #3509).
+    /// </summary>
+    protected int GetItemIndexForPanelIndex(int panelIndex)
+    {
+        if (InnerPanel == null || panelIndex < 0 || panelIndex >= InnerPanel.Children.Count)
+        {
+            return -1;
+        }
+        var children = InnerPanel.Children;
+        if (IsDecoration(children[panelIndex]))
+        {
+            return -1;
+        }
+        int itemIndex = 0;
+        for (int p = 0; p < panelIndex; p++)
+        {
+            if (!IsDecoration(children[p]))
+            {
+                itemIndex++;
+            }
+        }
+        return itemIndex;
+    }
+
+    /// <summary>
+    /// Moves the item visual at <paramref name="oldItemIndex"/> (Items space) so it becomes the
+    /// item visual at <paramref name="newItemIndex"/>, ignoring decoration children. Decorations
+    /// are repositioned afterward by <see cref="ReconcileDecorations"/>. See issue #3305.
+    /// </summary>
+    private void MoveItemVisual(int oldItemIndex, int newItemIndex)
+    {
+        if (InnerPanel == null)
+        {
+            return;
+        }
+        var children = InnerPanel.Children;
+        int from = GetPanelIndexForItemIndex(oldItemIndex);
+        if (from < 0 || from >= children.Count)
+        {
+            return;
+        }
+
+        // Compute the destination in post-removal index space (what ObservableCollection.Move
+        // expects): walk the item visuals other than the one being moved and find the slot the
+        // moved visual must occupy to become the newItemIndex-th item visual.
+        int to = children.Count - 1; // default: append at the end after removal
+        int seen = 0;
+        for (int p = 0; p < children.Count; p++)
+        {
+            if (p == from || IsDecoration(children[p]))
+            {
+                continue;
+            }
+            if (seen == newItemIndex)
+            {
+                to = p < from ? p : p - 1;
+                break;
+            }
+            seen++;
+        }
+
+        children.Move(from, to);
+    }
+
+    /// <summary>
+    /// Drops decorations whose anchor item was removed and repositions the survivors adjacent to
+    /// their anchor. Only decoration visuals are moved; item visuals keep their relative order so
+    /// ListBox's ListBoxItems stays aligned. See issue #3305.
+    /// </summary>
+    protected void ReconcileDecorations()
+    {
+        if (InnerPanel == null || _decorations.Count == 0 || _isReconcilingDecorations)
+        {
+            return;
+        }
+
+        _isReconcilingDecorations = true;
+        try
+        {
+            var children = InnerPanel.Children;
+
+            // Drop decorations whose anchor item is no longer present.
+            for (int i = _decorations.Count - 1; i >= 0; i--)
+            {
+                var decoration = _decorations[i];
+                bool anchorMissing = decoration.Anchor != null &&
+                    (items == null || !items.Contains(decoration.Anchor));
+                if (anchorMissing)
+                {
+                    if (decoration.Visual.Parent == InnerPanel)
+                    {
+                        decoration.Visual.Parent = null;
+                    }
+                    _decorations.RemoveAt(i);
+                }
+            }
+
+            // Detach surviving decorations so the panel holds item visuals only, in Items order
+            // (the base maintains that order). Decorations have no forms control, so removing and
+            // re-adding them does not touch Items or ListBoxItems.
+            foreach (var decoration in _decorations)
+            {
+                if (decoration.Visual.Parent == InnerPanel)
+                {
+                    decoration.Visual.Parent = null;
+                }
+            }
+
+            // Re-insert each decoration adjacent to its anchor.
+            foreach (var decoration in _decorations)
+            {
+                int insertIndex = GetDecorationInsertIndex(decoration);
+                if (insertIndex < 0)
+                {
+                    insertIndex = 0;
+                }
+                else if (insertIndex > children.Count)
+                {
+                    insertIndex = children.Count;
+                }
+                children.Insert(insertIndex, decoration.Visual);
+                decoration.Visual.Parent = InnerPanel;
+            }
+        }
+        finally
+        {
+            _isReconcilingDecorations = false;
+        }
+    }
+
+    private int GetDecorationInsertIndex(DecorationInfo decoration)
+    {
+        var children = InnerPanel!.Children;
+        if (decoration.Anchor == null)
+        {
+            return decoration.After ? children.Count : 0;
+        }
+
+        int anchorItemIndex = items?.IndexOf(decoration.Anchor) ?? -1;
+        if (anchorItemIndex < 0)
+        {
+            return children.Count;
+        }
+
+        int anchorPanelIndex = GetPanelIndexForItemIndex(anchorItemIndex);
+        return decoration.After ? anchorPanelIndex + 1 : anchorPanelIndex;
+    }
+
+    #endregion
+
+    #region Event Handler methods
+
+    protected virtual void HandleItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add when e.NewItems != null:
+                InsertItemVisuals(e.NewItems, e.NewStartingIndex);
+                break;
+            case NotifyCollectionChangedAction.Move:
+                {
+                    var oldIndex = e.OldStartingIndex;
+                    var newIndex = e.NewStartingIndex;
+                    int count = e.OldItems?.Count ?? 1;
+
+                    // A block move (custom collections only; ObservableCollection moves one item) is the
+                    // same as moving its items one at a time, which keeps each row and its selection.
+                    if (newIndex > oldIndex)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            MoveItemVisualAndRow(oldIndex, newIndex + count - 1);
+                        }
+                    }
+                    else if (newIndex < oldIndex)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            MoveItemVisualAndRow(oldIndex + i, newIndex + i);
+                        }
+                    }
+                }
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                RemoveItemVisuals(e.OldItems, e.OldStartingIndex);
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                // The old items' rows go and rows for the new items take their place.
+                RunWithAllLayoutSuspended(() =>
+                {
+                    RemoveItemVisuals(e.OldItems, e.OldStartingIndex);
+                    if (e.NewItems != null)
+                    {
+                        InsertItemVisuals(e.NewItems, e.NewStartingIndex);
+                    }
+                }, InnerPanel);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                // A Reset can leave items in the collection (a sort, or a bulk replace), so rows are
+                // rebuilt from what Items holds now. Clear() resets to an empty collection.
+                RunWithAllLayoutSuspended(() =>
+                {
+                    ClearVisualsInternal();
+                    if (!_isReplacingItemsCollection && items?.Count > 0)
+                    {
+                        InsertItemVisuals(items, 0);
+                    }
+                }, InnerPanel);
+                break;
+        }
+
+        // Items changed, so reposition decorations relative to their anchor items and drop any
+        // whose anchor was removed. See issue #3305.
+        if (_decorations.Count > 0)
+        {
+            ReconcileDecorations();
+        }
+
+        ItemsCollectionChanged?.Invoke(sender, e);
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Automatic per-item BindingContext assignment when populating from a bound " +
+            "collection. Any by-name VM member resolution happens in the item template's own bindings, " +
+            "which already carry this warning at the SetBinding call that created them.")]
+    private void InsertItemVisuals(IList newItems, int itemIndex)
+    {
+        // itemIndex is an Items-space index. A decoration occupies an
+        // InnerPanel.Children slot without an Items slot, so translate to the matching
+        // panel slot (the position of the i-th item visual, skipping decorations) so a
+        // new item added after a decoration lands in the correct place. See issue #3305.
+        int index = _decorations.Count > 0
+            ? GetPanelIndexForItemIndex(itemIndex)
+            : itemIndex;
+
+        var shouldSuppressLayout = newItems.Count > 0 && InnerPanel != null;
+        var wasSuppressed = GraphicalUiElement.IsAllLayoutSuspended;
+        // Items added at the end leave the rows before them as they are (#6702).
+        var isCleanAppend = InnerPanel != null && index == InnerPanel.Children.Count && InnerPanel.IsCleanForAppend;
+        if (shouldSuppressLayout)
+        {
+            GraphicalUiElement.IsAllLayoutSuspended = true;
+        }
+
+        try
+        {
+            foreach (var item in newItems)
+            {
+                GraphicalUiElement? newVisual = null;
+                if (item is FrameworkElement existingItemFrameworkElement)
+                {
+                    newVisual = existingItemFrameworkElement.Visual;
+                }
+                else if(item is GraphicalUiElement existingItemGue)
+                {
+                    newVisual = existingItemGue;
+                }
+                else if(this.VisualTemplate != null)
+                {
+                    // August 19, 2025
+                    // Not sure if this
+                    // should set createFormsInternally
+                    // to true. ItemsControls probably want
+                    // this true, but ListBoxes probably don't
+                    // since they want to force a ListBoxItem. For
+                    // now let's make it false, and revisit later.
+                    newVisual = VisualTemplate.CreateContent(item, createFormsInternally:false);
+
+                    // the visual template should respect the item (BindingContext), but just in case it doesn't:
+                    if(newVisual is InteractiveGue interactivegue)
+                    {
+                        interactivegue.BindingContext = item;
+                    }
+
+                    HandleCreatedItemVisual(newVisual, item);
+                }
+                else
+                {
+                    newVisual = CreateNewItemFrameworkElement(item).Visual;
+
+                }
+
+                if (newVisual.Parent != InnerPanel)
+                {
+                    InnerPanel?.Children.Insert(index, newVisual);
+                    newVisual.Parent = InnerPanel;
+                }
+                // handled by the panel being updated:
+                //HandleCollectionNewItemCreated(newItem, index);
+
+                index++;
+            }
+        }
+        finally
+        {
+            if (shouldSuppressLayout)
+            {
+                GraphicalUiElement.IsAllLayoutSuspended = wasSuppressed;
+            }
+        }
+        if (shouldSuppressLayout)
+        {
+            if (!wasSuppressed)
+            {
+                // Resume regardless of IsVisible. ResumeLayout(recursive: true)
+                // calls UpdateFontRecursive which is what realizes any
+                // IsFontDirty=true TextRuntime children. The dirty flag is set
+                // during item creation because IsAllLayoutSuspended above
+                // deferred the font load — if we skip the resume when the
+                // ItemsControl happens to be invisible, those deferred loads
+                // never get processed and the items render with the renderer's
+                // fallback font when the control is later shown.
+                //
+                // Concrete repro: a ComboBox's dropdown ListBox is created with
+                // Visible=false. Items added to it before the dropdown is opened
+                // would have stale font state until first open, with no path
+                // to realize the font even at open time. See
+                // ListBoxTests.ItemsAddedWhileInvisible_ShouldHaveFontsResolved.
+                InnerPanel?.ResumeDeferredLayoutAfterAppend(index - newItems.Count, isCleanAppend);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Detaches the visuals of the <paramref name="oldItems"/> that were removed from Items starting at
+    /// <paramref name="itemIndex"/> (Items space; their visuals are still in the panel).
+    /// </summary>
+    private void RemoveItemVisuals(IList? oldItems, int itemIndex)
+    {
+        int count = oldItems?.Count ?? 1;
+
+        if (!_isSyncingVisualAuthoredItems && InnerPanel != null && itemIndex >= 0 && count > 0)
+        {
+            // The removed items are consecutive in Items, so their visuals are the next count item
+            // visuals from the first one, skipping decorations (#3305). They are collected before any
+            // is detached, since detaching shifts the panel indices.
+            var children = InnerPanel.Children;
+            int panelIndex = _decorations.Count > 0 ? GetPanelIndexForItemIndex(itemIndex) : itemIndex;
+            if (count == 1)
+            {
+                if (panelIndex < children.Count)
+                {
+                    children[panelIndex].Parent = null;
+                }
+            }
+            else
+            {
+                var toDetach = new List<GraphicalUiElement>(count);
+                for (int p = panelIndex; p < children.Count && toDetach.Count < count; p++)
+                {
+                    if (!IsDecoration(children[p]))
+                    {
+                        toDetach.Add(children[p]);
+                    }
+                }
+
+                RunWithAllLayoutSuspended(() =>
+                {
+                    foreach (var visual in toDetach)
+                    {
+                        visual.Parent = null;
+                    }
+                }, InnerPanel);
+            }
+        }
+
+        if (oldItems != null)
+        {
+            for (int i = 0; i < oldItems.Count; i++)
+            {
+                object? removed = oldItems[i];
+                _visualAuthoredItems.RemoveAll(authored => ReferenceEquals(authored, removed));
+            }
+        }
+    }
+
+    private void MoveItemVisualAndRow(int oldIndex, int newIndex)
+    {
+        if (InnerPanel != null)
+        {
+            IsMovingInnerPanelChildInternally = true;
+            try
+            {
+                if (_decorations.Count > 0)
+                {
+                    // Indices are Items-space; move only the corresponding item visual among
+                    // the item visuals, leaving decorations to be repositioned by the reconcile
+                    // pass so they follow their anchor item. See issue #3305.
+                    MoveItemVisual(oldIndex, newIndex);
+                }
+                else if (oldIndex < InnerPanel.Children.Count)
+                {
+                    InnerPanel.Children.Move(oldIndex, newIndex);
+                }
+            }
+            finally
+            {
+                IsMovingInnerPanelChildInternally = false;
+            }
+        }
+
+        HandleCollectionItemMoved(oldIndex, newIndex);
+    }
+
+    protected virtual void HandleCreatedItemVisual(GraphicalUiElement newVisual, object item)
+    {
+
+    }
+
+    protected virtual void HandleCollectionNewItemCreated(FrameworkElement newItem, int newItemIndex) { }
+    protected virtual void HandleCollectionItemRemoved(int indexToRemoveFrom, FrameworkElement removedItem) { }
+
+    /// <summary>
+    /// Called once after <see cref="HandleCollectionItemRemoved"/> has run for every visual removed
+    /// from InnerPanel by a single change, so derived controls can react to the removal as a whole.
+    /// </summary>
+    protected virtual void HandleCollectionItemsRemoved() { }
+    protected virtual void HandleCollectionReset() { }
+    protected virtual void HandleCollectionReplace(int index) { }
+    protected virtual void HandleCollectionItemMoved(int oldIndex, int newIndex) { }
+
+    /// <summary>
+    /// True while this control moves an InnerPanel child itself and syncs its own collections,
+    /// so <see cref="HandleInnerPanelChildMovedExternally"/> does not sync them a second time.
+    /// </summary>
+    protected bool IsMovingInnerPanelChildInternally { get; set; }
+
+    /// <summary>
+    /// Called when code outside this control (for example hot reload) moves a child within
+    /// InnerPanel.Children directly, so derived controls can bring their own collections in line.
+    /// </summary>
+    /// <param name="newPanelIndex">The InnerPanel.Children index the child now occupies.</param>
+    protected virtual void HandleInnerPanelChildMovedExternally(int newPanelIndex) { }
+
+    private void ClearVisualsInternal()
+    {
+        // Decorations are anchored to items; clearing the items invalidates every anchor, so drop
+        // the decoration bookkeeping too (their visuals are removed by the Children.Clear below).
+        // See issue #3305.
+        foreach (var decoration in _decorations)
+        {
+            if (decoration.Visual.Parent == InnerPanel)
+            {
+                decoration.Visual.Parent = null;
+            }
+        }
+        _decorations.Clear();
+
+        if (InnerPanel != null)
+        {
+            InnerPanel.Children!.Clear();
+        }
+    }
+
+
+    protected void OnItemClicked(object? sender, EventArgs args)
+    {
+        ItemClicked?.Invoke(sender, args);
+    }
+
+    protected void OnItemPushed(object? sender, EventArgs args)
+    {
+        ItemPushed?.Invoke(sender, args);
+    }
+
+    #endregion
+
+    #region Update To
+
+#if FRB
+    protected override void OnBindingContextChanged(object? sender, BindingContextChangedEventArgs args)
+    {
+        if (IsDataBound(nameof(Items)) && 
+            args is { OldBindingContext: not null, NewBindingContext: null })
+        {
+            this.Items = null;
+        }
+    }
+#endif
+    #endregion
+}

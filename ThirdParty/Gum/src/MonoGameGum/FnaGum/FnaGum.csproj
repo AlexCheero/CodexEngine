@@ -1,0 +1,234 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<!-- CodexEngine: built from source against the engine's FNA (ThirdParty/Gum/ORIGIN.md). -->
+		<GenerateDocumentationFile>false</GenerateDocumentationFile>
+		<RunAnalyzers>false</RunAnalyzers>
+		<NoWarn>$(NoWarn);CS0108;CS0114;CS0162;CS0168;CS0169;CS0219;CS0414;CS0618;CS0649;CS0067;CS1574;CS1584;CS1580;CS1587;CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8619;CS8620;CS8625;CS8629;CS8765;CS8767;CA2022;CA2255;NU1510</NoWarn>
+		<ImplicitUsings>disable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<PackageId>Gum.FNA</PackageId>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<Version>2026.4.5.1</Version>
+		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		
+		<IncludeSymbols>true</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<Configurations>Debug;Release;Release_No_Diagnostics</Configurations>
+
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+		<DefineConstants>$(DefineConstants);FNA;USE_GUMCOMMON;XNA4;XNALIKE;FULL_DIAGNOSTICS</DefineConstants>
+	</PropertyGroup>
+
+	<!-- CodexEngine: no FULL_DIAGNOSTICS in Release; the NuGet package kept them on, and they run checks that allocate every frame. -->
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+		<DefineConstants>$(DefineConstants);FNA;USE_GUMCOMMON;XNA4;XNALIKE</DefineConstants>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release_No_Diagnostics|AnyCPU'">
+	  <DefineConstants>$(DefineConstants);FNA;USE_GUMCOMMON;XNA4;XNALIKE</DefineConstants>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<None Remove="..\Content\Font18Arial.fnt" />
+		<None Remove="..\Content\Font18Arial_0.png" />
+		<None Remove="..\Content\Font18Arial_Bold.fnt" />
+		<None Remove="..\Content\Font18Arial_Bold_0.png" />
+		<None Remove="..\Content\Font18Arial_Italic.fnt" />
+		<None Remove="..\Content\Font18Arial_Italic_0.png" />
+		<None Remove="..\Content\Font18Arial_Italic_Bold.fnt" />
+		<None Remove="..\Content\Font18Arial_Italic_Bold_0.png" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Include="..\..\Gum\RenderingLibrary\BlendExtensions.cs" Link="RenderingLibrary\BlendExtensions.cs" />
+		<Compile Include="..\..\Gum\Wireframe\CustomSetPropertyOnRenderable.cs" Link="Utilities\CustomSetPropertyOnRenderable.cs" />
+		<Compile Include="..\..\Gum\Wireframe\FallbackRenderableFactory.cs" Link="GueDeriving\FallbackRenderableFactory.cs" />
+		<Compile Include="..\..\RenderingLibrary\Content\ContentLoader.cs" Link="RenderingLibrary\ContentLoader.cs" />
+		<Compile Include="..\..\RenderingLibrary\Content\TextureEdgeBleed.cs" Link="RenderingLibrary\TextureEdgeBleed.cs" />
+		<Compile Include="..\..\RenderingLibrary\Content\TexturePremultiply.cs" Link="RenderingLibrary\TexturePremultiply.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\AnimationChain.cs" Link="Animation\AnimationChain.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\AnimationChainList.cs" Link="Animation\AnimationChainList.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\AnimationFrame.cs" Link="Animation\AnimationFrame.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\AnimationChainLogic.cs" Link="Animation\AnimationChainLogic.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\KeyframeCurve.cs" Link="Animation\KeyframeCurve.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\KeyframeEvaluator.cs" Link="Animation\KeyframeEvaluator.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\PlaybackTimeline.cs" Link="Animation\PlaybackTimeline.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Animation\SpriteAnimationLogic.cs" Link="Animation\SpriteAnimationLogic.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\BitmapCharacterInfo.cs" Link="Renderables\Fonts\BitmapCharacterInfo.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Fonts\BitmapFont.cs" Link="Renderables\Fonts\BitmapFont.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Fonts\IInMemoryFontCreator.cs" Link="Renderables\Fonts\IInMemoryFontCreator.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Fonts\IGrowableFontCreator.cs" Link="Renderables\Fonts\IGrowableFontCreator.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\IAnimation.cs" Link="Renderables\IAnimation.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\ImageData.cs" Link="RenderingLibrary\ImageData.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\NineSlice.cs" Link="Renderables\NineSlice.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\NineSliceBorders.cs" Link="Renderables\NineSliceBorders.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\RenderableCloneLogic.cs" Link="RenderingLibrary\RenderableCloneLogic.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\BatchKeyGroupedOrderer.cs" Link="RenderingLibrary\BatchKeyGroupedOrderer.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\BatchOrchestrator.cs" Link="RenderingLibrary\BatchOrchestrator.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\DrawCommand.cs" Link="RenderingLibrary\DrawCommand.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\DrawStateSummary.cs" Link="RenderingLibrary\DrawStateSummary.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\HierarchicalOrderer.cs" Link="RenderingLibrary\HierarchicalOrderer.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\IRenderableOrderer.cs" Link="RenderingLibrary\IRenderableOrderer.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\EffectShaderParameters.cs" Link="RenderingLibrary\EffectShaderParameters.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Renderer.cs" Link="RenderingLibrary\Renderer.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\RenderStateChangeStatistics.cs" Link="RenderingLibrary\RenderStateChangeStatistics.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\RenderTargetService.cs" Link="RenderingLibrary\RenderTargetService.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Sprite.cs" Link="Renderables\Sprite.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\SpriteBatchRenderableBase.cs" Link="Renderables\SpriteBatchRenderableBase.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\SpriteBatchStack.cs" Link="RenderingLibrary\SpriteBatchStack.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\SpriteManager.cs" Link="RenderingLibrary\SpriteManager.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\SpriteRenderer.cs" Link="RenderingLibrary\SpriteRenderer.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\StyledSubstringSplitter.cs" Link="Renderables\StyledSubstringSplitter.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\Text.cs" Link="Renderables\Text.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\TextExtensions.cs" Link="Renderables\TextExtensions.cs" />
+		
+		<Compile Include="..\..\RenderingLibrary\Graphics\TextManager.cs" Link="RenderingLibrary\TextManager.cs" />
+		<Compile Include="..\..\RenderingLibrary\Graphics\XNAExtensions.cs" Link="Utilities\XNAExtensions.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\FloatRectangle.cs" Link="Utilities\FloatRectangle.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\FilledStrokedRectangle.cs" Link="Renderables\FilledStrokedRectangle.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\Line.cs" Link="Renderables\Line.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\LineCircle.cs" Link="Renderables\LineCircle.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\LineGrid.cs" Link="Renderables\LineGrid.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\LinePolygon.cs" Link="Renderables\LinePolygon.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\LinePrimitive.cs" Link="Renderables\LinePrimitive.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\LineRectangle.cs" Link="Renderables\LineRectangle.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\ShapeManager.cs" Link="RenderingLibrary\ShapeManager.cs" />
+		<Compile Include="..\..\RenderingLibrary\Math\Geometry\SolidRectangle.cs" Link="Renderables\SolidRectangle.cs" />
+		<Compile Include="..\..\RenderingLibrary\SystemManagers.cs" Link="RenderingLibrary\SystemManagers.cs" />
+
+		<Compile Include="..\**\*.cs" />
+
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Remove="obj\**" />
+		<EmbeddedResource Remove="obj\**" />
+		<None Remove="obj\**" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Remove="..\obj\**" />
+		<Compile Remove="..\KniGum\**" />
+		<!--
+			Forms enums are owned by GumCommon (referenced via ProjectReference). Exclude
+			them from the ..\**\*.cs sweep so the types aren't compiled twice.
+		-->
+		<Compile Remove="..\Forms\ResizeMode.cs" />
+		<Compile Remove="..\Forms\TextWrapping.cs" />
+		<Compile Remove="..\Forms\Controls\GridUnitType.cs" />
+		<Compile Remove="..\Forms\Controls\Orientation.cs" />
+		<Compile Remove="..\Forms\Controls\ResizeBehavior.cs" />
+		<Compile Remove="..\Forms\Controls\ScrollBarVisibility.cs" />
+		<!--
+			FrameworkElement and its coupled Forms/Data infrastructure are owned by GumCommon.
+			Exclude from the ..\**\*.cs sweep so the types aren't compiled twice.
+		-->
+		<Compile Remove="..\Forms\Data\BinderHelpers.cs" />
+		<Compile Remove="..\Forms\Data\Binding.cs" />
+		<Compile Remove="..\Forms\Data\BindingExpressionBase.cs" />
+		<Compile Remove="..\Forms\Data\BindingOperations.cs" />
+		<Compile Remove="..\Forms\Data\GumProperty.cs" />
+		<Compile Remove="..\Forms\Data\NpcBindingExpression.cs" />
+		<Compile Remove="..\Forms\Data\PropertyRegistry.cs" />
+		<Compile Remove="..\Forms\Data\UntypedBindingExpressionBase.cs" />
+		<Compile Remove="..\Input\KeyCombo.cs" />
+		<Compile Remove="..\Forms\VisualTemplate.cs" />
+		<Compile Remove="..\Forms\Controls\Button.cs" />
+		<Compile Remove="..\Forms\Controls\CheckBox.cs" />
+		<Compile Remove="..\Forms\Controls\ColorPicker.cs" />
+		<Compile Remove="..\Forms\Controls\ColumnDefinition.cs" />
+		<Compile Remove="..\Forms\Controls\ComboBox.cs" />
+		<Compile Remove="..\Forms\Controls\Expander.cs" />
+		<Compile Remove="..\Forms\Controls\Games\DialogBox.cs" />
+		<Compile Remove="..\Forms\Controls\FrameworkElement.cs" />
+		<Compile Remove="..\Forms\Controls\FrameworkElementExt.cs" />
+		<Compile Remove="..\Forms\Controls\Grid.cs" />
+		<Compile Remove="..\Forms\Controls\GridLength.cs" />
+		<Compile Remove="..\Forms\Controls\Image.cs" />
+		<Compile Remove="..\Forms\Controls\ItemsControl.cs" />
+		<Compile Remove="..\Forms\Controls\Label.cs" />
+		<Compile Remove="..\Forms\Controls\ListBox.cs" />
+		<Compile Remove="..\Forms\Controls\ListBoxItem.cs" />
+		<Compile Remove="..\Forms\Controls\Menu.cs" />
+		<Compile Remove="..\Forms\Controls\MenuItem.cs" />
+		<Compile Remove="..\Forms\Controls\Panel.cs" />
+		<Compile Remove="..\Forms\Controls\PasswordBox.cs" />
+		<Compile Remove="..\Forms\Controls\Primitives\ButtonBase.cs" />
+		<Compile Remove="..\Forms\Controls\Primitives\RangeBase.cs" />
+		<Compile Remove="..\Forms\Controls\RadioButton.cs" />
+		<Compile Remove="..\Forms\Controls\RowDefinition.cs" />
+		<Compile Remove="..\Forms\Controls\ScrollBar.cs" />
+		<Compile Remove="..\Forms\Controls\ScrollViewer.cs" />
+		<Compile Remove="..\Forms\Controls\Slider.cs" />
+		<Compile Remove="..\Forms\Controls\Splitter.cs" />
+		<Compile Remove="..\Forms\Controls\StackPanel.cs" />
+		<Compile Remove="..\Forms\Controls\TextBox.cs" />
+		<Compile Remove="..\Forms\Controls\TextBoxBase.cs" />
+		<Compile Remove="..\Forms\Controls\ToggleButton.cs" />
+		<Compile Remove="..\Forms\Controls\UserControl.cs" />
+		<Compile Remove="..\Forms\FrameworkElementTemplate.cs" />
+		<Compile Remove="..\Forms\FrameworkElementTreeExtensions.cs" />
+		<Compile Remove="..\Forms\SpatialNavigationService.cs" />
+		<Compile Remove="..\Forms\Controls\Tooltip.cs" />
+		<Compile Remove="..\Forms\Controls\ToolTipService.cs" />
+		<Compile Remove="..\Forms\GraphicalUiElementFormsExtensions.cs" />
+		<Compile Remove="..\Forms\Window.cs" />
+		<Compile Remove="..\Threading\DeferredActionQueue.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <EmbeddedResource Include="..\..\Tools\Gum.ProjectServices\Templates\FormsTemplate\UISpriteSheet.png" Link="UISpriteSheet.png" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<EmbeddedResource Include="..\Content\Font18Arial.fnt" />
+		<EmbeddedResource Include="..\Content\Font18Arial_0.png" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Bold.fnt" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Bold_0.png" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Italic.fnt" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Italic_0.png" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Italic_Bold.fnt" />
+		<EmbeddedResource Include="..\Content\Font18Arial_Italic_Bold_0.png" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\..\..\FNA\FNA.Core.csproj" PrivateAssets="All" />
+		<ProjectReference Include="..\..\GumCommon\GumCommon.csproj" />
+	</ItemGroup>
+
+	<!--
+		Bundle the Gum.Analyzers Roslyn analyzer DLL into this package so NuGet consumers
+		get GUM001 namespace-migration warnings + code fixes. This is NOT a ProjectReference
+		because we do not want source-linkers' .sln files to require Tools/Gum.Analyzers/
+		to build. The analyzer is built independently (e.g. via AllLibraries.sln /
+		GumFull.sln) and the Exists() guard makes this include a no-op if the DLL is not
+		present, so source-only builds keep working with zero impact.
+	-->
+	<ItemGroup Condition="'$(IncludeAnalyzers)' != 'false' AND Exists('..\..\Tools\Gum.Analyzers\bin\$(Configuration)\netstandard2.0\Gum.Analyzers.dll')">
+		<None Include="..\..\Tools\Gum.Analyzers\bin\$(Configuration)\netstandard2.0\Gum.Analyzers.dll"
+			  Pack="true"
+			  PackagePath="analyzers/dotnet/cs/"
+			  Visible="false" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Folder Include="Renderables\Fonts\" />
+		<Folder Include="Utilities\" />
+		<Folder Include="RenderingLibrary\" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="TextCopy" Version="6.2.1" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<EmbeddedResource Include="ILLink.Descriptors.xml">
+			<LogicalName>ILLink.Descriptors.xml</LogicalName>
+		</EmbeddedResource>
+	</ItemGroup>
+
+</Project>

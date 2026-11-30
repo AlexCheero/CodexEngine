@@ -13,6 +13,16 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FNA.Core", "ThirdParty\FNA\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexNetworking", "CodexNetworking\CodexNetworking.csproj", "{DFB34D2D-0270-437A-8BDC-3BE4350F4578}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Ui", "Ui", "{FA674B5A-3394-926C-2B1E-70E5B00E4A5C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexEngine.Ui", "Ui\CodexEngine.Ui.csproj", "{79266396-3250-49EC-BDC7-938ABBF0C045}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Runtime", "Runtime", "{B9B45A75-0C0F-0D50-E9F8-ABF69D9594D8}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ThirdParty", "ThirdParty", "{356D9C46-07F5-7F13-4EEF-5DD22B885BE8}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "FNA", "FNA", "{38DBC670-C8DF-9037-6AD2-F818EB942475}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,8 +93,24 @@ Global
 		{DFB34D2D-0270-437A-8BDC-3BE4350F4578}.Release|x64.Build.0 = Release|Any CPU
 		{DFB34D2D-0270-437A-8BDC-3BE4350F4578}.Release|x86.ActiveCfg = Release|Any CPU
 		{DFB34D2D-0270-437A-8BDC-3BE4350F4578}.Release|x86.Build.0 = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|x64.Build.0 = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Debug|x86.Build.0 = Debug|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|Any CPU.Build.0 = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x64.ActiveCfg = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x64.Build.0 = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x86.ActiveCfg = Release|Any CPU
+		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{79266396-3250-49EC-BDC7-938ABBF0C045} = {FA674B5A-3394-926C-2B1E-70E5B00E4A5C}
+		{38DBC670-C8DF-9037-6AD2-F818EB942475} = {356D9C46-07F5-7F13-4EEF-5DD22B885BE8}
 	EndGlobalSection
 EndGlobal
