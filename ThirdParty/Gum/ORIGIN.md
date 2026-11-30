@@ -37,6 +37,7 @@ Sources, each removing an allocation that happened every frame:
 | `GumRuntime/InteractiveGue.cs` | the focused control's preview pass reuses one `RoutedEventArgs` | 24 for each level above the focused control |
 | `MonoGameGum/Forms/FormsUtilities.cs` | the loops that raise the modal and popup roots index the layers instead of a `foreach` over a `ReadOnlyCollection` | 40 while a modal screen is up |
 | `GumRuntime/GraphicalUiElement.cs` | `FillColor`, `StrokeColor` and `DropshadowColor` report their channels by literal names | 96 each time such a colour is set |
+| `GumCommon/HostServices/GumHotReloadManager.cs` | `Update` makes its list of changed files only when a reload is due, not before it looks | 32 with hot reload on (dev builds), found by GTA-Like's C5 in the game's own frame |
 
 Measured with `GtaLike.exe --ui <screen> --frames 600 --alloc` (Design/Ui.md 11 of GTA-Like): Gum allocated 0 bytes
 a frame with no screen, the HUD and the modal pause menu, before 328, 328 and 328 + 256.

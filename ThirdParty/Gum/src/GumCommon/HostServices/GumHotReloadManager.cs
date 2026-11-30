@@ -228,7 +228,8 @@ public class GumHotReloadManager : IGumHotReloadManager
     {
         DateTime now = _utcNow();
         bool reload;
-        List<string> otherFiles = new List<string>();
+        // CodexEngine (ORIGIN.md): the list is made only when there is something to reload, not every frame.
+        List<string> otherFiles;
         lock (_pendingReloadLock)
         {
             TimeSpan debounce = TimeSpan.FromMilliseconds(200);
@@ -247,6 +248,7 @@ public class GumHotReloadManager : IGumHotReloadManager
                 otherFiles = _changedOtherFiles.ToList();
                 _changedOtherFiles.Clear();
             }
+            else otherFiles = new List<string>();
         }
 
         List<GraphicalUiElement> rootList = roots.ToList();
