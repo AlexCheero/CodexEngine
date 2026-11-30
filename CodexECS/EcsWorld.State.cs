@@ -16,7 +16,18 @@ namespace CodexECS
         /// reactions are flushed first. The world must not be locked.
         /// Listed components must be unmanaged (checked in DEBUG).
         /// </summary>
-        public void CaptureState(WorldState state, ReadOnlySpan<int> componentIds)
+        public void CaptureState(WorldState state, ReadOnlySpan<int> componentIds) => CaptureState(state, componentIds, -1);
+
+        /// <summary>
+        /// <see cref="CaptureState(WorldState, ReadOnlySpan{int})"/> limited to the entities that own
+        /// <paramref name="scopeComponentId"/> (any component, simulation state or not; -1 for every entity): the listed
+        /// components are captured on those entities only, as if no other entity owned them, so a world with many entities
+        /// and few in scope captures little. Such a state is for <see cref="RestoreValues"/>, which then puts back the
+        /// values of the entities that were in scope at capture time and leaves every other entity alone;
+        /// <see cref="RestoreState"/> refuses it. A state-sync client keeps its prediction history this way: only the
+        /// entities it predicts.
+        /// </summary>
+        public void CaptureState(WorldState state, ReadOnlySpan<int> componentIds, int scopeComponentId)
         {
             if (state == null)
                 throw new ArgumentNullException(nameof(state));
@@ -26,6 +37,19 @@ namespace CodexECS
 
             int pages = _pagesUsed;
             state.Begin(pages, componentIds, this);
+            ulong[] scope = null;
+            state.ScopeId = scopeComponentId;
+            if (scopeComponentId >= 0)
+            {
+                StateArrays.EnsureLength(ref state.ScopeWordsArray, pages);
+                scope = state.ScopeWordsArray;
+                ComponentStorage scoped = FindStorage(scopeComponentId);
+                int have = scoped == null ? 0 : Math.Min(pages, scoped.Words.Length);
+                if (have > 0)
+                    Array.Copy(scoped.Words, scope, have);
+                if (have < pages)
+                    Array.Clear(scope, have, pages - have);
+            }
 
             Array.Copy(Alive.Words, state.AliveWordsArray, pages);
             state.AliveCount = Alive.Length;
@@ -63,7 +87,7 @@ namespace CodexECS
             {
                 ComponentStorage storage = GetStorage(state.ComponentIdArray[i]);
                 StorageState storageState = state.StorageStates[i];
-                storage.CaptureMembership(storageState, pages);
+                storage.CaptureMembership(storageState, pages, scope);
                 storage.CapturePayload(storageState, pages);
             }
             state.Captured = true;
@@ -146,6 +170,9 @@ namespace CodexECS
                     if (Versions[id] == state.VersionsArray[id])
                         keep |= 1UL << bit;
                 }
+                // A scoped capture holds the entities in scope then: the rest are left as they are.
+                if (state.ScopeId >= 0)
+                    keep &= state.ScopeWordsArray[p];
                 _restoreKeep[p] = keep;
             }
             for (int i = 0; i < state.ComponentCount; i++)
@@ -172,6 +199,8 @@ namespace CodexECS
                 throw new ArgumentNullException(nameof(state));
             if (!state.Captured)
                 throw new EcsException("RestoreState: the state was never captured");
+            if (state.ScopeId >= 0)
+                throw new EcsException("RestoreState: a scoped capture holds part of the world; use RestoreValues");
             if (IsLocked)
                 throw new EcsException("RestoreState: the world is locked");
             FlushReactives();

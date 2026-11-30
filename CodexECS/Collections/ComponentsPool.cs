@@ -97,11 +97,24 @@ namespace CodexECS
 
         internal virtual StorageState CreateState(WorldStatePool pool, int componentId) => new StorageState();
 
-        internal void CaptureMembership(StorageState state, int pages)
+        // `scope` (or null for every entity): only the slots set in it are captured as owners.
+        internal void CaptureMembership(StorageState state, int pages, ulong[] scope = null)
         {
             state.EnsurePages(pages);
-            Array.Copy(Words, state.Words, pages);
-            state.Count = _count;
+            if (scope == null)
+            {
+                Array.Copy(Words, state.Words, pages);
+                state.Count = _count;
+                return;
+            }
+            int count = 0;
+            for (int p = 0; p < pages; p++)
+            {
+                ulong w = Words[p] & scope[p];
+                state.Words[p] = w;
+                count += Bits.PopCount(w);
+            }
+            state.Count = count;
         }
 
         // Writes the first `pages` words, clears the rest, and rebuilds the chunk summaries.
@@ -267,7 +280,8 @@ namespace CodexECS
             var typed = (StorageState<T>)state;
             for (int p = 0; p < pages; p++)
             {
-                if (Words[p] == 0)
+                // (the captured owners: the live ones, or those in a scoped capture's scope)
+                if (typed.Words[p] == 0)
                 {
                     typed.ReleasePage(p);
                     continue;

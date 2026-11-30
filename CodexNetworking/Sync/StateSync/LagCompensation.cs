@@ -54,7 +54,7 @@ namespace CodexNetworking.Sync.StateSync
         private abstract class Tracked
         {
             public int ComponentId;
-            public abstract int Rewind(EcsWorld world, WorldState from, WorldState to, float alpha, int excludeEntity);
+            public abstract int Rewind(EcsWorld world, WorldState from, WorldState to, float alpha, int excludeEntity, ulong[] scope);
             public abstract void Restore(EcsWorld world);
         }
 
@@ -71,7 +71,7 @@ namespace CodexNetworking.Sync.StateSync
 
             public Tracked() => ComponentId = ComponentMeta<T>.Id;
 
-            public override int Rewind(EcsWorld world, WorldState from, WorldState to, float alpha, int excludeEntity)
+            public override int Rewind(EcsWorld world, WorldState from, WorldState to, float alpha, int excludeEntity, ulong[] scope)
             {
                 _count = 0;
                 int pages = Math.Min(from.PageCount, world.StoragePageCount);
@@ -81,6 +81,8 @@ namespace CodexNetworking.Sync.StateSync
                 for (int page = 0; page < pages; page++)
                 {
                     ulong bits = words[page] & alive[page];
+                    if (scope != null)
+                        bits &= page < scope.Length ? scope[page] : 0UL;
                     if (bits == 0)
                         continue;
                     ReadOnlySpan<T> payload = from.Payload<T>(ComponentId, page);
@@ -145,6 +147,9 @@ namespace CodexNetworking.Sync.StateSync
 
         private Tracked[] _tracked = new Tracked[4];
         private int _trackedCount;
+        private int[] _scope = new int[2];
+        private int _scopeCount;
+        private ulong[] _scopeWords = Array.Empty<ulong>();
         private int _maxRewindTicks;
 
         /// <param name="maxRewindTicks">
@@ -196,6 +201,27 @@ namespace CodexNetworking.Sync.StateSync
         }
 
         /// <summary>
+        /// Limits rewinds to the entities that own <typeparamref name="T"/> (called again with other types: those owning
+        /// any of them). Without a scope every entity owning a tracked component is rewound, which moves rounds in flight
+        /// and vehicles too; scope it to what the hit test treats as a target (characters).
+        /// </summary>
+        public LagCompensator Scope<T>() where T : IComponent
+        {
+            if (IsRewound)
+                throw new InvalidOperationException("cannot change the scope while rewound");
+            int id = ComponentMeta<T>.Id;
+            for (int i = 0; i < _scopeCount; i++)
+            {
+                if (_scope[i] == id)
+                    return this;
+            }
+            if (_scopeCount == _scope.Length)
+                Array.Resize(ref _scope, _scope.Length * 2);
+            _scope[_scopeCount++] = id;
+            return this;
+        }
+
+        /// <summary>
         /// Writes the tracked components of every entity that already existed at
         /// <paramref name="viewTick"/> back to their values at that time. <paramref name="history"/>
         /// is the server loop's; its newest tick is the present. <paramref name="excludeEntity"/>
@@ -212,9 +238,24 @@ namespace CodexNetworking.Sync.StateSync
                 throw new InvalidOperationException("Restore must follow Rewind");
             if (!Resolve(history, viewTick, out WorldState from, out WorldState to, out float alpha, out double used))
                 return false;
+            ulong[] scope = null;
+            if (_scopeCount > 0)
+            {
+                int pages = world.StoragePageCount;
+                if (_scopeWords.Length < pages)
+                    _scopeWords = new ulong[Math.Max(pages, _scopeWords.Length * 2)];
+                Array.Clear(_scopeWords, 0, _scopeWords.Length);
+                for (int i = 0; i < _scopeCount; i++)
+                {
+                    ReadOnlySpan<ulong> live = world.LiveMembershipWords(_scope[i]);
+                    for (int p = 0; p < live.Length && p < pages; p++)
+                        _scopeWords[p] |= live[p];
+                }
+                scope = _scopeWords;
+            }
             int values = 0;
             for (int i = 0; i < _trackedCount; i++)
-                values += _tracked[i].Rewind(world, from, to, alpha, excludeEntity);
+                values += _tracked[i].Rewind(world, from, to, alpha, excludeEntity, scope);
             RewoundValues = values;
             RewoundTick = used;
             IsRewound = true;

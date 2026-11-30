@@ -53,8 +53,15 @@ namespace CodexECS
         internal StorageState[] StorageStates = Array.Empty<StorageState>();
         internal int ComponentCount;
         internal bool Captured;
+        // A scoped capture (EcsWorld.CaptureState with a scope): the scope component's membership words at capture time,
+        // and only the entities set in them hold captured components.
+        internal ulong[] ScopeWordsArray = Array.Empty<ulong>();
+        internal int ScopeId = -1;
 
         public bool IsCaptured => Captured;
+
+        /// <summary>The scope component of a scoped capture (only entities owning it were captured), or -1.</summary>
+        public int Scope => ScopeId;
 
         /// <summary>Pages the captured world had handed out; slots are PageCount × 64.</summary>
         public int PageCount => PagesUsed;

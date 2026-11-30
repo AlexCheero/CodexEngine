@@ -574,3 +574,9 @@ Fixed since:
   pooled now and handles carry a version (a kept handle reads complete after its object is reused).
   `EntityCommandBuffer` playback made a sort delegate each time (64 bytes); cached. With both, a tick of batch groups
   and command buffers allocates nothing, and an `alloc` gate needs no allowance for jobs.
+- A state-sync client's rollback history captured the predicted components of every ghost, and its values-only restore
+  put a ghost's older received values back when the snapshot being applied did not mention it. A capture can be scoped
+  to the entities owning one component (`EcsWorld.CaptureState(state, ids, scope)`, `StateHistory.Scope`): only those
+  are captured, and a restore puts back only the entities in scope then (`RestoreState` refuses a scoped state).
+- `LagCompensator` rewound every entity owning a tracked component (rounds in flight, vehicles); `Scope<T>()` limits a
+  rewind to the entities owning any of the scope's components (characters).

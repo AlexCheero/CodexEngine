@@ -97,7 +97,7 @@ namespace CodexNetworking.History
             if (_states.Length == 0)
                 return;
             int slot = tick & _mask;
-            world.CaptureState(_states[slot], _registry.ComponentIds);
+            world.CaptureState(_states[slot], _registry.ComponentIds, Scope);
             _ticks[slot] = tick;
             _used[slot] = true;
             if (!_any || tick > _newestTick)
@@ -138,11 +138,20 @@ namespace CodexNetworking.History
         /// </summary>
         public bool ValuesOnly;
 
+        /// <summary>
+        /// A component id: the snapshots hold the registry's components of the entities owning it only
+        /// (<see cref="EcsWorld.CaptureState(WorldState, ReadOnlySpan{int}, int)"/>), and a restore puts back those
+        /// entities' values only (needs <see cref="ValuesOnly"/>). -1 (the default): every entity. A predicting
+        /// client scopes its history to what it predicts, so a rollback neither costs a capture of every ghost nor puts
+        /// back older values on ghosts a snapshot did not mention. Set before the first save.
+        /// </summary>
+        public int Scope = -1;
+
         public bool TryRestore(EcsWorld world, int tick)
         {
             if (!TryGet(tick, out WorldState state))
                 return false;
-            if (ValuesOnly)
+            if (ValuesOnly || state.Scope >= 0)
                 world.RestoreValues(state);
             else
                 world.RestoreState(state);
