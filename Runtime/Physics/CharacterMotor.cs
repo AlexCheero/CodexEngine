@@ -13,7 +13,14 @@ public sealed class CharacterMotor : IDisposable
     private readonly ObjectLayerFilter layers;
     private readonly BodyFilter bodies;
     private readonly ShapeFilter shapes;
-    private readonly GroundContactListener contacts=new();
+    private readonly GroundContactListener contacts;
+    /// <summary>
+    /// Listeners of disposed motors, reused by the next motor made (any world, any thread, under the lock). A new
+    /// <see cref="ManagedCharacterContactListener"/> costs about 1.5 KB, and sometimes 6 KB more when the binding's own
+    /// bookkeeping grows, at a moment that depends on when earlier listeners were freed; reused, a body that stands up
+    /// again (a new motor) makes none in steady play.
+    /// </summary>
+    private static readonly Stack<GroundContactListener> spareContacts = new(64);
     private readonly float halfHeight,step;
     private bool disposed;
     public Collider Collider {get;}
@@ -58,6 +65,9 @@ public sealed class CharacterMotor : IDisposable
         float radius,float slopeDegrees,float step,float padding,ushort layer)
     {
         this.world=world;this.layers=layers;this.step=step;halfHeight=height*.5f;
+        lock(spareContacts) contacts=spareContacts.Count>0?spareContacts.Pop():null;
+        if(contacts==null)contacts=new();
+        else{contacts.Braking=false;contacts.MovingPush=true;}
         broad=BroadPhaseLayerFilter.Create();bodies=BodyFilter.Create();shapes=ShapeFilter.Create();
         memory=TempAllocatorImpl.Create(2*1024*1024);
         using var capsule=CollisionWorld.Capsule(height,radius);
@@ -106,7 +116,7 @@ public sealed class CharacterMotor : IDisposable
     {
         if(disposed)return;
         disposed=true;world.ForgetCharacter(Collider);
-        character.Dispose();contacts.Dispose();memory.Dispose();shapes.Dispose();bodies.Dispose();broad.Dispose();
+        character.Dispose();lock(spareContacts) spareContacts.Push(contacts);memory.Dispose();shapes.Dispose();bodies.Dispose();broad.Dispose();
     }
 }
 
