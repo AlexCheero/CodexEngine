@@ -181,7 +181,9 @@ public partial class CollisionWorld : IDisposable
     private readonly PhysicsSystem system;
     internal readonly BodyInterface Bodies;
     private readonly NarrowPhaseQuery query;
-    private readonly ConcurrentDictionary<uint,Collider> nodes = new();
+    /// <summary>The collider of each body, by the body's index (its id less the sequence number), made at the world's size:
+    /// registering and looking up never allocate (a dictionary here grew now and then, by when Jolt's ids came round).</summary>
+    private readonly ColliderTable nodes;
     private readonly Dictionary<string,CollisionNode> groups = new(StringComparer.Ordinal);
     private readonly CollisionNode scene;
     private readonly CollisionWorld previous;
@@ -204,6 +206,7 @@ public partial class CollisionWorld : IDisposable
         broad = ObjectVsBroadPhaseLayerFilterTable.Create(layers,1,pairs,64);
         limits = Limits;
         bodyRevisions = new int[limits.Bodies];
+        nodes = new ColliderTable(limits.Bodies);
         system = PhysicsSystem.Create();
         system.Init((uint)limits.Bodies,0,(uint)limits.BodyPairs,(uint)limits.ContactConstraints,layers,broad,pairs);
         Bodies = system.GetBodyInterface();
@@ -319,7 +322,7 @@ public partial class CollisionWorld : IDisposable
         disposed = true;
         while (constraints.Count > 0) constraints[^1].Dispose();
         scene.Dispose();
-        foreach (uint id in nodes.Keys) Remove(id);
+        for (int i = 0; i < nodes.Capacity; i++) if (nodes.At(i) is Collider left) Remove(left.Id);
         DisposeQuerySettings();
         ReleaseDynamics();
         system.Dispose(); ReleaseContacts(); broad.Dispose(); pairs.Dispose(); layers.Dispose();
@@ -331,3 +334,41 @@ public partial class CollisionWorld : IDisposable
     }
 }
 
+/// <summary>
+/// Colliders by Jolt body id (<see cref="CollisionWorld"/>): an array by the id's body index, each entry checked against
+/// the whole id (the sequence number in the top bits tells a reused index apart). Written on the thread that adds and
+/// removes bodies; read from the query threads (a reference read is atomic). Throws on a missing id, as a dictionary did.
+/// </summary>
+internal sealed class ColliderTable
+{
+    private const uint Index = 0x7fffff;
+    private readonly Collider[] items;
+
+    public ColliderTable(int capacity) => items = new Collider[capacity];
+
+    public int Capacity => items.Length;
+
+    public Collider At(int index) => items[index];
+
+    public Collider this[uint id]
+    {
+        get => TryGetValue(id, out var c) ? c : throw new KeyNotFoundException($"No collider for body {id:X8}.");
+        set => items[id & Index] = value;
+    }
+
+    public bool TryGetValue(uint id, out Collider collider)
+    {
+        uint i = id & Index;
+        collider = i < (uint)items.Length ? items[i] : null;
+        if (collider != null && collider.Id == id) return true;
+        collider = null;
+        return false;
+    }
+
+    public bool TryRemove(uint id, out Collider collider)
+    {
+        if (!TryGetValue(id, out collider)) return false;
+        items[id & Index] = null;
+        return true;
+    }
+}
