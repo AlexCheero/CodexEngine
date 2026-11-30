@@ -492,10 +492,18 @@ there) instead of working around it per game; a game-side stand-in is acceptable
 | `PipelineStep` drops `resimulating` | systems need the flag (10.5); a game must write its own `ISimulationStep` and a service to expose it |
 | No entity-indexed view table | every client needs 12.3 |
 | `MultipleComponents<T>` is managed | cannot be simulation state (3) |
-| A history captures its whole `SimulationRegistry` | a state-sync server needs only the replicated components plus what relevance and lag compensation read (`Position`/`Facing`); a predicting client only its predicted subset. N1/N2 build per-use filtered registries and give each `StateHistory` its own (the capture cost and memory then scale with the subset, not with every simulation component) |
+| A history captures its whole `SimulationRegistry` | a state-sync server needs only the replicated components plus what relevance and lag compensation read (`Position`/`Facing`); a predicting client only its predicted subset. N1/N2 build per-use filtered registries and give each `StateHistory` its own (the capture cost and memory then scale with the subset, not with every simulation component; GTA-Like builds them game-side, `Game/Core/Registries.cs` `Server` and `Client`, by the replication flags) |
 | Physics bodies are outside `CaptureState` | predicted entities cannot own a Jolt body unless its state is mirrored in components and pushed back after a restore |
 
 Fixed since:
+
+- `NetSerializerGenerator` threw on a component holding a game's generic buffer (`Buffer16<Trick>`: the generic name came
+  out as the CLR's) or an `[InlineArray]` (its one private field), and on a nested struct with a non-public field; a
+  quantized double went through float. Now (GTA-Like's N1) generic types are named in C#, an inline array is written
+  element by element (the field's `[Quantize]` and `[NetEntity]` apply to each), a nested struct with a non-public field
+  travels as raw bytes (a top-level component still needs public fields), and a double is quantized as a double
+  (`Quantize.DoubleToBits` / `BitsToDouble`). `Quantize.FloatToBits` subtracted the range's minimum in float before
+  widening, so on a wide range (-8192..8192 at 1/1024) a value came back up to 1.5 steps off; it works in double now.
 
 - `DynamicFlowField.StartFlee` published from `Task.Run` chunk by chunk, so what an agent read depended on thread timing
   (8.5); it also sorted its chunks unstably on distance alone, and `Sample` (like `ChunkedFlowGrid.Sample`) made a delegate

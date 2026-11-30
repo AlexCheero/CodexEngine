@@ -30,7 +30,9 @@ namespace CodexNetworking.Serialization
             uint maxInteger = MaxInteger(bits);
             if (value >= max)
                 return maxInteger;
-            double normalized = (value - min) / ((double)max - min);
+            // (in double from the start: value - min in float rounds to the float grid near the range's end, which on a
+            // wide range is coarser than the step asked for)
+            double normalized = ((double)value - min) / ((double)max - min);
             return (uint)Math.Round(normalized * maxInteger);
         }
 
@@ -41,6 +43,30 @@ namespace CodexNetworking.Serialization
             if (quantized >= maxInteger)
                 return max;
             return (float)(min + quantized / (double)maxInteger * ((double)max - min));
+        }
+
+        /// <summary>
+        /// <see cref="FloatToBits"/> for a double, without going through float on the way: a time in seconds
+        /// over a long session keeps the requested precision where its float would not.
+        /// </summary>
+        public static uint DoubleToBits(double value, double min, double max, int bits)
+        {
+            CheckBits(bits);
+            if (value <= min)
+                return 0;
+            uint maxInteger = MaxInteger(bits);
+            if (value >= max)
+                return maxInteger;
+            return (uint)Math.Round((value - min) / (max - min) * maxInteger);
+        }
+
+        public static double BitsToDouble(uint quantized, double min, double max, int bits)
+        {
+            CheckBits(bits);
+            uint maxInteger = MaxInteger(bits);
+            if (quantized >= maxInteger)
+                return max;
+            return min + quantized / (double)maxInteger * (max - min);
         }
 
         /// <summary>

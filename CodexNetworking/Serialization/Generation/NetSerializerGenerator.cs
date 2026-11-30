@@ -24,8 +24,12 @@ namespace CodexNetworking.Serialization.Generation
     /// in the delta form, <c>[Quantize]</c> floats and Fix64 values as bounded integers,
     /// <c>[NetBits]</c> and <c>[NetRange]</c> integers at their width, bools as one bit, enums as
     /// their underlying integer, <c>Entity</c> fields through the entity map, nested structs field
-    /// by field (an attribute on the outer field applies to inner fields without their own), and
-    /// anything else as raw bytes. Types and attributes are matched by name so the generator can
+    /// by field (an attribute on the outer field applies to inner fields without their own),
+    /// <c>[InlineArray]</c> structs element by element (the field's attribute applies to every
+    /// element), nested structs with a non-public field (an RNG's state) and anything else as raw
+    /// bytes. Generic nested structs (a game's <c>Buffer16&lt;Entity&gt;</c>) are named in full. A
+    /// quantized double stays a double on the way (<see cref="Quantize.DoubleToBits"/>), so a time in
+    /// seconds keeps its precision over a long session. Types and attributes are matched by name so the generator can
     /// run against a game assembly loaded in another context (the standalone tool) as well as
     /// inside the editor. Runs at build time only; the output is plain allocation-free code.
     /// </summary>
@@ -202,8 +206,11 @@ namespace CodexNetworking.Serialization.Generation
         // ---- writing -------------------------------------------------------------------------------
 
         private static void EmitWrite(StringBuilder s, FieldInfo field, string expr, Encoding encoding, int indent)
+            => EmitWriteValue(s, field.FieldType, field, expr, encoding, indent);
+
+        // `field` is null for an inline array's element.
+        private static void EmitWriteValue(StringBuilder s, Type type, FieldInfo field, string expr, Encoding encoding, int indent)
         {
-            Type type = field.FieldType;
             string pad = new string(' ', indent);
             switch (Kind(field, type))
             {
@@ -217,7 +224,7 @@ namespace CodexNetworking.Serialization.Generation
                     if (encoding.HasQuantize)
                     {
                         int bits = Quantize.BitsForPrecision(encoding.Min, encoding.Max, encoding.Precision);
-                        s.Append(pad).Append("writer.WriteBits(Quantize.FloatToBits(").Append(type == typeof(double) ? "(float)" : "").Append(expr)
+                        s.Append(pad).Append("writer.WriteBits(Quantize.").Append(type == typeof(double) ? "DoubleToBits(" : "FloatToBits(").Append(expr)
                             .Append(", ").Append(F(encoding.Min)).Append(", ").Append(F(encoding.Max)).Append(", ").Append(bits).Append("), ").Append(bits).AppendLine(");");
                     }
                     else if (type == typeof(float))
@@ -242,6 +249,16 @@ namespace CodexNetworking.Serialization.Generation
                     foreach (FieldInfo inner in Fields(type))
                         EmitWrite(s, inner, expr + "." + inner.Name, encoding.Inherit(inner), indent);
                     return;
+                case LeafKind.InlineArray:
+                {
+                    InlineArrayShape(type, out int length, out Type element);
+                    string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
+                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                    s.Append(pad).AppendLine("{");
+                    EmitWriteValue(s, element, null, expr + "[" + i + "]", encoding, indent + 4);
+                    s.Append(pad).AppendLine("}");
+                    return;
+                }
                 default:
                     s.Append(pad).Append("{ var raw = ").Append(expr).AppendLine("; writer.WriteBytes(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref raw, 1))); }");
                     return;
@@ -301,8 +318,11 @@ namespace CodexNetworking.Serialization.Generation
         }
 
         private static void EmitReadField(StringBuilder s, FieldInfo field, string target, Encoding encoding, int indent, string local)
+            => EmitReadValue(s, field.FieldType, field, target, encoding, indent, local);
+
+        // `field` is null for an inline array's element.
+        private static void EmitReadValue(StringBuilder s, Type type, FieldInfo field, string target, Encoding encoding, int indent, string local)
         {
-            Type type = field.FieldType;
             string pad = new string(' ', indent);
             switch (Kind(field, type))
             {
@@ -317,7 +337,7 @@ namespace CodexNetworking.Serialization.Generation
                     {
                         int bits = Quantize.BitsForPrecision(encoding.Min, encoding.Max, encoding.Precision);
                         s.Append(pad).Append("if (!reader.ReadBits(").Append(bits).Append(", out uint ").Append(local).Append(")) return false; ").Append(target)
-                            .Append(" = Quantize.BitsToFloat(").Append(local).Append(", ").Append(F(encoding.Min)).Append(", ").Append(F(encoding.Max)).Append(", ").Append(bits).AppendLine(");");
+                            .Append(" = Quantize.").Append(type == typeof(double) ? "BitsToDouble(" : "BitsToFloat(").Append(local).Append(", ").Append(F(encoding.Min)).Append(", ").Append(F(encoding.Max)).Append(", ").Append(bits).AppendLine(");");
                     }
                     else if (type == typeof(float))
                         s.Append(pad).Append("if (!reader.ReadInt32(out int ").Append(local).Append(")) return false; ").Append(target).Append(" = BitConverter.Int32BitsToSingle(").Append(local).AppendLine(");");
@@ -340,6 +360,16 @@ namespace CodexNetworking.Serialization.Generation
                 case LeafKind.Struct:
                     EmitReadStruct(s, type, target, encoding, indent, false);
                     return;
+                case LeafKind.InlineArray:
+                {
+                    InlineArrayShape(type, out int length, out Type element);
+                    string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
+                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                    s.Append(pad).AppendLine("{");
+                    EmitReadValue(s, element, null, target + "[" + i + "]", encoding, indent + 4, local + "_e");
+                    s.Append(pad).AppendLine("}");
+                    return;
+                }
                 default:
                     s.Append(pad).Append("{ ").Append(CSharpName(type)).Append(" raw = default; if (!reader.ReadBytes(MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref raw, 1)))) return false; ").Append(target).AppendLine(" = raw; }");
                     return;
@@ -405,7 +435,7 @@ namespace CodexNetworking.Serialization.Generation
                     }
                     s.Append(')');
                     return;
-                default:
+                default: // raw bytes and inline arrays
                     s.Append("!RawEquals(").Append(a).Append(", ").Append(b).Append(')');
                     return;
             }
@@ -421,7 +451,35 @@ namespace CodexNetworking.Serialization.Generation
             Fix64,
             Entity,
             Struct,
+            InlineArray,
             Raw,
+        }
+
+        private const string InlineArrayAttributeName = "System.Runtime.CompilerServices.InlineArrayAttribute";
+
+        /// <summary>Length and element type of an <c>[InlineArray]</c> struct.</summary>
+        private static void InlineArrayShape(Type type, out int length, out Type element)
+        {
+            length = 0;
+            foreach (CustomAttributeData attribute in type.CustomAttributes)
+            {
+                if (attribute.AttributeType.FullName == InlineArrayAttributeName)
+                    length = Convert.ToInt32(attribute.ConstructorArguments[0].Value, CultureInfo.InvariantCulture);
+            }
+            FieldInfo[] fields = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (length <= 0 || fields.Length != 1)
+                throw new InvalidOperationException(type.FullName + " is not an inline array of one element field");
+            element = fields[0].FieldType;
+        }
+
+        private static bool AllFieldsPublic(Type type)
+        {
+            foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+            {
+                if (!field.IsPublic)
+                    return false;
+            }
+            return true;
         }
 
         private static LeafKind Kind(FieldInfo field, Type type)
@@ -442,6 +500,10 @@ namespace CodexNetworking.Serialization.Generation
             if (field != null && HasAttribute(field, "System.Runtime.CompilerServices.FixedBufferAttribute"))
                 return LeafKind.Raw;
             if (type.IsNestedPrivate || type.IsNestedAssembly || type.IsNotPublic)
+                return LeafKind.Raw;
+            if (HasAttribute(type, InlineArrayAttributeName))
+                return LeafKind.InlineArray;
+            if (!AllFieldsPublic(type))
                 return LeafKind.Raw;
             return LeafKind.Struct;
         }
@@ -549,6 +611,22 @@ namespace CodexNetworking.Serialization.Generation
             if (type == typeof(double)) return "double";
             if (type.IsPointer)
                 return CSharpName(type.GetElementType()) + "*";
+            if (type.IsGenericType)
+            {
+                Type definition = type.GetGenericTypeDefinition();
+                string name = definition.FullName ?? definition.Name;
+                int tick = name.IndexOf('`');
+                if (tick >= 0)
+                    name = name.Substring(0, tick);
+                var arguments = new StringBuilder();
+                foreach (Type argument in type.GetGenericArguments())
+                {
+                    if (arguments.Length > 0)
+                        arguments.Append(", ");
+                    arguments.Append(CSharpName(argument));
+                }
+                return "global::" + name.Replace('+', '.') + "<" + arguments + ">";
+            }
             return "global::" + (type.FullName ?? type.Name).Replace('+', '.');
         }
 
