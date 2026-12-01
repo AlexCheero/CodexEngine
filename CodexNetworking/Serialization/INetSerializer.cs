@@ -55,6 +55,18 @@ namespace CodexNetworking.Serialization
     }
 
     /// <summary>
+    /// A serializer whose component has fields only the ghost's owner or controller is sent (<see cref="NetOwnerAttribute"/>,
+    /// <see cref="QuantizeForOthersAttribute"/>): <see cref="INetSerializer{T}.WriteDelta"/> is the owner's form, these the
+    /// form every other client gets. A snapshot says per ghost which form it carries.
+    /// </summary>
+    public interface INetSerializerForms<T> where T : unmanaged
+    {
+        void WriteDeltaOthers(ref BitWriter writer, in T baseline, in T value, INetEntityMap entities);
+
+        bool ReadDeltaOthers(ref BitReader reader, in T baseline, out T value, INetEntityMap entities);
+    }
+
+    /// <summary>
     /// The serializer a component type uses. Defaults to <see cref="BlitSerializer{T}"/>; a game
     /// assigns a hand-written or generated serializer at startup for components that need
     /// quantization or entity translation. Static per type, so lookups cost nothing.

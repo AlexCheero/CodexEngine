@@ -543,6 +543,14 @@ Fixed since:
   (derived or unneeded on a receiver) and fields named `Pad` / `Pad` and digits, and a `[NetCount("Count")]` inline
   array sends its count first and only its used elements (in a delta an element the baseline did not use always goes).
   GTA-Like's full car ghost: about 580 bytes.
+- Every client got a ghost's predicted state exact though only its owner predicts it. Now a serializer has an owner's and
+  an others' form (`[NetOwner]` fields only to the owner, `[QuantizeForOthers]` exact to it and quantized to the rest;
+  `INetSerializerForms`; one bit per ghost says which, a ghost that changed hands since its baseline goes in full), and
+  `NetworkController` makes a client the owner of a ghost it predicts without owning it (a driven vehicle). Deltas got
+  smaller everywhere: a quantized value goes as its change from the baseline as the client holds it
+  (`BitWriter.WriteRelative`), integers as few bits as they need (`WriteVar`, `GeneratorOptions.VarInts`), a double that
+  is a whole number of ticks as that number (`WriteTickTime`, `GeneratorOptions.TickSeconds`). GTA-Like's busy scene sends
+  half again as many ghosts a tick in the same bandwidth.
 - `NetSerializerGenerator` threw on a component holding a game's generic buffer (`Buffer16<Trick>`: the generic name came
   out as the CLR's) or an `[InlineArray]` (its one private field), and on a nested struct with a non-public field; a
   quantized double went through float. Now (GTA-Like's N1) generic types are named in C#, an inline array is written

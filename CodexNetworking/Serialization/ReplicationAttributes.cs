@@ -86,6 +86,37 @@ namespace CodexNetworking.Serialization
     }
 
     /// <summary>
+    /// A field sent only to the client that owns or controls the ghost (<see cref="Sync.StateSync.NetworkOwner"/>,
+    /// <see cref="Sync.StateSync.NetworkController"/>): state only a predictor reads (a command's history, a drivetrain's
+    /// internals). Every other client is sent the component without it (the serializer's others form,
+    /// <see cref="INetSerializerForms{T}"/>): it arrives as zero, or keeps the baseline's in a delta.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+    public sealed class NetOwnerAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// A float or double sent exact to the ghost's owner or controller (it predicts with it) and quantized like
+    /// <see cref="QuantizeAttribute"/> to every other client (they only draw it). A <see cref="QuantizeAttribute"/> on the
+    /// same field still applies to the owner.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+    public sealed class QuantizeForOthersAttribute : Attribute
+    {
+        public float Min { get; }
+        public float Max { get; }
+        public float Precision { get; }
+
+        public QuantizeForOthersAttribute(float min, float max, float precision)
+        {
+            Min = min;
+            Max = max;
+            Precision = precision;
+        }
+    }
+
+    /// <summary>
     /// An inline array of which only the first <c>Count</c> elements are used, <c>Count</c> being the integer field of the
     /// same struct named here (give it a <see cref="NetRangeAttribute"/> of 0..length). The count is sent before the array
     /// and only that many elements after it; the rest arrive as they were (zero in a full value). In a delta an element

@@ -20,10 +20,11 @@ namespace CodexNetworking.Sync.StateSync
     {
         /// <summary>Writes the full value of the component at a slot of a captured state (as a delta against the zero
         /// value, so what is still zero costs a change bit).</summary>
-        public delegate void FullWriter(ref BitWriter writer, WorldState state, int slot, INetEntityMap map);
+        public delegate void FullWriter(ref BitWriter writer, WorldState state, int slot, bool owner, INetEntityMap map);
 
-        /// <summary>Writes the value at a slot of <paramref name="current"/> as a delta against a slot of <paramref name="baseline"/>; returns false when unchanged (nothing written).</summary>
-        public delegate bool DeltaWriter(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, INetEntityMap map);
+        /// <summary>Writes the value at a slot of <paramref name="current"/> as a delta against a slot of <paramref name="baseline"/>; returns false when unchanged (nothing written).
+        /// <paramref name="owner"/>: the owner's form (every field, exact), else the others' (<see cref="INetSerializerForms{T}"/>).</summary>
+        public delegate bool DeltaWriter(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, bool owner, INetEntityMap map);
 
         /// <summary>
         /// Reads a component value for a ghost: full, or delta against the value this client
@@ -33,7 +34,7 @@ namespace CodexNetworking.Sync.StateSync
         /// Returns false when the stream is malformed or the baseline is missing (the value is then
         /// parsed but neither stored nor applied).
         /// </summary>
-        public delegate bool Applier(ref BitReader reader, EcsWorld world, int entityId, uint netId, int tick, bool isDelta, int baselineTick, bool apply, INetEntityMap map, object store);
+        public delegate bool Applier(ref BitReader reader, EcsWorld world, int entityId, uint netId, int tick, bool isDelta, int baselineTick, bool apply, bool owner, INetEntityMap map, object store);
 
         /// <summary>Removes the component from an entity if present.</summary>
         public delegate void Remover(EcsWorld world, int entityId);
@@ -318,7 +319,7 @@ namespace CodexNetworking.Sync.StateSync
 
             public static object CreateStore() => new ReceivedStore<T>();
 
-            public static void WriteFull(ref BitWriter writer, WorldState state, int slot, INetEntityMap map)
+            public static void WriteFull(ref BitWriter writer, WorldState state, int slot, bool owner, INetEntityMap map)
             {
                 if (IsTag)
                 {
@@ -328,10 +329,28 @@ namespace CodexNetworking.Sync.StateSync
                 // A full value goes as a delta against the zero value: a field, an element or a part left at zero (the
                 // unused slots of a fixed array, a damage record never struck) costs its change bit only.
                 ReadOnlySpan<T> page = state.Payload<T>(ComponentId, slot >> 6);
-                NetSerializer<T>.Instance.WriteDelta(ref writer, default, page[slot & 63], map);
+                WriteForm(ref writer, default, page[slot & 63], owner, map);
             }
 
-            public static bool WriteDelta(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, INetEntityMap map)
+            // The owner's form, or the others' where the serializer has one.
+            private static void WriteForm(ref BitWriter writer, in T baseline, in T value, bool owner, INetEntityMap map)
+            {
+                INetSerializer<T> serializer = NetSerializer<T>.Instance;
+                if (!owner && serializer is INetSerializerForms<T> forms)
+                    forms.WriteDeltaOthers(ref writer, baseline, value, map);
+                else
+                    serializer.WriteDelta(ref writer, baseline, value, map);
+            }
+
+            private static bool ReadForm(ref BitReader reader, in T baseline, out T value, bool owner, INetEntityMap map)
+            {
+                INetSerializer<T> serializer = NetSerializer<T>.Instance;
+                if (!owner && serializer is INetSerializerForms<T> forms)
+                    return forms.ReadDeltaOthers(ref reader, baseline, out value, map);
+                return serializer.ReadDelta(ref reader, baseline, out value, map);
+            }
+
+            public static bool WriteDelta(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, bool owner, INetEntityMap map)
             {
                 if (IsTag)
                     return false;
@@ -339,11 +358,11 @@ namespace CodexNetworking.Sync.StateSync
                 T after = current.Payload<T>(ComponentId, slot >> 6)[slot & 63];
                 if (SameBytes(before, after))
                     return false;
-                NetSerializer<T>.Instance.WriteDelta(ref writer, before, after, map);
+                WriteForm(ref writer, before, after, owner, map);
                 return true;
             }
 
-            public static bool Apply(ref BitReader reader, EcsWorld world, int entityId, uint netId, int tick, bool isDelta, int baselineTick, bool apply, INetEntityMap map, object store)
+            public static bool Apply(ref BitReader reader, EcsWorld world, int entityId, uint netId, int tick, bool isDelta, int baselineTick, bool apply, bool owner, INetEntityMap map, object store)
             {
                 var received = (ReceivedStore<T>)store;
                 T value;
@@ -351,11 +370,11 @@ namespace CodexNetworking.Sync.StateSync
                 if (isDelta)
                 {
                     bool haveBaseline = received.TryGet(netId, baselineTick, out T baseline);
-                    if (!NetSerializer<T>.Instance.ReadDelta(ref reader, baseline, out value, map))
+                    if (!ReadForm(ref reader, baseline, out value, owner, map))
                         return false;
                     usable = haveBaseline;
                 }
-                else if (!NetSerializer<T>.Instance.ReadDelta(ref reader, default, out value, map))
+                else if (!ReadForm(ref reader, default, out value, owner, map))
                 {
                     return false;
                 }

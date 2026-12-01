@@ -133,6 +133,9 @@ namespace CodexNetworking.Sync.StateSync
                         return false;
                     baselineTick = header.Tick - (int)age;
                 }
+                // Which form the values come in: the owner's (this client owns or controls the ghost) or the others'.
+                if (!reader.ReadBool(out bool owner))
+                    return false;
                 // The component mask, or (against a baseline) one bit saying it is the baseline's: what was received for that tick.
                 bool sameMask = false;
                 if (kind == 2 && !reader.ReadBool(out sameMask))
@@ -189,7 +192,7 @@ namespace CodexNetworking.Sync.StateSync
                             NoteMissing(netId, header.Tick, baselineTick, known, apply);
                         continue;
                     }
-                    if (!_registry.ApplierAt(i)(ref reader, world, entityId, netId, header.Tick, isDelta, baselineTick, apply, map, store))
+                    if (!_registry.ApplierAt(i)(ref reader, world, entityId, netId, header.Tick, isDelta, baselineTick, apply, owner, map, store))
                     {
                         if (reader.Overflowed)
                             return false;

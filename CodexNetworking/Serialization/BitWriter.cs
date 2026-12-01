@@ -106,6 +106,65 @@ namespace CodexNetworking.Serialization
             return bits == 0 || WriteBits((uint)(value - min), bits);
         }
 
+        /// <summary>An integer as zigzag (small magnitudes of either sign small): 0, -1, 1, -2 ... to 0, 1, 2, 3 ...</summary>
+        public static uint ZigZag(int value) => (uint)((value << 1) ^ (value >> 31));
+
+        /// <summary>
+        /// An unsigned integer in as few bits as its size needs: a unary prefix, then 4, 8 or 16 bits, or all
+        /// <paramref name="naturalBits"/> (a bucket at least as wide as that is skipped). Small counts, revisions and
+        /// tick stamps cost 5 to 18 bits instead of 32. Read with <see cref="BitReader.ReadVar"/> and the same width.
+        /// </summary>
+        public bool WriteVar(uint value, int naturalBits)
+        {
+            if (naturalBits > 4 && value < 1u << 4)
+                return WriteBool(false) && WriteBits(value, 4);
+            if (naturalBits > 4)
+                WriteBool(true);
+            if (naturalBits > 8 && value < 1u << 8)
+                return WriteBool(false) && WriteBits(value, 8);
+            if (naturalBits > 8)
+                WriteBool(true);
+            if (naturalBits > 16 && value < 1u << 16)
+                return WriteBool(false) && WriteBits(value, 16);
+            if (naturalBits > 16)
+                WriteBool(true);
+            return WriteBits(value, naturalBits);
+        }
+
+        /// <summary>
+        /// A quantized value of <paramref name="bits"/> bits as its change from <paramref name="before"/> (the value the
+        /// receiver holds), when that is smaller: a unary prefix, then the zigzag change in 6, 12 or 18 bits, or the value
+        /// itself. A walker's position a few ticks on costs about 14 bits an axis instead of 24. Values of 8 bits or fewer
+        /// go as they are. Read with <see cref="BitReader.ReadRelative"/> and the same <paramref name="before"/>.
+        /// </summary>
+        public bool WriteRelative(uint now, uint before, int bits)
+        {
+            if (bits <= 8)
+                return WriteBits(now, bits);
+            long change = (long)now - before;
+            ulong zig = (ulong)((change << 1) ^ (change >> 63));
+            for (int width = 6; width < bits && width <= 18; width += 6)
+            {
+                if (zig < 1UL << width)
+                    return WriteBool(false) && WriteBits((uint)zig, width);
+                WriteBool(true);
+            }
+            return WriteBits(now, bits);
+        }
+
+        /// <summary>
+        /// A double that is a whole number of <paramref name="step"/>s (a time made as <c>tick * step</c>) as that number,
+        /// zigzag and <see cref="WriteVar"/>: about 20 bits for a time in a long session instead of 64; anything else in
+        /// full after a 0 bit. Read with <see cref="BitReader.ReadTickTime"/> and the same step; comes back bit for bit.
+        /// </summary>
+        public bool WriteTickTime(double value, double step)
+        {
+            double k = Math.Round(value / step);
+            if (Math.Abs(k) < 1 << 30 && BitConverter.DoubleToInt64Bits((int)k * step) == BitConverter.DoubleToInt64Bits(value))
+                return WriteBool(true) && WriteVar(ZigZag((int)k), 32);
+            return WriteBool(false) && WriteInt64(BitConverter.DoubleToInt64Bits(value));
+        }
+
         /// <summary>Pads with zero bits up to the next byte boundary.</summary>
         public bool Align()
         {

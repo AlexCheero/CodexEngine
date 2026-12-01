@@ -145,6 +145,66 @@ namespace CodexNetworking.Serialization
             return true;
         }
 
+        /// <summary>The inverse of <see cref="BitWriter.ZigZag"/>.</summary>
+        public static int UnZigZag(uint value) => (int)(value >> 1) ^ -(int)(value & 1);
+
+        /// <summary>Reads an integer written with <see cref="BitWriter.WriteVar"/> for the same width.</summary>
+        public bool ReadVar(int naturalBits, out uint value)
+        {
+            value = 0;
+            bool more;
+            if (naturalBits > 4)
+            {
+                if (!ReadBool(out more)) return false;
+                if (!more) return ReadBits(4, out value);
+            }
+            if (naturalBits > 8)
+            {
+                if (!ReadBool(out more)) return false;
+                if (!more) return ReadBits(8, out value);
+            }
+            if (naturalBits > 16)
+            {
+                if (!ReadBool(out more)) return false;
+                if (!more) return ReadBits(16, out value);
+            }
+            return ReadBits(naturalBits, out value);
+        }
+
+        /// <summary>Reads a value written with <see cref="BitWriter.WriteRelative"/> against the same <paramref name="before"/>.</summary>
+        public bool ReadRelative(uint before, int bits, out uint value)
+        {
+            if (bits <= 8)
+                return ReadBits(bits, out value);
+            value = 0;
+            for (int width = 6; width < bits && width <= 18; width += 6)
+            {
+                if (!ReadBool(out bool more)) return false;
+                if (more) continue;
+                if (!ReadBits(width, out uint zig)) return false;
+                long change = (long)(zig >> 1) ^ -(long)(zig & 1);
+                value = (uint)(before + change);
+                return true;
+            }
+            return ReadBits(bits, out value);
+        }
+
+        /// <summary>Reads a double written with <see cref="BitWriter.WriteTickTime"/> for the same step.</summary>
+        public bool ReadTickTime(double step, out double value)
+        {
+            value = 0;
+            if (!ReadBool(out bool ticks)) return false;
+            if (ticks)
+            {
+                if (!ReadVar(32, out uint zig)) return false;
+                value = UnZigZag(zig) * step;
+                return true;
+            }
+            if (!ReadInt64(out long raw)) return false;
+            value = BitConverter.Int64BitsToDouble(raw);
+            return true;
+        }
+
         /// <summary>Skips padding up to the next byte boundary. False when the padding bits are not zero or missing.</summary>
         public bool Align()
         {

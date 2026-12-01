@@ -179,6 +179,7 @@ namespace CodexNetworking.Sync.StateSync
         private readonly PriorityAccumulator _priority;
         private readonly int _networkIdComponent;
         private readonly int _ownerComponent;
+        private readonly int _controllerComponent;
         private int[] _slotByNetId = Array.Empty<int>();
         private int[] _slotStamp = Array.Empty<int>();
         private uint _maxNetId;
@@ -247,6 +248,7 @@ namespace CodexNetworking.Sync.StateSync
             _priority = new PriorityAccumulator(maxClients);
             _networkIdComponent = ComponentMeta<NetworkId>.Id;
             _ownerComponent = simulation.Contains(ComponentMeta<NetworkOwner>.Id) ? ComponentMeta<NetworkOwner>.Id : -1;
+            _controllerComponent = simulation.Contains(ComponentMeta<NetworkController>.Id) ? ComponentMeta<NetworkController>.Id : -1;
             _entities = new StateEntityMap(this);
         }
 
@@ -443,9 +445,8 @@ namespace CodexNetworking.Sync.StateSync
             {
                 uint netId = cs.Candidates[c].NetId;
                 int slot = _slotByNetId[netId];
-                int owner = OwnerOf(slot);
                 int before = writer.BitsWritten;
-                bool fits = WriteGhost(ref writer, cs, netId, slot, owner == client, history, map, out int form) && !writer.Overflowed;
+                bool fits = WriteGhost(ref writer, cs, client, netId, slot, OwnedBy(_state, slot, client), history, map, out int form) && !writer.Overflowed;
                 bool refresh = cs.Candidates[c].Priority >= refreshFloor;
                 if (fits && writer.BitsWritten > budgetBits && (ghosts > 0 || refresh))
                     fits = false; // over the soft budget: only the first ghost that is not a refresh may be
@@ -573,7 +574,7 @@ namespace CodexNetworking.Sync.StateSync
             return netId < cs.LastAcked.Length ? cs.LastAcked[netId] : -1;
         }
 
-        private bool WriteGhost(ref BitWriter writer, ClientState cs, uint netId, int slot, bool isOwner, StateHistory history, INetEntityMap map, out int written)
+        private bool WriteGhost(ref BitWriter writer, ClientState cs, int client, uint netId, int slot, bool isOwner, StateHistory history, INetEntityMap map, out int written)
         {
             written = 0;
             int baselineTick = cs.LastAcked[netId];
@@ -595,11 +596,16 @@ namespace CodexNetworking.Sync.StateSync
             {
                 baseline = null;
             }
+            // The client holds the baseline in the form it was sent then (the owner's or the others'): when the ghost has
+            // changed hands since, its values no longer line up with this form's, so the ghost goes in full.
+            if (baseline != null && OwnedBy(baseline, baselineSlot, client) != isOwner)
+                baseline = null;
 
             writer.WriteBits(netId, _idBits);
             writer.WriteBits(baseline == null ? 1u : 2u, 2);
             if (baseline != null)
                 writer.WriteBits((uint)(_tick - baselineTick), BaselineAgeBits);
+            writer.WriteBool(isOwner);
             if (writer.Overflowed)
                 return false;
 
@@ -634,7 +640,7 @@ namespace CodexNetworking.Sync.StateSync
                 {
                     int changedPosition = writer.BitsWritten;
                     writer.WriteBool(true);
-                    if (!_registry.DeltaWriterAt(i)(ref writer, baseline, baselineSlot, _state, slot, map))
+                    if (!_registry.DeltaWriterAt(i)(ref writer, baseline, baselineSlot, _state, slot, isOwner, map))
                     {
                         // Unchanged: patch the bit without touching the overflow flag.
                         writer.Seek(changedPosition);
@@ -643,7 +649,7 @@ namespace CodexNetworking.Sync.StateSync
                 }
                 else
                 {
-                    _registry.FullWriterAt(i)(ref writer, _state, slot, map);
+                    _registry.FullWriterAt(i)(ref writer, _state, slot, isOwner, map);
                 }
                 if (writer.Overflowed)
                     return false;
@@ -699,13 +705,15 @@ namespace CodexNetworking.Sync.StateSync
             }
         }
 
-        private int OwnerOf(int slot)
+        // The client owns the ghost at the slot of a captured state (NetworkOwner) or controls it (NetworkController).
+        private bool OwnedBy(WorldState state, int slot, int client)
         {
-            if (_ownerComponent < 0)
-                return -1;
-            if ((_state.MembershipWords(_ownerComponent)[slot >> 6] & (1UL << (slot & 63))) == 0)
-                return -1;
-            return _state.Payload<NetworkOwner>(_ownerComponent, slot >> 6)[slot & 63].Client;
+            ulong bit = 1UL << (slot & 63);
+            if (_ownerComponent >= 0 && (state.MembershipWords(_ownerComponent)[slot >> 6] & bit) != 0 &&
+                state.Payload<NetworkOwner>(_ownerComponent, slot >> 6)[slot & 63].Client == client)
+                return true;
+            return _controllerComponent >= 0 && (state.MembershipWords(_controllerComponent)[slot >> 6] & bit) != 0 &&
+                   state.Payload<NetworkController>(_controllerComponent, slot >> 6)[slot & 63].Client == client;
         }
 
         private static void Stage(ClientState cs, uint id)
