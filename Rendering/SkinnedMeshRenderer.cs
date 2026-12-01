@@ -32,6 +32,10 @@ public sealed class SkinnedMeshRenderer : IDisposable
         internal readonly Texture2D Map;
         internal readonly StaticMeshRenderer.MapSlot Normal, Mask, Glow;
         internal readonly Vector4 Tint;
+        /// <summary>Multiplies the part's authored tint when drawn (a game recolouring clothes); white leaves it as authored.</summary>
+        public Vector4 TintScale = Vector4.One;
+        /// <summary>The authored tint (the texture's multiplier).</summary>
+        public Vector4 BaseTint => Tint;
         internal readonly Vector4 Factors;
         internal readonly Vector3 Emission;
         internal readonly float Cutoff;
@@ -240,7 +244,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         glowParameter?.SetValue(part.Glow.Current);
         factorsParameter?.SetValue(part.Factors);
         emissionParameter?.SetValue(part.Emission);
-        tintParameter.SetValue(part.Tint);
+        tintParameter.SetValue(part.Tint * part.TintScale);
         cutoffParameter.SetValue(part.Cutoff);
         gpu.SetVertexBuffer(part.Vertices);
         gpu.Indices = part.Indices;
