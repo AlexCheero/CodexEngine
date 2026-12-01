@@ -26,6 +26,8 @@ namespace CodexNetworking.Sync.StateSync
         public const byte Primary = 0;
         /// <summary>Reliable channel blob (events).</summary>
         public const byte Reliable = 1;
+        /// <summary>Reliable channel blob of the application's messages (either way).</summary>
+        public const byte Message = 2;
     }
 
     /// <summary>
@@ -52,6 +54,7 @@ namespace CodexNetworking.Sync.StateSync
         private readonly StateSyncConfig _config;
         private readonly InputBuffer<TInput>[] _inputs;
         private readonly ReliableChannel[] _events;
+        private readonly ReliableChannel[] _messages;
         private readonly bool[] _connected;
         private readonly TInput[] _frame;
         private readonly sbyte[] _lead;
@@ -106,10 +109,12 @@ namespace CodexNetworking.Sync.StateSync
             _writer = new SnapshotWriter(replication, simulation, netConfig.MaxClients, netConfig.AckBufferSize);
             _inputs = new InputBuffer<TInput>[netConfig.MaxClients];
             _events = new ReliableChannel[netConfig.MaxClients];
+            _messages = new ReliableChannel[netConfig.MaxClients];
             for (int i = 0; i < _inputs.Length; i++)
             {
                 _inputs[i] = new InputBuffer<TInput>(config.InputBufferCapacity);
                 _events[i] = new ReliableChannel(config.EventChannel);
+                _messages[i] = new ReliableChannel(config.MessageChannel);
             }
             _connected = new bool[netConfig.MaxClients];
             _frame = new TInput[netConfig.MaxClients];
@@ -170,6 +175,39 @@ namespace CodexNetworking.Sync.StateSync
             else if (_loop.History.TryGet(_loop.Tick, out WorldState state))
                 _writer.BeginTick(state, _loop.Tick); // events need the tick index even without a snapshot
             SendEvents();
+            SendMessages();
+        }
+
+        /// <summary>Queues an application message to <paramref name="client"/>, sent reliably and in order after the next
+        /// <see cref="Step"/>. False when the client is not connected, the message is empty or too large
+        /// (<see cref="StateSyncConfig.MessageChannel"/>), or too many are still unacknowledged.</summary>
+        public bool TrySendMessage(int client, ReadOnlySpan<byte> message) =>
+            IsClientConnected(client) && _messages[client].TrySend(message);
+
+        /// <summary>The next application message from <paramref name="client"/> in the order it sent them, or false. The
+        /// span stays valid until the next call or the next <see cref="Update"/>.</summary>
+        public bool TryReceiveMessage(int client, out ReadOnlySpan<byte> message)
+        {
+            message = default;
+            return IsClientConnected(client) && _messages[client].TryDequeue(out message);
+        }
+
+        private void SendMessages()
+        {
+            double now = _host.Now;
+            for (int client = 0; client < _connected.Length; client++)
+            {
+                if (!_connected[client])
+                    continue;
+                ReliableChannel channel = _messages[client];
+                if (!channel.TryWritePacket(new Span<byte>(_scratch, 1, _scratch.Length - 1), now, _host.GetStats(client).SmoothedRtt, out int written))
+                    continue;
+                _scratch[0] = StateSyncPacket.Message;
+                if (_host.TrySend(client, new ReadOnlySpan<byte>(_scratch, 0, written + 1), out ushort sequence))
+                    channel.PacketSent(sequence);
+                else
+                    channel.PacketDropped();
+            }
         }
 
         private void SendSnapshots()
@@ -279,6 +317,7 @@ namespace CodexNetworking.Sync.StateSync
             _connected[connection] = true;
             _inputs[connection].Clear();
             _events[connection].Reset();
+            _messages[connection].Reset();
             _writer.ResetClient(connection);
             ClientConnected?.Invoke(connection);
         }
@@ -291,6 +330,11 @@ namespace CodexNetworking.Sync.StateSync
 
         public override void OnPacket(int connection, ushort sequence, ReadOnlySpan<byte> payload)
         {
+            if (payload.Length >= 1 && payload[0] == StateSyncPacket.Message)
+            {
+                _messages[connection].OnPacket(payload.Slice(1));
+                return;
+            }
             if (payload.Length < 1 || payload[0] != StateSyncPacket.Primary)
                 return;
             // Input packet: newest tick, count, then the inputs oldest first.
@@ -300,11 +344,17 @@ namespace CodexNetworking.Sync.StateSync
             int count = (int)rawCount;
             if (count < 1 || count > 64)
                 return;
+            // (the oldest in full, each later one a delta from the one before it)
             INetSerializer<TInput> serializer = NetSerializer<TInput>.Instance;
             InputBuffer<TInput> buffer = _inputs[connection];
+            TInput input = default;
             for (int t = newest - count + 1; t <= newest; t++)
             {
-                if (!serializer.Read(ref reader, out TInput input, IdentityEntityMap.Instance))
+                TInput previous = input;
+                bool read = t == newest - count + 1
+                    ? serializer.Read(ref reader, out input, IdentityEntityMap.Instance)
+                    : serializer.ReadDelta(ref reader, previous, out input, IdentityEntityMap.Instance);
+                if (!read)
                     return;
                 if (t >= 0)
                     buffer.Set(t, input, true);
@@ -315,12 +365,14 @@ namespace CodexNetworking.Sync.StateSync
         {
             _writer.OnPacketAcked(connection, sequence);
             _events[connection].OnPacketAcked(sequence);
+            _messages[connection].OnPacketAcked(sequence);
         }
 
         public override void OnPacketLost(int connection, ushort sequence)
         {
             _writer.OnPacketLost(connection, sequence);
             _events[connection].OnPacketLost(sequence);
+            _messages[connection].OnPacketLost(sequence);
         }
 
         /// <summary>A released ghost id may be handed out again: every connected client has forgotten it (<see cref="SnapshotWriter.HasForgotten"/>).</summary>

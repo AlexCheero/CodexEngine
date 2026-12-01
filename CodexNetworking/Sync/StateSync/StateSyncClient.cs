@@ -55,6 +55,7 @@ namespace CodexNetworking.Sync.StateSync
         private readonly StateSyncConfig _config;
         private readonly InputBuffer<TInput> _inputs;
         private readonly ReliableChannel _events;
+        private readonly ReliableChannel _messages;
         private readonly byte[] _scratch;
         private readonly byte[] _pendingSnapshot;
         private readonly Action _applyPending;
@@ -79,6 +80,7 @@ namespace CodexNetworking.Sync.StateSync
             _reader = new SnapshotReader(replication);
             _inputs = new InputBuffer<TInput>(config.InputBufferCapacity);
             _events = new ReliableChannel(config.EventChannel);
+            _messages = new ReliableChannel(config.MessageChannel);
             _scratch = new byte[netConfig.MaxPayloadSize];
             _pendingSnapshot = new byte[netConfig.MaxMessageSize];
             _applyPending = ApplyPendingSnapshot;
@@ -162,15 +164,48 @@ namespace CodexNetworking.Sync.StateSync
             var writer = new BitWriter(new Span<byte>(_scratch, 1, _scratch.Length - 1));
             writer.WriteInt32(newest);
             writer.WriteBits((uint)count, 7);
+            // The oldest input in full, each later one as a delta from the one before it (the fields a tick changed).
             INetSerializer<TInput> serializer = NetSerializer<TInput>.Instance;
+            TInput previous = default;
             for (int t = newest - count + 1; t <= newest; t++)
             {
                 _inputs.TryGet(t, out TInput input, out _);
-                serializer.Write(ref writer, input, IdentityEntityMap.Instance);
+                if (t == newest - count + 1)
+                    serializer.Write(ref writer, input, IdentityEntityMap.Instance);
+                else
+                    serializer.WriteDelta(ref writer, previous, input, IdentityEntityMap.Instance);
+                previous = input;
             }
             if (!writer.Overflowed)
                 _client.TrySend(new ReadOnlySpan<byte>(_scratch, 0, writer.Flush() + 1), out _);
         }
+
+        /// <summary>Queues an application message to the server, sent reliably and in order by the next
+        /// <see cref="SendMessages"/>. False before the connection is up, when the message is empty or too large
+        /// (<see cref="StateSyncConfig.MessageChannel"/>), or when too many are still unacknowledged.</summary>
+        public bool TrySendMessage(ReadOnlySpan<byte> message) => _client.IsConnected && _messages.TrySend(message);
+
+        /// <summary>The next application message from the server in the order it sent them, or false. The span stays valid
+        /// until the next call or the next <see cref="Update"/>.</summary>
+        public bool TryReceiveMessage(out ReadOnlySpan<byte> message) => _messages.TryDequeue(out message);
+
+        /// <summary>Sends the queued application messages and those due again (call once a frame or a tick).</summary>
+        public void SendMessages()
+        {
+            if (!_client.IsConnected)
+                return;
+            if (!_messages.TryWritePacket(new Span<byte>(_scratch, 1, _scratch.Length - 1), _client.Now, _client.Stats.SmoothedRtt, out int written))
+                return;
+            _scratch[0] = StateSyncPacket.Message;
+            if (_client.TrySend(new ReadOnlySpan<byte>(_scratch, 0, written + 1), out ushort sequence))
+                _messages.PacketSent(sequence);
+            else
+                _messages.PacketDropped();
+        }
+
+        public override void OnPacketAcked(int connection, ushort sequence) => _messages.OnPacketAcked(sequence);
+
+        public override void OnPacketLost(int connection, ushort sequence) => _messages.OnPacketLost(sequence);
 
         /// <summary>Render time in server ticks for <see cref="UpdateInterpolation"/>: the applied tick minus the delay plus the frame's fraction.</summary>
         public double RenderTick(double alpha) => _lastAppliedTick - _config.InterpolationDelayTicks + alpha;
@@ -213,6 +248,11 @@ namespace CodexNetworking.Sync.StateSync
             if (payload[0] == StateSyncPacket.Reliable)
             {
                 ReceiveEvents(payload.Slice(1));
+                return;
+            }
+            if (payload[0] == StateSyncPacket.Message)
+            {
+                _messages.OnPacket(payload.Slice(1));
                 return;
             }
             if (payload[0] != StateSyncPacket.Primary)

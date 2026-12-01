@@ -23,7 +23,8 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Client: predicted ticks kept for reconciliation. Power of two, more than the expected lead.</summary>
         public int ClientHistoryCapacity = 64;
 
-        /// <summary>Client: recent input ticks repeated in every input packet.</summary>
+        /// <summary>Client: recent input ticks repeated in every input packet (each after the first as a delta from the one
+        /// before it).</summary>
         public int InputRedundancy = 8;
 
         /// <summary>Client: ticks the local simulation should run ahead of the server so inputs arrive just in time.</summary>
@@ -55,6 +56,10 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Reliable channel carrying event components (both sides must agree on the window).</summary>
         public Transport.Reliable.ReliableChannelConfig EventChannel = new Transport.Reliable.ReliableChannelConfig { Window = 64, MaxMessageSize = 256 };
 
+        /// <summary>Reliable channel for the application's own messages, both ways (requests and their answers: a console
+        /// line, a chat line); both sides must agree on the window.</summary>
+        public Transport.Reliable.ReliableChannelConfig MessageChannel = new Transport.Reliable.ReliableChannelConfig { Window = 32, MaxMessageSize = 256 };
+
         public void Validate()
         {
             if (SnapshotInterval < 1)
@@ -74,6 +79,7 @@ namespace CodexNetworking.Sync.StateSync
             if (InterpolationDelayTicks < 0 || MaxEventPacketsPerTick < 1)
                 throw new ArgumentOutOfRangeException(nameof(InterpolationDelayTicks));
             EventChannel.Validate();
+            MessageChannel.Validate();
         }
 
         private static bool IsPowerOfTwo(int value) => value > 0 && (value & (value - 1)) == 0;
