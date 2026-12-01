@@ -26,7 +26,8 @@ namespace CodexNetworking.Serialization.Generation
     /// their underlying integer, <c>Entity</c> fields through the entity map, nested structs field
     /// by field (an attribute on the outer field applies to inner fields without their own),
     /// <c>[InlineArray]</c> structs element by element (the field's attribute applies to every
-    /// element), nested structs with a non-public field (an RNG's state) and anything else as raw
+    /// element; a <c>[NetCount]</c> array only its used elements, its count sent just before it), <c>[NetSkip]</c>
+    /// fields and <c>Pad</c> fields not at all, nested structs with a non-public field (an RNG's state) and anything else as raw
     /// bytes. Generic nested structs (a game's <c>Buffer16&lt;Entity&gt;</c>) are named in full. A
     /// quantized double stays a double on the way (<see cref="Quantize.DoubleToBits"/>), so a time in
     /// seconds keeps its precision over a long session. Types and attributes are matched by name so the generator can
@@ -40,6 +41,8 @@ namespace CodexNetworking.Serialization.Generation
         private const string NetBitsAttributeName = "CodexNetworking.Serialization.NetBitsAttribute";
         private const string NetRangeAttributeName = "CodexNetworking.Serialization.NetRangeAttribute";
         private const string NetEntityAttributeName = "CodexNetworking.Serialization.NetEntityAttribute";
+        private const string NetSkipAttributeName = "CodexNetworking.Serialization.NetSkipAttribute";
+        private const string NetCountAttributeName = "CodexNetworking.Serialization.NetCountAttribute";
         private const string Fix64Name = "CodexNetworking.FixedPoint.Fix64";
         private const string EntityName = "CodexECS.Entity";
         private const int Fix64FractionBits = 16;
@@ -140,7 +143,7 @@ namespace CodexNetworking.Serialization.Generation
                 throw new InvalidOperationException(type.FullName + " is not a struct");
             string t = CSharpName(type);
             string cls = ClassName(type, options);
-            List<FieldInfo> fields = Fields(type);
+            List<FieldInfo> fields = WireFields(type);
             s.Append("    public sealed class ").Append(cls).Append(" : INetSerializer<").Append(t).AppendLine(">");
             s.AppendLine("    {");
             s.Append("        public static readonly ").Append(cls).Append(" Instance = new ").Append(cls).AppendLine("();");
@@ -168,7 +171,7 @@ namespace CodexNetworking.Serialization.Generation
             for (int i = 0; i < fields.Count; i++)
             {
                 s.Append("            bool changed").Append(i).Append(" = ");
-                EmitDiffers(s, fields[i].FieldType, "baseline." + fields[i].Name, "value." + fields[i].Name);
+                EmitChanged(s, fields[i], "baseline." + fields[i].Name, "value." + fields[i].Name);
                 s.AppendLine(";");
             }
             for (int i = 0; i < fields.Count; i++)
@@ -248,14 +251,14 @@ namespace CodexNetworking.Serialization.Generation
                     s.Append(pad).Append("EntitySerialization.WriteEntity(ref writer, ").Append(expr).AppendLine(", entities);");
                     return;
                 case LeafKind.Struct:
-                    foreach (FieldInfo inner in Fields(type))
+                    foreach (FieldInfo inner in WireFields(type))
                         EmitWrite(s, inner, expr + "." + inner.Name, encoding.Inherit(inner), indent);
                     return;
                 case LeafKind.InlineArray:
                 {
                     InlineArrayShape(type, out int length, out Type element);
                     string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
-                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(Bound(field, expr, length)).Append("; ").Append(i).AppendLine("++)");
                     s.Append(pad).AppendLine("{");
                     EmitWriteValue(s, element, null, expr + "[" + i + "]", encoding, indent + 4);
                     s.Append(pad).AppendLine("}");
@@ -300,9 +303,12 @@ namespace CodexNetworking.Serialization.Generation
                 InlineArrayShape(type, out int length, out Type element);
                 string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
                 string c = "c" + indent.ToString(CultureInfo.InvariantCulture);
-                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(Bound(field, expr, length)).Append("; ").Append(i).AppendLine("++)");
                 s.Append(pad).AppendLine("{");
                 s.Append(pad).Append("    bool ").Append(c).Append(" = ");
+                // (an element the baseline did not use is always sent: the receiver's copy of it may differ from ours)
+                if (Counted(field) != null)
+                    s.Append(i).Append(" >= ").Append(Bound(field, baseline, length)).Append(" || ");
                 EmitDiffers(s, element, baseline + "[" + i + "]", expr + "[" + i + "]");
                 s.AppendLine(";");
                 s.Append(pad).Append("    writer.WriteBool(").Append(c).AppendLine(");");
@@ -316,11 +322,11 @@ namespace CodexNetworking.Serialization.Generation
             if (kind == LeafKind.Struct && DeltaByParts(type))
             {
                 int n = 0;
-                foreach (FieldInfo inner in Fields(type))
+                foreach (FieldInfo inner in WireFields(type))
                 {
                     string c = "c" + indent.ToString(CultureInfo.InvariantCulture) + "_" + (n++).ToString(CultureInfo.InvariantCulture);
                     s.Append(pad).Append("bool ").Append(c).Append(" = ");
-                    EmitDiffers(s, inner.FieldType, baseline + "." + inner.Name, expr + "." + inner.Name);
+                    EmitChanged(s, inner, baseline + "." + inner.Name, expr + "." + inner.Name);
                     s.AppendLine(";");
                     s.Append(pad).Append("writer.WriteBool(").Append(c).AppendLine(");");
                     s.Append(pad).Append("if (").Append(c).AppendLine(")");
@@ -343,7 +349,7 @@ namespace CodexNetworking.Serialization.Generation
                 InlineArrayShape(type, out int length, out Type element);
                 string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
                 string c = local + "_c";
-                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(Bound(field, target, length)).Append("; ").Append(i).AppendLine("++)");
                 s.Append(pad).AppendLine("{");
                 s.Append(pad).Append("    if (!reader.ReadBool(out bool ").Append(c).AppendLine(")) return false;");
                 s.Append(pad).Append("    if (").Append(c).AppendLine(")");
@@ -356,7 +362,7 @@ namespace CodexNetworking.Serialization.Generation
             if (kind == LeafKind.Struct && DeltaByParts(type))
             {
                 int n = 0;
-                foreach (FieldInfo inner in Fields(type))
+                foreach (FieldInfo inner in WireFields(type))
                 {
                     string part = local + "_" + (n++).ToString(CultureInfo.InvariantCulture);
                     s.Append(pad).Append("if (!reader.ReadBool(out bool ").Append(part).AppendLine("c)) return false;");
@@ -374,8 +380,8 @@ namespace CodexNetworking.Serialization.Generation
         // is an inline array.
         private static bool DeltaByParts(Type type)
         {
-            List<FieldInfo> fields = Fields(type);
-            if (fields.Count == 0 || !AllAssignable(fields))
+            List<FieldInfo> fields = WireFields(type);
+            if (fields.Count == 0 || !AllAssignable(Fields(type)))
                 return false;
             foreach (FieldInfo inner in fields)
             {
@@ -395,12 +401,13 @@ namespace CodexNetworking.Serialization.Generation
         {
             string pad = new string(' ', indent);
             List<FieldInfo> fields = Fields(type);
+            List<FieldInfo> wire = WireFields(type);
             if (initialize)
                 s.Append(pad).Append(target).AppendLine(" = default;");
             if (AllAssignable(fields))
             {
-                for (int i = 0; i < fields.Count; i++)
-                    EmitReadField(s, fields[i], target + "." + fields[i].Name, encoding.Inherit(fields[i]), indent, Local(target) + i);
+                for (int i = 0; i < wire.Count; i++)
+                    EmitReadField(s, wire[i], target + "." + wire[i].Name, encoding.Inherit(wire[i]), indent, Local(target) + i);
                 return;
             }
             ConstructorInfo constructor = MatchingConstructor(type, fields);
@@ -409,9 +416,16 @@ namespace CodexNetworking.Serialization.Generation
             var names = new string[fields.Count];
             for (int i = 0; i < fields.Count; i++)
             {
+                if (Counted(fields[i]) != null)
+                    throw new InvalidOperationException(type.FullName + "." + fields[i].Name + ": a counted array needs assignable fields");
                 names[i] = Local(target) + i;
                 s.Append(pad).Append(CSharpName(fields[i].FieldType)).Append(' ').Append(names[i]).AppendLine(" = default;");
-                EmitReadField(s, fields[i], names[i], encoding.Inherit(fields[i]), indent, names[i] + "_");
+            }
+            // (read in the order sent; a skipped field is left at its default)
+            foreach (FieldInfo field in wire)
+            {
+                string name = names[fields.IndexOf(field)];
+                EmitReadField(s, field, name, encoding.Inherit(field), indent, name + "_");
             }
             s.Append(pad).Append(target).Append(" = new ").Append(CSharpName(type)).Append('(').Append(string.Join(", ", names)).AppendLine(");");
         }
@@ -463,7 +477,7 @@ namespace CodexNetworking.Serialization.Generation
                 {
                     InlineArrayShape(type, out int length, out Type element);
                     string i = "i" + indent.ToString(CultureInfo.InvariantCulture);
-                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(length).Append("; ").Append(i).AppendLine("++)");
+                    s.Append(pad).Append("for (int ").Append(i).Append(" = 0; ").Append(i).Append(" < ").Append(Bound(field, target, length)).Append("; ").Append(i).AppendLine("++)");
                     s.Append(pad).AppendLine("{");
                     EmitReadValue(s, element, null, target + "[" + i + "]", encoding, indent + 4, local + "_e");
                     s.Append(pad).AppendLine("}");
@@ -498,6 +512,18 @@ namespace CodexNetworking.Serialization.Generation
 
         // ---- change detection ----------------------------------------------------------------------
 
+        // A field's change bit in a delta: it differs, or it is a counted array that uses more elements than the baseline
+        // did (those go whatever the baseline's unused slots hold, so the array goes even when its bytes are the same).
+        private static void EmitChanged(StringBuilder s, FieldInfo field, string baseline, string value)
+        {
+            if (Counted(field) != null)
+            {
+                InlineArrayShape(field.FieldType, out int length, out _);
+                s.Append(Bound(field, value, length)).Append(" > ").Append(Bound(field, baseline, length)).Append(" || ");
+            }
+            EmitDiffers(s, field.FieldType, baseline, value);
+        }
+
         private static void EmitDiffers(StringBuilder s, Type type, string a, string b)
         {
             switch (Kind(null, type))
@@ -519,7 +545,7 @@ namespace CodexNetworking.Serialization.Generation
                     s.Append(a).Append(".Val != ").Append(b).Append(".Val");
                     return;
                 case LeafKind.Struct:
-                    List<FieldInfo> fields = Fields(type);
+                    List<FieldInfo> fields = WireFields(type);
                     if (fields.Count == 0)
                     {
                         s.Append("false");
@@ -619,6 +645,73 @@ namespace CodexNetworking.Serialization.Generation
             }
             result.Sort((a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
             return result;
+        }
+
+        /// <summary>The fields that are sent, in the order sent: declaration order without the skipped ones
+        /// (<c>[NetSkip]</c>, <c>Pad</c> and <c>Pad</c> with digits), a counted array's count moved just before it.</summary>
+        private static List<FieldInfo> WireFields(Type type)
+        {
+            List<FieldInfo> all = Fields(type);
+            var result = new List<FieldInfo>(all.Count);
+            foreach (FieldInfo field in all)
+            {
+                if (!Skipped(field))
+                    result.Add(field);
+            }
+            foreach (FieldInfo field in all)
+            {
+                string countName = Counted(field);
+                if (countName == null)
+                    continue;
+                FieldInfo count = result.Find(f => f.Name == countName);
+                if (count == null || Kind(count, count.FieldType) != LeafKind.Integer || Kind(field, field.FieldType) != LeafKind.InlineArray || !result.Contains(field))
+                    throw new InvalidOperationException(type.FullName + "." + field.Name + ": [NetCount] is not on a sent inline array, or names no sent integer field of its struct");
+                result.Remove(count);
+                result.Insert(result.IndexOf(field), count);
+            }
+            return result;
+        }
+
+        private static bool Skipped(FieldInfo field)
+        {
+            if (HasAttribute(field, NetSkipAttributeName))
+                return true;
+            string name = field.Name;
+            if (!name.StartsWith("Pad", StringComparison.Ordinal))
+                return false;
+            for (int i = 3; i < name.Length; i++)
+            {
+                if (name[i] < '0' || name[i] > '9')
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>The count field a counted inline array names, or null.</summary>
+        private static string Counted(FieldInfo field)
+        {
+            if (field == null)
+                return null;
+            foreach (CustomAttributeData attribute in field.CustomAttributes)
+            {
+                if (attribute.AttributeType.FullName == NetCountAttributeName)
+                    return (string)attribute.ConstructorArguments[0].Value;
+            }
+            return null;
+        }
+
+        /// <summary>How many elements of the array at <paramref name="expr"/> go: its length, or for a counted one its
+        /// struct's count (the expression's parent) clamped to the length.</summary>
+        private static string Bound(FieldInfo field, string expr, int length)
+        {
+            string countName = Counted(field);
+            if (countName == null)
+                return length.ToString(CultureInfo.InvariantCulture);
+            string suffix = "." + field.Name;
+            if (!expr.EndsWith(suffix, StringComparison.Ordinal))
+                throw new InvalidOperationException(field.DeclaringType.FullName + "." + field.Name + ": a counted array must be a field of an assignable struct");
+            string parent = expr.Substring(0, expr.Length - suffix.Length);
+            return "Math.Min(Math.Max((int)" + parent + "." + countName + ", 0), " + length.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
         private static bool AllAssignable(List<FieldInfo> fields)

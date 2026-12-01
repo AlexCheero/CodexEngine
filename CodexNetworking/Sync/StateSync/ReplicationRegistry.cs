@@ -18,7 +18,8 @@ namespace CodexNetworking.Sync.StateSync
     /// </summary>
     public sealed class ReplicationRegistry
     {
-        /// <summary>Writes the full value of the component at a slot of a captured state.</summary>
+        /// <summary>Writes the full value of the component at a slot of a captured state (as a delta against the zero
+        /// value, so what is still zero costs a change bit).</summary>
         public delegate void FullWriter(ref BitWriter writer, WorldState state, int slot, INetEntityMap map);
 
         /// <summary>Writes the value at a slot of <paramref name="current"/> as a delta against a slot of <paramref name="baseline"/>; returns false when unchanged (nothing written).</summary>
@@ -324,8 +325,10 @@ namespace CodexNetworking.Sync.StateSync
                     NetSerializer<T>.Instance.Write(ref writer, default, map);
                     return;
                 }
+                // A full value goes as a delta against the zero value: a field, an element or a part left at zero (the
+                // unused slots of a fixed array, a damage record never struck) costs its change bit only.
                 ReadOnlySpan<T> page = state.Payload<T>(ComponentId, slot >> 6);
-                NetSerializer<T>.Instance.Write(ref writer, page[slot & 63], map);
+                NetSerializer<T>.Instance.WriteDelta(ref writer, default, page[slot & 63], map);
             }
 
             public static bool WriteDelta(ref BitWriter writer, WorldState baseline, int baselineSlot, WorldState current, int slot, INetEntityMap map)
@@ -352,7 +355,7 @@ namespace CodexNetworking.Sync.StateSync
                         return false;
                     usable = haveBaseline;
                 }
-                else if (!NetSerializer<T>.Instance.Read(ref reader, out value, map))
+                else if (!NetSerializer<T>.Instance.ReadDelta(ref reader, default, out value, map))
                 {
                     return false;
                 }

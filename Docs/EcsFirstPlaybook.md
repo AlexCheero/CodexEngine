@@ -536,6 +536,13 @@ Fixed since:
   packet on average over the ack window; `SentIdsPerPacket` (256) now, as cheap deltas fill packets with more. Diagnostics: `SnapshotWriter.FullGhosts`, `DeltaGhosts`, `SameMasks`,
   `ExpiredFulls`, `Refreshes`, `OversizedSent`; `SnapshotReader.Despawns`; `GhostMap.Lost`, `ShellsMade`.
 
+- Full ghosts were written field by field whatever they held: a game component with fixed arrays (16 wheel slots for a
+  4-wheeled car, 40 scratch slots on a clean one) sent every unused slot, and GTA-Like's full car ghost was about 3 KB,
+  over the snapshot writer's soft budget. Now (GTA-Like, 2026-12-01) `ReplicationRegistry` writes a full value as a delta
+  against the zero value (a zero field, element or part costs its change bit); the generator skips `[NetSkip]` fields
+  (derived or unneeded on a receiver) and fields named `Pad` / `Pad` and digits, and a `[NetCount("Count")]` inline
+  array sends its count first and only its used elements (in a delta an element the baseline did not use always goes).
+  GTA-Like's full car ghost: about 580 bytes.
 - `NetSerializerGenerator` threw on a component holding a game's generic buffer (`Buffer16<Trick>`: the generic name came
   out as the CLR's) or an `[InlineArray]` (its one private field), and on a nested struct with a non-public field; a
   quantized double went through float. Now (GTA-Like's N1) generic types are named in C#, an inline array is written

@@ -74,4 +74,28 @@ namespace CodexNetworking.Serialization
     public sealed class NetEntityAttribute : Attribute
     {
     }
+
+    /// <summary>
+    /// A field never sent: a receiver derives it or does not need it (telemetry, a physics output its view works out
+    /// again). It arrives as zero in a full value and keeps the baseline's in a delta. A field named <c>Pad</c> or
+    /// <c>Pad</c> and digits (layout filler) is skipped the same way without the attribute.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+    public sealed class NetSkipAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// An inline array of which only the first <c>Count</c> elements are used, <c>Count</c> being the integer field of the
+    /// same struct named here (give it a <see cref="NetRangeAttribute"/> of 0..length). The count is sent before the array
+    /// and only that many elements after it; the rest arrive as they were (zero in a full value). In a delta an element
+    /// the baseline did not use is always sent.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+    public sealed class NetCountAttribute : Attribute
+    {
+        public string CountField { get; }
+
+        public NetCountAttribute(string countField) => CountField = countField;
+    }
 }
