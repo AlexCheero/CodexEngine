@@ -63,7 +63,7 @@ A port is done when all of these hold:
 | Tests without sockets | `SimulatedNetwork`, `NetworkConditions` | `CodexNetworking/Transport/Simulator/` |
 | Physics | `CollisionWorld` service, `PhysicsStepRequest`, `PhysicsStepSystem`, `BodySampleSystem`, `BodySample` | `Runtime/Physics/` |
 | Streaming | `WorldStreamer<T>`, `ICellSource<T>` | `Runtime/Streaming/` |
-| Sound | `SoundBudget`, `OneShotBank` | `Audio/` |
+| Sound | `SoundBudget`, `OneShotBank` (one-shots); `LoopBudget`, `LoopBank` (looped voices, virtualized) | `Audio/` |
 | Local lights | `LocalLight`, `LightFlash`, `world.Spawn(light)`, `LightFlashSystem` | `Runtime/Lighting/` |
 
 ## 3. Where state goes
@@ -383,7 +383,7 @@ relevance and players who come and go. Input sync (`InputSyncSession`) is only f
     kinematic body pushes and is never pushed, so the picture reacts and the simulation is not touched.
 5b. Queries that both sides need (where the aim falls, eye height, the nearest cover) are static functions over
     components and services, with no state of their own, so a view can call them without touching the simulation.
-6. Sounds and effects are triggered by event components (section 10) and go through `SoundBudget` / `OneShotBank`
+6. Sounds and effects are triggered by event components (section 10) and go through `SoundBudget` / `OneShotBank` (loops: `LoopBudget` / `LoopBank`)
    and the engine's light and particle facilities before any game-side replacement.
 7. The frame path is allocation-free under the same rules as the tick path (section 7). HUD text is rebuilt only when
    its value changes.
