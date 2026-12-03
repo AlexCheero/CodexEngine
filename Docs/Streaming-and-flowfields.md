@@ -25,6 +25,8 @@ triangles left out). `node.Add(prepared)` adds the static body on the simulation
 
 ## Chunked flowfields (`Runtime/Navigation/ChunkedFlowFields.cs`)
 
+A* routes over the same grid (and over a navigation mesh, through one interface): [Pathfinding-and-utility-ai.md](Pathfinding-and-utility-ai.md).
+
 `ChunkedFlowGrid` is a walk grid of `FlowChunk`s (a cost per cell, 0 blocked, and any number of baked direction fields as
 one byte per cell) that come and go with the streamed world; lookups are lock-free. `Sample(field, position)` blends the
 four nearest cells' directions. `FlowIntegrator.Integrate` is a multi-seed eight-neighbour Dijkstra (diagonals never cut a
@@ -51,7 +53,7 @@ job and the steps once the pools have grown. The plan's `Seed` and `ChunkDone` r
 write only their chunk's slot. GTA-Like's flee field (`Game/Services/FleeField.cs`: `FleeField`, `FleePlan`) is the
 example: the task-based mode's two passes as a plan. On its downtown: 6 chunks within 150 m, 8 levels, about 10-14 ms on
 1 thread and 10 ms on 12, at most about 1 ms a tick spread over 30 ticks.
-`FlowIntegrator.Integrate` has an overload taking a reusable `FlowQueue` (a monotone radix heap).
+`FlowIntegrator.Integrate` has an overload taking a reusable `FlowQueue` (a monotone radix heap). `FlowQueue.Reserve(perBucket)` sizes its buckets up front; `DeterministicFlowField` reserves 1024 entries a bucket for each scratch it makes, so a field started later over busier chunks grows nothing in play.
 
 ## RigidBody additions (`Runtime/Physics/Dynamics.cs`)
 

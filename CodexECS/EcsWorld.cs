@@ -43,8 +43,10 @@ namespace CodexECS
             _onRemoveCallbacks = new();
             _dirtyAddMask = new();
             _dirtyRemoveMask = new();
-            _removeAllEntities = new();
-            _emptiedEntities = new();
+            // (removals of a component from every owner at once, an event cleared each tick: room for many owners from
+            //  the start, so the first tick with more of them grows nothing)
+            _removeAllEntities = new(256);
+            _emptiedEntities = new(256);
             _filters = new Dictionary<FilterMasks, EcsFilter>(FilterMasks.MasksComparer);
 
             _componentsSetMatchGraph = new();

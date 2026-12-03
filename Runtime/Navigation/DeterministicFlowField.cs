@@ -106,6 +106,9 @@ public sealed class DeterministicFlowField : IDisposable
         public float Minor;
     }
 
+    /// <summary>Entries each bucket of a scratch's queue holds from the start (a chunk's fronts stay well under it).</summary>
+    const int QueueReserve = 1024;
+
     // A worker's padded working grid and queue; one per chunk a level can hold at once.
     sealed class Scratch
     {
@@ -216,7 +219,12 @@ public sealed class DeterministicFlowField : IDisposable
         if (orderSlots.Length < snapshot.Count) orderSlots = new int[Math.Max(16, snapshot.Count)];
         int padded = (n + 2) * (n + 2);
         while (scratches.Count < Math.Max(1, snapshot.Count))
-            scratches.Add(new Scratch { Cost = new byte[padded], Directions = new byte[padded], Distance = new int[padded], Penalty = new int[padded] });
+        {
+            var scratch = new Scratch { Cost = new byte[padded], Directions = new byte[padded], Distance = new int[padded], Penalty = new int[padded] };
+            // (its queue's buckets sized with it, for a chunk's busiest fronts: a later field elsewhere grows nothing)
+            scratch.Queue.Reserve(QueueReserve);
+            scratches.Add(scratch);
+        }
         plan.Begin(snapshot.Count);
         abandon = false;
         if (spread && (jobs == null || jobs.ThreadCount == 1)) { stepping = true; stepPass = -1; stepAt = 0; stepMilliseconds = 0; return; }

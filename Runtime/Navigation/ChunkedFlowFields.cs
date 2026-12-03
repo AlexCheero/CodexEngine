@@ -199,6 +199,18 @@ public sealed class FlowQueue
 
     public int Count => size;
 
+    /// <summary>Grows every bucket to hold at least <paramref name="perBucket"/> entries now, so the first fields over
+    /// busy windows do not grow it later (a queue made at load time and reused allocates nothing in play).</summary>
+    public void Reserve(int perBucket)
+    {
+        for (int b = 0; b < costs.Length; b++)
+            if (costs[b] == null || costs[b].Length < perBucket)
+            {
+                Array.Resize(ref costs[b], perBucket);
+                Array.Resize(ref cells[b], perBucket);
+            }
+    }
+
     public void Clear()
     {
         Array.Clear(counts);
