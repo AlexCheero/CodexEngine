@@ -148,6 +148,7 @@ public sealed class Collider : IDisposable
     }
     // The object layer the body was made in.
     private readonly ushort layer;
+    internal ushort Layer => layer;
     /// <summary>Whether the collider is a moving body (dynamic or kinematic) rather than part of the static world.</summary>
     public bool Dynamic { get; }
     internal int DynamicSlot=-1;

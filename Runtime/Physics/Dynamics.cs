@@ -98,7 +98,8 @@ public readonly struct RigidBody : IDisposable
     /// <summary>Places the body and sets its velocities, waking it: a respawn or a teleport.</summary>
     public void Teleport(Vector3 position, Quaternion rotation, Vector3 linear, Vector3 angular)
     {
-        World.TouchBody(Id);
+        // A move by hand: it counts for the body and for its layer (CollisionWorld.Revision).
+        World.TouchBody(Id, Collider.Layer);
         World.Bodies.SetPositionRotationAndVelocity(Id, CollisionWorld.Native(position), CollisionWorld.Native(rotation), CollisionWorld.Native(linear), CollisionWorld.Native(angular));
         Collider.transform.SetSimulatedPose(position, rotation);
     }
@@ -111,7 +112,7 @@ public readonly struct RigidBody : IDisposable
     /// </summary>
     public void SetShape(ReadOnlySpan<CompoundPart> parts,Vector3 centerOfMass)
     {
-        World.TouchBody(Id);
+        World.TouchBody(Id, Collider.Layer);
         using var compound=CollisionWorld.CreateCompoundShape(parts);
         var offset=CollisionWorld.Native(centerOfMass)-compound.GetCenterOfMass();
         using var shape=OffsetCenterOfMassShape.Create(compound,offset);
