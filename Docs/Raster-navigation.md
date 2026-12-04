@@ -3,7 +3,8 @@
 Lockstep-safe routing over a blocked/open raster, beside the float, multi-storey `LayeredNavigationGrid`. Everything is in
 `Runtime/Navigation/` (namespace `CodexEngine.Navigation`): `NavUnits.cs` (`NavPoint`, `NavUnits`, `NavMath`,
 `ClearanceClasses`), `NavigationRaster.cs`, `LayeredNavigationGrid.Raster.cs` (units, `FromRaster`) and
-`LayeredNavigation.Integer.cs` (integer queries). Checks: `Tests/CodexEngine.Tests/RasterNavTests.cs`.
+`LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs). Checks:
+`Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`.
 
 ## Units
 
@@ -76,3 +77,67 @@ var grid = LayeredNavigationGrid.FromRaster(raster, heights, classRadius[..count
 - Cost on a shared 12-thread PC (`SweepAndBuildCost`): the 256² raster with its clearance about 5 ms; `FromRaster` with
   4 classes 120-170 ms on one thread, 60-90 ms on 12; a sweep of up to 15 m at 60 cm about 0.2 µs (0.25 µs without the
   clearance skips).
+
+## Any-angle legs (`LayeredAnyAngle.cs`)
+
+A raster grid's flow field descends cell by cell. These queries pull that descent taut into straight legs, so bodies walk
+straight lines between the bends of the route, and give each body the leg it can actually walk. Integer, raster grids
+only, targets from the integer `Rebuild`.
+
+| Query | Answer |
+|---|---|
+| `Anchor(node, profile)` | the end of the node's straight leg: the goal span, or the node where the route bends round an obstruction; -1 without a route |
+| `TryAnchor(node, profile, out anchor)` | the same from the cache alone, false when not filled yet; fills nothing |
+| `Remaining(node, profile)` | the taut route's length from the node's centre (ground plane, units) |
+| `Bend(node, profile)` | where a leg ending at the node bends: its centre, or the target for the goal span (when the target lies in its column) |
+| `RemainingFrom(from, node, profile)` | the straight distance from a point to the end of its node's leg plus the route beyond |
+| `LegNode(from, profile)` | the node a point routes from: its own span, or the nearest routed span within two cells (a body just off the class's ground) |
+| `Leg(from, profile, bodyRadius, reach, keep, out end, beside)` | the point a body walks toward this tick, and a key to pass back as `keep` |
+| `FarthestLegEnd(from, node, profile, bodyRadius, lookahead, out end)` | the farthest of the next leg ends a body reaches in a clear sweep (vehicles, lone movers) |
+| `SetLegRadius(profile, radius)`, `LegRadius(profile)` | the radius anchors are drawn at; default the class's band radius (`ProfileRadius`) |
+
+- **Anchors.** A node takes its successor's anchor when the capsule from its centre to that anchor's bend sweeps clear
+  at the leg radius. Otherwise it takes the farthest node it sees on its successor's descent toward that anchor; the scan
+  gives up after `AnchorPatience` (4) hidden nodes in a row, and the successor is the least it takes. `Remaining` adds the
+  integer square root distance to the bend. An anchor is a pure function of the field, the raster's version, the leg
+  radius and the node, so the order queries fill the cache in never changes an answer (checked against shuffled and
+  reversed orders).
+- **Cache.** Pages of packed `long` (anchor, route length), one page per region of the class's atlas (at most 144 nodes on
+  a raster grid), from the router's own pool. A class's cache starts again after a rebuild that moved its goal, a gate
+  or grid change, a raster stamp (`Version`) or a new leg radius. Filling a node fills its whole descent.
+- **The start rule.** `Leg` takes a candidate only when the whole capsule from the body to it sweeps clear at the body's
+  radius. A piece of a clear capsule is clear, so walking toward the target keeps it valid: the body never gets a
+  target, steps, and loses it again. Candidates, in order:
+  1. with a `beside` offset (the body's offset from its group's centre), the lane leg: the leg of that centre moved by
+     the offset, so a group walks parallel and turns together;
+  2. the own leg's bend, or when that bend lies within `reach` the end of the next leg;
+  3. the farthest node down the descent within `reach`;
+  4. the node's own centre, unswept when even that is not clear.
+
+  The target of `keep` (last tick's key) stays while it sweeps clear, lies more than a quarter cell away and its route is
+  at most `LegKeepSlack` (default half a cell) longer than the best candidate's. A body whose disc already overlaps
+  blocked ground (pressed against a wall, a unit off by rounding) sweeps at the largest radius its start is clear at.
+  The key is node · 2, plus 1 for a lane leg; -1 means no route.
+- **Why.** The old rule tested only a short reach of the leg with a sampled test and stepped back toward the node's
+  centre when that failed. Near a corner the reach window slid onto the corner as the body walked, the step back cleared
+  it, and the target flipped between the bend and the centre with a 70-90° pivot each time. The fixture
+  `StartRuleNeverReverses` walks bodies tangent to a footprint's corners 8 units a tick: the old rule returns to the
+  previous target 758 times over 364 starts (up to 11 in one approach); the start rule never does, and every body
+  arrives.
+- **Threads.** Queries fill the router's cache: one job at a time per router, any number of routers in parallel (equal
+  results on 1 and 12 threads, checked). `TryAnchor` only reads, and is safe from other jobs while the owner fills (a
+  page carries the generation it was taken in, so a reader never takes an entry from a page cleared under it). Its answer
+  depends on what the owner has filled, so a lockstep simulation reads another router's anchors after the owner's fill,
+  or uses them only where they cannot change results.
+- **Allocation.** None once warm: the page pool and the descent scratch only grow.
+- **Measured** (`AnyAngleTests`, shared 12-thread PC):
+  - Taut routes on random 40 × 40 rasters, classes of 50 and 150: every leg sweeps clear. Against a visibility-graph
+    optimum (points on every convex corner's arc and the exact grid path's turns, exact sweeps), mean 1.009, worst 1.17,
+    on the routes whose field descent is as short as the exact grid path. Over all routes the mean is 1.040: the
+    hierarchical field (portal flows between 12 × 12 regions) sometimes takes a longer way round (its descent up to 2×
+    the exact grid path), which no pulling taut undoes.
+  - `RemainingFrom` falls by the distance walked (±1) on 98% of ticks and by the whole walk within 0.01%; where a body
+    walking past a corner crosses a node whose centre does not see its bend, it rises a little and falls back.
+  - 256² raster: filling the anchors of a route across the map about 110 µs; `Leg` about 2-4 µs a body (one or two
+    whole-leg sweeps, often tens of metres), `RemainingFrom` about 0.5 µs once filled.
+

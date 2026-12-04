@@ -41,6 +41,7 @@ public sealed partial class LayeredNavigation
         approachable=new bool[grid.ProfileCount][];
         buildRange=BuildRange;
         targets=new NavPoint[grid.ProfileCount];
+        fieldStamp=new int[grid.ProfileCount];
         SetOpenGates(0);
     }
 
@@ -54,6 +55,7 @@ public sealed partial class LayeredNavigation
         links=state.Links;atlases=state.Atlases;
         Array.Clear(fields);
         cachedColumn=-2;
+        routeEpoch++;
     }
 
     /// <summary>
@@ -307,6 +309,6 @@ public sealed partial class LayeredNavigation
     }
     private void BuildRange(int start,int end)
     {
-        for(int i=start;i<end;i++){int p=dirty[i];fields[p].Build(goals[p]);}
+        for(int i=start;i<end;i++){int p=dirty[i];fields[p].Build(goals[p]);fieldStamp[p]++;}
     }
 }
