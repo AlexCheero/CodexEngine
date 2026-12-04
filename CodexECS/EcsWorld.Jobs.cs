@@ -24,8 +24,35 @@ namespace CodexECS
         public EntityCommandBuffer CreateCommandBuffer()
         {
             if (_commandBuffersInUse == _commandBuffers.Count)
-                _commandBuffers.Add(new EntityCommandBuffer(this, Jobs?.ThreadCount ?? 1));
+            {
+                var made = new EntityCommandBuffer(this, Jobs?.ThreadCount ?? 1);
+                foreach (var reserve in _commandReserves)
+                    reserve(made);
+                _commandBuffers.Add(made);
+            }
             return _commandBuffers[_commandBuffersInUse++];
+        }
+
+        private readonly List<Action<EntityCommandBuffer>> _commandReserves = new List<Action<EntityCommandBuffer>>();
+
+        private static class CommandReserve<T>
+        {
+            public static readonly Action<EntityCommandBuffer> Run = buffer => buffer.Reserve<T>();
+        }
+
+        /// <summary>
+        /// Reserves room for commands that add or set a T in every command buffer the world has handed out and will
+        /// hand out (<see cref="EntityCommandBuffer.Reserve{T}"/>): a system that records a T in its batches calls it
+        /// once at setup, so the first such command on each thread, maybe many ticks in, allocates nothing.
+        /// </summary>
+        public void ReserveCommands<T>()
+        {
+            var reserve = CommandReserve<T>.Run;
+            if (_commandReserves.Contains(reserve))
+                return;
+            _commandReserves.Add(reserve);
+            foreach (var buffer in _commandBuffers)
+                reserve(buffer);
         }
 
         /// <summary>True when a job recorded in Dependencies may be unfinished or a command buffer waits for playback.</summary>

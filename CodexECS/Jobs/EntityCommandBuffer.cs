@@ -40,6 +40,11 @@ namespace CodexECS
         {
             void Apply(EcsWorld world, int id, int index, bool replace);
             void Clear();
+            int Count { get; }
+            /// <summary>Room for at least this many values, in powers of two as recording grows it.</summary>
+            void Reserve(int count);
+            /// <summary>An empty store of the same type, for another lane.</summary>
+            IPayload Make();
         }
 
         private sealed class Payload<T> : IPayload
@@ -76,6 +81,25 @@ namespace CodexECS
                 Array.Clear(_values, 0, _count);
                 _count = 0;
             }
+
+            public int Count => _count;
+
+            public void Reserve(int count)
+            {
+                if (_values.Length < count)
+                    Array.Resize(ref _values, Fitted(count));
+            }
+
+            public IPayload Make() => new Payload<T>();
+        }
+
+        /// <summary>The capacity that recording's doubling from a power of two reaches for this many: the next power of two.</summary>
+        private static int Fitted(int count)
+        {
+            int size = 8;
+            while (size < count)
+                size *= 2;
+            return size;
         }
 
         private sealed class Lane
@@ -140,6 +164,17 @@ namespace CodexECS
             _lanes = new Lane[threads];
             for (int i = 0; i < threads; i++)
                 _lanes[i] = new Lane();
+        }
+
+        /// <summary>
+        /// Makes every lane's store for component type T now, so the first Add or Set of a T on a thread allocates
+        /// nothing (each lane otherwise makes its store the first time it records a T). Call on the owning thread at
+        /// load time; <see cref="EcsWorld.ReserveCommands{T}"/> does it for every buffer the world hands out.
+        /// </summary>
+        public void Reserve<T>()
+        {
+            foreach (var lane in _lanes)
+                lane.For<T>();
         }
 
         public bool IsEmpty
@@ -222,6 +257,50 @@ namespace CodexECS
         // The versioned handle of the entity as it is now: playback skips it if the slot was reused since.
         private long Handle(int id) => _world.GetById(id).Val;
 
+        /// <summary>
+        /// Gives every lane room for the whole tick's commands, entities and values of each type, so what the lanes
+        /// allocate follows the totals, which the simulation fixes, not which thread happened to run the busy batches:
+        /// a lane grows only in a tick whose total reaches a new power of two. Costs lanes times the busiest tick's
+        /// commands of memory.
+        /// </summary>
+        private void Fit(int total)
+        {
+            int created = 0, types = 0;
+            foreach (var lane in _lanes)
+            {
+                created += lane.Created;
+                types = Math.Max(types, lane.Payloads.Length);
+            }
+            foreach (var lane in _lanes)
+            {
+                if (lane.Commands.Length < total)
+                    Array.Resize(ref lane.Commands, Math.Max(16, Fitted(total)));
+                if (lane.Entities.Length < created)
+                    lane.Entities = new int[Fitted(created)];
+                if (lane.Payloads.Length < types)
+                    Array.Resize(ref lane.Payloads, types);
+            }
+            if (_lanes.Length == 1)
+                return;
+            for (int type = 0; type < types; type++)
+            {
+                int count = 0;
+                IPayload any = null;
+                foreach (var lane in _lanes)
+                {
+                    var payload = lane.Payloads[type];
+                    if (payload == null)
+                        continue;
+                    count += payload.Count;
+                    any = payload;
+                }
+                if (count == 0)
+                    continue;
+                foreach (var lane in _lanes)
+                    (lane.Payloads[type] ??= any.Make()).Reserve(count);
+            }
+        }
+
         /// <summary>Applies the commands in order and empties the buffer. Call on the world's owning thread.</summary>
         public void Playback()
         {
@@ -244,7 +323,7 @@ namespace CodexECS
                 Array.Copy(lane.Commands, 0, _merged, at, lane.Count);
                 at += lane.Count;
                 if (lane.Entities.Length < lane.Created)
-                    lane.Entities = new int[Math.Max(lane.Created, lane.Entities.Length * 2)];
+                    lane.Entities = new int[Fitted(lane.Created)];
                 Array.Clear(lane.Entities, 0, lane.Created);
             }
             // One lane whose keys never went down is already in playback order.
@@ -293,6 +372,7 @@ namespace CodexECS
             }
             finally
             {
+                Fit(total);
                 foreach (var lane in _lanes)
                 {
                     lane.Count = lane.Created = lane.LastKey = 0;

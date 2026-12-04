@@ -47,7 +47,7 @@ A port is done when all of these hold:
 | Batch system | `EcsBatchSystem`: `Entities`, `Begin`, `Run(EcsFilter.Batch batch, EntityCommandBuffer commands)`, `End`, `PagesPerBatch`, `JoinsGroup` | `EcsBatchSystem.cs` |
 | Parallel job | `filter.ScheduleParallel(body, pagesPerBatch, dependsOn)`; declared access `Declare().Read<T>().Write<T>()`, `Dependency`, `CompleteDependency()` | `Jobs/FilterJobs.cs`, `EcsSystem.cs` |
 | Scheduler | `world.Jobs = new RangeWorkers(n).Scheduler`; `JobScheduler.ScheduleRange / Run / Schedule`; `JobScheduler.CurrentThreadIndex` | `Jobs/JobScheduler.cs`, `Runtime/Jobs/RangeWorkers.cs` |
-| Structural changes from jobs | `world.CreateCommandBuffer()` each tick; played back at the next sync point ordered by sort key | `Jobs/EntityCommandBuffer.cs` |
+| Structural changes from jobs | `world.CreateCommandBuffer()` each tick; played back at the next sync point ordered by sort key; `world.ReserveCommands<T>()` once at setup for a T that batches add or set (no allocation at the first such command on a thread) | `Jobs/EntityCommandBuffer.cs`, `EcsWorld.Jobs.cs` |
 | Pipeline | `PipelineAsset.Load(path)` or built in code with `asset.Add<TSystem>(category)`; `new PipelineHost(world, asset)`, `host.Start()`, `host.Tick(category)`; `asset.Where(type => ...)` for a subset | `Pipeline/PipelineAsset.cs` |
 | Freeing a handle a component holds | a static `Cleanup(ref T)` method on the component struct: the ECS calls it when the component is removed, its entity deleted, or a restore drops the slot | `ComponentMeta.cs` |
 | Services | `world.SetService<T>(obj)`, `world.Service<T>()`, `world.TryService<T>(out s)` | `EcsWorld.Jobs.cs` |

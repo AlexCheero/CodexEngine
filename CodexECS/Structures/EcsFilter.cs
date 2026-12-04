@@ -202,6 +202,9 @@ namespace CodexECS
             foreach (var id in excludes)
                 excluded.Add(world.GetStorage(id));
             Excludes = excluded.ToArray();
+            // One loop's iterator made with the filter: the first loop, maybe many ticks in (a gated system's
+            // first run), allocates nothing; only a loop nested in another over the same filter makes a second.
+            _free = new Iterator();
         }
 
         // Locks the world for the loop: Delete is deferred until it ends.
