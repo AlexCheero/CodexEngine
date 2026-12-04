@@ -20,16 +20,31 @@ public readonly record struct CollisionLimits(int Bodies, int BodyPairs, int Con
 public readonly record struct DynamicBodyMotion(bool LockRotation,float GravityFactor,float Friction,float LinearDamping,float AngularDamping=.05f);
 public readonly record struct CompoundPart(CollisionShape Shape,Vector3 Position,Quaternion Rotation);
 
-/// Identifies members of one articulated object and the pairs of members that may collide.
+/// <summary>
+/// Identifies members of one articulated object and the pairs of members that may collide. Once disposed and its last
+/// member body gone, its pair table serves a later group of the same size (CollisionWorld.CreateBodyCollisionGroup):
+/// drop a group's reference when disposing it.
+/// </summary>
 public sealed class BodyCollisionGroup : IDisposable
 {
+    private readonly CollisionWorld world;
     private readonly GroupFilterTable filter;
-    private readonly uint id;
+    private uint id;
+    internal readonly int Size;
+    // Bodies made in the group and still in the world: the pair table is theirs until the last one goes.
+    internal int Members;
+    internal bool Disposed;
 
-    internal BodyCollisionGroup(uint id,int bodyCount)
+    internal BodyCollisionGroup(CollisionWorld world,uint id,int bodyCount)
     {
-        this.id=id;
+        this.world=world;this.id=id;Size=bodyCount;
         filter=GroupFilterTable.Create((uint)bodyCount);
+    }
+    /// <summary>Made as new for another group: a new id and every pair colliding again.</summary>
+    internal void Reuse(uint groupId)
+    {
+        id=groupId;Disposed=false;
+        for(uint a=0;a<Size;a++)for(uint b=a+1;b<Size;b++)if(!filter.IsCollisionEnabled(a,b))filter.EnableCollision(a,b);
     }
     public void DisablePair(int first,int second)=>filter.DisableCollision((uint)first,(uint)second);
     internal void Apply(BodyCreationSettings settings,int member)
@@ -37,7 +52,13 @@ public sealed class BodyCollisionGroup : IDisposable
         using var group=CollisionGroup.Create(filter,id,(uint)member);
         settings.SetCollisionGroup(group);
     }
-    public void Dispose()=>filter.Dispose();
+    public void Dispose()
+    {
+        if(Disposed)return;
+        Disposed=true;
+        world.ReleaseGroup(this);
+    }
+    internal void Destroy()=>filter.Dispose();
 }
 
 /// <summary>Box dimensions are half extents. Capsule height includes both caps.</summary>
@@ -61,13 +82,20 @@ public readonly struct CollisionShape
     };
 }
 
+/// <summary>
+/// A moving body. Its collider and node are reused for a later body once it is removed, so a copy kept past that
+/// is stale: its Collider reads null, and what it does to the body (Dispose included) goes nowhere, as for a removed body.
+/// </summary>
 public readonly struct RigidBody : IDisposable
 {
     internal readonly CollisionWorld World;
-    public readonly Collider Collider;
-    internal uint Id => Collider.Id;
+    private readonly Collider collider;
+    private readonly int life;
+    internal readonly uint Id;
+    /// <summary>The body's collider, or null once the collider stands for a later body.</summary>
+    public Collider Collider => collider != null && collider.Life == life ? collider : null;
 
-    internal RigidBody(CollisionWorld world, Collider collider) { World = world; Collider = collider; }
+    internal RigidBody(CollisionWorld world, Collider collider) { World = world; this.collider = collider; life = collider.Life; Id = collider.Id; }
     public bool Cast(Vector3 startOffset,Vector3 direction,float distance,int layerMask,out RaycastHit hit)=>
         World.CastBody(this,startOffset,direction,distance,layerMask,out hit);
     public bool HasSupport(Vector3 up,float tolerance,float minimumDot,int layerMask)=>
@@ -105,10 +133,11 @@ public readonly struct RigidBody : IDisposable
     /// <summary>Places the body and sets its velocities, waking it: a respawn or a teleport.</summary>
     public void Teleport(Vector3 position, Quaternion rotation, Vector3 linear, Vector3 angular)
     {
+        if (Collider is not {} c) return;
         // A move by hand: it counts for the body and for its layer (CollisionWorld.Revision).
-        World.TouchBody(Id, Collider.Layer);
+        World.TouchBody(Id, c.Layer);
         World.Bodies.SetPositionRotationAndVelocity(Id, CollisionWorld.Native(position), CollisionWorld.Native(rotation), CollisionWorld.Native(linear), CollisionWorld.Native(angular));
-        Collider.transform.SetSimulatedPose(position, rotation);
+        c.transform.SetSimulatedPose(position, rotation);
     }
     /// <summary>Swept collision for a fast body (a car at speed), so it cannot pass through thin geometry in one step.</summary>
     public void SetContinuous(bool value) => World.Bodies.SetMotionQuality(Id, value ? MotionQuality.LinearCast : MotionQuality.Discrete);
@@ -119,7 +148,8 @@ public readonly struct RigidBody : IDisposable
     /// </summary>
     public void SetShape(ReadOnlySpan<CompoundPart> parts,Vector3 centerOfMass)
     {
-        World.TouchBody(Id, Collider.Layer);
+        if (Collider is not {} c) return;
+        World.TouchBody(Id, c.Layer);
         using var compound=CollisionWorld.CreateCompoundShape(parts);
         var offset=CollisionWorld.Native(centerOfMass)-compound.GetCenterOfMass();
         using var shape=OffsetCenterOfMassShape.Create(compound,offset);
@@ -129,22 +159,25 @@ public readonly struct RigidBody : IDisposable
     public Matrix4x4 Pose => Matrix4x4.CreateFromQuaternion(Collider.transform.rotation.ToNumerics())
                           * Matrix4x4.CreateTranslation(Collider.transform.position.ToNumerics());
     public void Translate(Vector3 offset) => Collider.transform.position += offset;
-    public void Dispose() => Collider.Dispose();
+    public void Dispose() => Collider?.Dispose();
 }
 
+/// <summary>
+/// A joint between two bodies. It goes with either body; its object then serves a later joint (after the next step),
+/// so drop a reference once the joint is disposed or a body it connects is removed.
+/// </summary>
 public sealed class PhysicsConstraint : IDisposable
 {
     private readonly CollisionWorld world;
-    internal readonly TwoBodyConstraint Joint;
-    private readonly uint first, second;
+    internal TwoBodyConstraint Joint;
+    private uint first, second;
     private bool disposed;
 
-    internal PhysicsConstraint(CollisionWorld world, TwoBodyConstraint joint, uint first, uint second)
+    internal PhysicsConstraint(CollisionWorld world) => this.world = world;
+    internal PhysicsConstraint Reuse(TwoBodyConstraint joint, uint firstBody, uint secondBody)
     {
-        this.world = world;
-        Joint = joint;
-        this.first = first;
-        this.second = second;
+        Joint = joint; first = firstBody; second = secondBody; disposed = false;
+        return this;
     }
     internal bool Connects(uint id) => id == first || id == second;
     public void Dispose()
@@ -159,6 +192,13 @@ public partial class CollisionWorld
 {
     private readonly List<Collider> dynamicColliders = new();
     private readonly List<PhysicsConstraint> constraints = new();
+    // Moving bodies' colliders (with their nodes), joints and collision groups let go of, reused for later ones. What is
+    // let go of during a step waits for the next solver step (Advance) before reuse, so whatever still holds it within
+    // the step (a query hit, a contact, a copy of the RigidBody) sees it as it was.
+    private readonly List<Collider> releasedBodies = new(), spareBodies = new();
+    private readonly List<PhysicsConstraint> releasedJoints = new(), spareJoints = new();
+    private readonly List<BodyCollisionGroup> releasedGroups = new(), spareGroups = new();
+    private readonly object groupLock = new();
     private TempAllocatorImpl temporaryMemory;
     private JobSystemThreadPool solverJobs;
     private bool solverInitialized;
@@ -167,7 +207,25 @@ public partial class CollisionWorld
     public BodyCollisionGroup CreateBodyCollisionGroup(int size)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(size,1);
-        return new((uint)Interlocked.Increment(ref nextCollisionGroup),size);
+        uint id=(uint)Interlocked.Increment(ref nextCollisionGroup);
+        lock(groupLock)
+            for(int i=spareGroups.Count-1;i>=0;i--)
+                if(spareGroups[i].Size==size)
+                {
+                    var group=spareGroups[i];
+                    spareGroups[i]=spareGroups[^1];spareGroups.RemoveAt(spareGroups.Count-1);
+                    group.Reuse(id);
+                    return group;
+                }
+        return new(this,id,size);
+    }
+    internal void ReleaseGroup(BodyCollisionGroup group)
+    {
+        lock(groupLock)if(group.Members==0)releasedGroups.Add(group);
+    }
+    private void LeaveGroup(BodyCollisionGroup group)
+    {
+        lock(groupLock)if(--group.Members==0 && group.Disposed)releasedGroups.Add(group);
     }
 
     public RigidBody CreateDynamicBody(CollisionShape shape, Vector3 position, Quaternion rotation, float mass, ushort layer, Vector3 velocity,
@@ -243,7 +301,7 @@ public partial class CollisionWorld
         using var properties = MassProperties.Create();
         properties.SetMass(mass);
         settings.SetMassPropertiesOverride(properties);
-        var body=TrackMovingBody(settings,position,rotation,layer);
+        var body=TrackMovingBody(settings,position,rotation,layer,group);
         body.SetLinearVelocity(velocity);
         return body;
     }
@@ -254,16 +312,27 @@ public partial class CollisionWorld
         using var native=shape.Create();
         using var settings=BodyCreationSettings.Create(native,Native(position),Native(rotation),MotionType.Kinematic,layer);
         group?.Apply(settings,member);
-        return TrackMovingBody(settings,position,rotation,layer);
+        return TrackMovingBody(settings,position,rotation,layer,group);
     }
 
-    private RigidBody TrackMovingBody(BodyCreationSettings settings,Vector3 position,Quaternion rotation,ushort layer)
+    private RigidBody TrackMovingBody(BodyCreationSettings settings,Vector3 position,Quaternion rotation,ushort layer,BodyCollisionGroup group)
     {
         uint id=Bodies.CreateAndAddBody(settings,Activation.Activate);
-        var node=new CollisionNode(this,"Rigid body"){layer=layer};
-        node.SetSimulatedPose(position,rotation);
-        var collider=new Collider(this,node,id){DynamicSlot=dynamicColliders.Count};
+        Collider collider;
+        if(spareBodies.Count>0)
+        {
+            collider=spareBodies[^1];spareBodies.RemoveAt(spareBodies.Count-1);
+            collider.Reuse(id,layer,position,rotation);
+        }
+        else
+        {
+            var node=new CollisionNode(this,"Rigid body"){layer=layer};
+            node.SetSimulatedPose(position,rotation);
+            collider=new Collider(this,node,id);
+        }
+        collider.DynamicSlot=dynamicColliders.Count;
         dynamicColliders.Add(collider);
+        if(group!=null){collider.Group=group;lock(groupLock)group.Members++;}
         return new RigidBody(this,collider);
     }
 
@@ -289,7 +358,10 @@ public partial class CollisionWorld
         settings.SetPlaneHalfConeAngle(planeHalfCone * Mathf.Deg2Rad);
         var bodies = system.GetBodyLockInterfaceNoLock();
         var joint = settings.Create(bodies.TryGetBody(first.Id), bodies.TryGetBody(second.Id));
-        var result = new PhysicsConstraint(this, joint, first.Id, second.Id);
+        PhysicsConstraint result;
+        if (spareJoints.Count > 0) { result = spareJoints[^1]; spareJoints.RemoveAt(spareJoints.Count - 1); }
+        else result = new PhysicsConstraint(this);
+        result.Reuse(joint, first.Id, second.Id);
         system.AddConstraint(joint);
         constraints.Add(result);
         return result;
@@ -300,6 +372,16 @@ public partial class CollisionWorld
         constraints.Remove(constraint);
         system.RemoveConstraint(constraint.Joint);
         constraint.Joint.Dispose();
+        constraint.Joint = default;
+        releasedJoints.Add(constraint);
+    }
+
+    /// <summary>What was let go of before this step may now serve new bodies, joints and groups.</summary>
+    private void RecycleReleased()
+    {
+        spareBodies.AddRange(releasedBodies);releasedBodies.Clear();
+        spareJoints.AddRange(releasedJoints);releasedJoints.Clear();
+        lock(groupLock){spareGroups.AddRange(releasedGroups);releasedGroups.Clear();}
     }
 
     private Action<int,int> syncRange;
@@ -352,12 +434,19 @@ public partial class CollisionWorld
             solverInitialized = true;
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(subdivisions,1);
+        RecycleReleased();
         float interval=dt/subdivisions;
         for(int i=0;i<subdivisions;i++)system.Update(interval,1,temporaryMemory,solverJobs);
         Steps++;
     }
     private void ReleaseDynamics()
     {
+        lock (groupLock)
+        {
+            foreach (var group in spareGroups) group.Destroy();
+            foreach (var group in releasedGroups) group.Destroy();
+            spareGroups.Clear(); releasedGroups.Clear();
+        }
         if (!solverInitialized) return;
         solverJobs.Dispose();
         temporaryMemory.Dispose();

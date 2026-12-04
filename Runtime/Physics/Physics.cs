@@ -115,15 +115,20 @@ public partial class CollisionWorld
         public RayCastResult[] Rays = new RayCastResult[32];
         public ShapeCastResult[] Sweeps = new ShapeCastResult[16];
         public CollideShapeResult[] Overlaps = new CollideShapeResult[8];
-        // World queries use a small number of radii and stance/vehicle sizes. Parkour probes
-        // can vary continuously, so a bounded per-worker cache is used for their native shapes.
-        private readonly (int Kind,Vector3 Size,Shape Shape)[] shapes = new (int,Vector3,Shape)[32];
-        private int next;
+        // Native probe shapes by kind and size, per worker: 128 sets of 4, a set chosen by a hash of both, and on a miss
+        // the set's oldest shape gives way. Queries use a few hundred radii and stance or vehicle sizes at most (explosion
+        // radii vary with upgrades), so they stay made; probes that vary continuously (parkour) churn only their set.
+        private const int Sets = 128, Ways = 4;
+        private readonly (int Kind,Vector3 Size,Shape Shape)[] shapes = new (int,Vector3,Shape)[Sets*Ways];
+        private readonly byte[] oldest = new byte[Sets];
         public Shape Get(int kind,Vector3 size)
         {
-            for (int i=0;i<shapes.Length;i++)
+            uint hash = (uint)kind*0x9E3779B1u ^ (uint)BitConverter.SingleToInt32Bits(size.x)*0x85EBCA77u
+                ^ (uint)BitConverter.SingleToInt32Bits(size.y)*0xC2B2AE3Du ^ (uint)BitConverter.SingleToInt32Bits(size.z)*0x27D4EB2Fu;
+            int set = (int)((hash ^ hash >> 15) % Sets), first = set*Ways;
+            for (int i=first;i<first+Ways;i++)
                 if (shapes[i].Kind == kind && shapes[i].Size.Equals(size)) return shapes[i].Shape;
-            ref var slot = ref shapes[next++ & (shapes.Length-1)];
+            ref var slot = ref shapes[first + (oldest[set]++ & (Ways-1))];
             slot.Shape.Dispose();
             Shape shape = kind == 1 ? (Shape)SphereShape.Create(size.x) : kind == 2 ? Capsule(size.y,size.x) : Box(size);
             slot = (kind,size,shape);
