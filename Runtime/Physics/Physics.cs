@@ -42,7 +42,12 @@ public partial class CollisionWorld
         return shape;
     }
 
-    internal bool HasSupport(RigidBody body,Vector3 up,float tolerance,float minimumDot,int mask)
+    internal bool HasSupport(RigidBody body,Vector3 up,float tolerance,float minimumDot,int mask)=>
+        SupportLayers(body,up,tolerance,minimumDot,mask,true)!=0;
+
+    /// The layers (bits of mask) of every body that holds this one up, from one cast. With firstOnly the cast
+    /// stops at the first support, so the result has one bit or none.
+    internal int SupportLayers(RigidBody body,Vector3 up,float tolerance,float minimumDot,int mask,bool firstOnly=false)
     {
         up=up.normalized;
         using var shape=RetainBodyShape(body,up*tolerance,out var probe);
@@ -54,13 +59,21 @@ public partial class CollisionWorld
         {
             int count=(int)query.CastShape(cast,sweepSettings,float3.Zero,work.Sweeps.AsSpan(),out _,
                 objectLayerFilter:filter,bodyFilter:work.Exclusion);
+            if(count==work.Sweeps.Length)
+            {
+                // The storage may have dropped hits: grow it and cast again.
+                Array.Resize(ref work.Sweeps,work.Sweeps.Length*2);
+                continue;
+            }
+            int found=0;
             for(int i=0;i<count;i++)
             {
                 var normal=-Managed(work.Sweeps[i].PenetrationAxis).normalized;
-                if(Vector3.Dot(normal,up)>=minimumDot)return true;
+                if(Vector3.Dot(normal,up)<minimumDot)continue;
+                found|=1<<(nodes[work.Sweeps[i].BodyID2].Layer&31);
+                if(firstOnly)return found;
             }
-            if(count<work.Sweeps.Length)return false;
-            Array.Resize(ref work.Sweeps,work.Sweeps.Length*2);
+            return found;
         }
     }
 

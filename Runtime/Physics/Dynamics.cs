@@ -72,6 +72,13 @@ public readonly struct RigidBody : IDisposable
         World.CastBody(this,startOffset,direction,distance,layerMask,out hit);
     public bool HasSupport(Vector3 up,float tolerance,float minimumDot,int layerMask)=>
         World.HasSupport(this,up,tolerance,minimumDot,layerMask);
+    /// <summary>
+    /// The layers of everything that holds the body up, as a mask, from one cast: the bits of layerMask whose
+    /// bodies touch it within tolerance along up with a normal at least minimumDot upward. 0 means unsupported.
+    /// One call replaces several HasSupport probes against different masks.
+    /// </summary>
+    public int SupportLayers(Vector3 up,float tolerance,float minimumDot,int layerMask)=>
+        World.SupportLayers(this,up,tolerance,minimumDot,layerMask);
     public int OverlapNonAlloc(int layerMask,Collider[] results)=>World.OverlapBodyNonAlloc(this,layerMask,results);
     /// <summary>
     /// Counts what has been done to the body by hand: an impulse, a velocity, pose or motion type set, its removal.
