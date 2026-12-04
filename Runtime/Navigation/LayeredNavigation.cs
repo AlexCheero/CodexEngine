@@ -8,7 +8,7 @@ namespace CodexEngine.Navigation;
 /// <see cref="Rebuild"/> integrates one flow field per active class. Afterwards any number of agents read
 /// <see cref="Next"/> and <see cref="RouteCost"/> in parallel without locks. Grids are shared; routers are not.
 /// </summary>
-public sealed class LayeredNavigation
+public sealed partial class LayeredNavigation
 {
     public LayeredNavigationGrid Grid{get;private set;}
     /// <summary>How far, in cells, a goal moves to find a span its body class fits on.</summary>
@@ -40,6 +40,7 @@ public sealed class LayeredNavigation
         dirty=new int[grid.ProfileCount];goals=new int[grid.ProfileCount];
         approachable=new bool[grid.ProfileCount][];
         buildRange=BuildRange;
+        targets=new NavPoint[grid.ProfileCount];
         SetOpenGates(0);
     }
 
@@ -281,9 +282,9 @@ public sealed class LayeredNavigation
     {
         int column=Grid.Cell(target),support=Grid.Support(column,target.Y);
         int elevation=support<0?(int)MathF.Floor(target.Y):0;
-        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation)
+        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || cachedIntegral)
         {
-            cachedColumn=column;cachedSupport=support;cachedY=elevation;cachedMask=0;
+            cachedColumn=column;cachedSupport=support;cachedY=elevation;cachedMask=0;cachedIntegral=false;
         }
         int count=0,changedRegions=0;
         for(int p=0;p<fields.Length;p++)

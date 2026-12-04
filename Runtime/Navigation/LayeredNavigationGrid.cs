@@ -21,7 +21,7 @@ public readonly record struct LayeredGate(int Edge,byte Group,byte Blocked);
 /// neighbouring columns. The grid is immutable and shared: create a <see cref="LayeredNavigation"/> per user.
 /// An alternative to <see cref="Runtime.NavigationMesh"/> for crowds that need flow fields across storeys.
 /// </summary>
-public sealed class LayeredNavigationGrid
+public sealed partial class LayeredNavigationGrid
 {
     public const uint Magic=0x314E4C43; // "CLN1"
     public const int MaxProfiles=8;
@@ -97,6 +97,30 @@ public sealed class LayeredNavigationGrid
             if((uint)gate.Edge>=(uint)Links.Length || gate.Group>30)throw new ArgumentException("Gate edge or group out of range.");
     }
 
+    /// <summary>
+    /// As the other constructor, and also takes integer queries (<see cref="NavPoint"/>) with
+    /// <paramref name="unitsPerMetre"/> units to the metre. The cell size and origin must be whole numbers of units.
+    /// </summary>
+    public LayeredNavigationGrid(int width,int length,float cellSize,Vector3 origin,int profileCount,
+        ReadOnlySpan<int> columnStarts,ReadOnlySpan<LayeredSpan> spans,ReadOnlySpan<int> edgeStarts,
+        ReadOnlySpan<LayeredEdge> edges,ReadOnlySpan<LayeredGate> gates,int unitsPerMetre)
+        :this(width,length,cellSize,origin,profileCount,columnStarts,spans,edgeStarts,edges,gates)
+    {
+        if(unitsPerMetre<=0)throw new ArgumentOutOfRangeException(nameof(unitsPerMetre));
+        static int Whole(float metres,int perMetre,string what)
+        {
+            double units=(double)metres*perMetre;
+            if(units!=Math.Round(units) || Math.Abs(units)>1<<30)throw new ArgumentException($"The {what} is not a whole number of units.");
+            return (int)units;
+        }
+        int cell=Whole(cellSize,unitsPerMetre,"cell size");
+        Units=new(unitsPerMetre,cell,Whole(origin.X,unitsPerMetre,"origin"),Whole(origin.Y,unitsPerMetre,"origin"),
+            Whole(origin.Z,unitsPerMetre,"origin"));
+        FloorUnit=new int[NodeCount];
+        for(int i=0;i<FloorUnit.Length;i++)FloorUnit[i]=(int)Math.Round((double)Floors[i]*unitsPerMetre);
+        SupportUnits=(int)Math.Floor((double)SupportTolerance*unitsPerMetre);
+    }
+
     // Spatial queries.
 
     /// <summary>The column under a point, or -1 outside the grid.</summary>
@@ -149,6 +173,8 @@ public sealed class LayeredNavigationGrid
     // Gate states share their edge masks and region atlases between every router on this grid.
     internal GateState State(int openGroups)
     {
+        // Raster grids have no gates and build their one state up front: no lock on the query path.
+        if(rasterState!=null)return rasterState;
         if(Gates.Length==0)openGroups=0;
         lock(states)
         {

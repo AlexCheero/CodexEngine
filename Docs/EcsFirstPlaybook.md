@@ -63,6 +63,7 @@ A port is done when all of these hold:
 | Tests without sockets | `SimulatedNetwork`, `NetworkConditions` | `CodexNetworking/Transport/Simulator/` |
 | Physics | `CollisionWorld` service, `PhysicsStepRequest`, `PhysicsStepSystem`, `BodySampleSystem`, `BodySample` | `Runtime/Physics/` |
 | Streaming | `WorldStreamer<T>`, `ICellSource<T>` | `Runtime/Streaming/` |
+| Navigation | Layered grids and flow fields (`LayeredNavigationGrid`, `LayeredNavigation`: `Rebuild`, `Next`, `RouteCost`); lockstep-safe raster grids: `NavigationRaster` (blocked cells, owner stamps, exact `ClearSweep` / `DiscClear`, `Clearance`), `LayeredNavigationGrid.FromRaster` with `ClearanceClasses.Collapse`, and the integer API on `NavPoint` (`Resolve`, `ClearWalkSegment`, `Seek`, `SnapGoal`, `Rebuild`) | `Runtime/Navigation/`, `Docs/Raster-navigation.md` |
 | Sound | `SoundBudget`, `OneShotBank` (one-shots); `LoopBudget`, `LoopBank` (looped voices, virtualized) | `Audio/` |
 | Local lights | `LocalLight`, `LightFlash`, `world.Spawn(light)`, `LightFlashSystem` | `Runtime/Lighting/` |
 

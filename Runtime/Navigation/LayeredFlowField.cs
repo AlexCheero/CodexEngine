@@ -28,6 +28,8 @@ internal sealed class LayeredFlowAtlas
         // then those with no way back.
         internal Portal[] Entrances;
         internal Vector3 Center;
+        // Raster grids: sums of column x, column z and floor units, for an exact integer centre distance.
+        internal long SumX,SumZ,SumH;
     }
     internal sealed class Portal(int region,int size)
     {
@@ -64,11 +66,14 @@ internal sealed class LayeredFlowAtlas
             int head=0,tail=1,region=sectors.Count;
             Region[seed]=region;queue[0]=seed;
             Vector3 center=default;
+            bool integral=grid.Raster!=null;
+            long sumX=0,sumZ=0,sumH=0;
             while(head<tail)
             {
                 int node=queue[head];Local[node]=head++;
                 int column=grid.Column[node];
-                center+=new Vector3(column%width,grid.Floors[node]/cellSize,column/width);
+                if(integral){sumX+=column%width;sumZ+=column/width;sumH+=grid.FloorUnit[node];}
+                else center+=new Vector3(column%width,grid.Floors[node]/cellSize,column/width);
                 for(int e=grid.Edges[node];e<grid.Edges[node+1];e++)
                 {
                     ref readonly var edge=ref links[e];
@@ -77,7 +82,7 @@ internal sealed class LayeredFlowAtlas
                     Region[to]=region;queue[tail++]=to;
                 }
             }
-            sectors.Add(new(queue.AsSpan(0,tail).ToArray()){Center=center/tail});
+            sectors.Add(new(queue.AsSpan(0,tail).ToArray()){Center=integral?default:center/tail,SumX=sumX,SumZ=sumZ,SumH=sumH});
             Largest=Math.Max(Largest,tail);
         }
         Sectors=sectors.ToArray();
@@ -111,7 +116,8 @@ internal sealed class LayeredFlowAtlas
                     int distance=portal.Distance[i];if(distance==int.MaxValue)continue;
                     frontier.Enqueue(sector.Nodes[i],distance);cheapest=Math.Min(cheapest,distance);
                 }
-                portal.TransitCost=cheapest+(int)(10*Vector3.Distance(sector.Center,Sectors[portal.To].Center));
+                portal.TransitCost=cheapest+(grid.Raster!=null?TenCentreDistance(sector,Sectors[portal.To],grid.Units.Cell)
+                    :(int)(10*Vector3.Distance(sector.Center,Sectors[portal.To].Center)));
                 Integrate(region,portal.Next,portal.Distance,frontier);
             }
         }
@@ -129,6 +135,15 @@ internal sealed class LayeredFlowAtlas
         foreach(var portal in Sectors[r].Exits)
             if(portal.Reverse==null)entrances[portal.To].Add(portal);
         for(int r=0;r<Sectors.Length;r++)Sectors[r].Entrances=entrances[r].ToArray();
+    }
+
+    // floor(10 · the distance between two regions' mean centres, in cells, floors scaled by the cell size), exactly.
+    private static int TenCentreDistance(Sector a,Sector b,int cell)
+    {
+        long na=a.Nodes.Length,nb=b.Nodes.Length;
+        Int128 dx=(Int128)a.SumX*nb-(Int128)b.SumX*na,dz=(Int128)a.SumZ*nb-(Int128)b.SumZ*na,dh=(Int128)a.SumH*nb-(Int128)b.SumH*na;
+        var sum=(UInt128)(100*((dx*dx+dz*dz)*cell*cell+dh*dh));
+        return (int)(NavMath.Isqrt(sum)/(ulong)(na*nb*cell));
     }
 
     internal void Integrate(int region,int[] next,int[] distances,PriorityQueue<int,int> frontier)
