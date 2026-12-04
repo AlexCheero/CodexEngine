@@ -53,14 +53,14 @@ public sealed class LayeredNavigationBuildSettings
 /// </summary>
 public sealed class LayeredNavigationBuilder : IDisposable
 {
-    private sealed class Node(float floor,float ceiling,float slope,int profiles)
+    internal sealed class Node(float floor,float ceiling,float slope,int profiles)
     {
         public readonly float Floor=floor,Ceiling=ceiling,Slope=slope;
         public readonly float[] Feet=new float[profiles];
         public byte Fits,Flags;
     }
     // Gates hold one blocked-profile byte per group, group g in byte g.
-    private readonly record struct Link(int To,byte Mask,byte Climb,ulong Gates)
+    internal readonly record struct Link(int To,byte Mask,byte Climb,ulong Gates)
     {
         public byte Gate(int group)=>(byte)(Gates>>(group*8));
     }
@@ -103,8 +103,10 @@ public sealed class LayeredNavigationBuilder : IDisposable
 
     private int Width=>settings.Width;
     private static J.Vector3 Jv(Vector3 v)=>new(v.X,v.Y,v.Z);
-    private Vector3 Center(int column,float y)=>new(settings.Origin.X+(column%Width+.5f)*settings.CellSize,y,
-        settings.Origin.Z+(column/Width+.5f)*settings.CellSize);
+    private Vector3 Center(int column,float y)=>Center(column%Width,column/Width,y);
+    /// <summary>The centre of column (x, z) counted from the settings' origin; x and z may lie outside the grid.</summary>
+    internal Vector3 Center(int x,int z,float y)=>new(settings.Origin.X+(x+.5f)*settings.CellSize,y,
+        settings.Origin.Z+(z+.5f)*settings.CellSize);
 
     // Whole grid.
 
@@ -191,7 +193,21 @@ public sealed class LayeredNavigationBuilder : IDisposable
     // support a flat sole above its centre ray). Sweeping that sole upwards tests the entire standing volume.
     private Node[] BakeColumn(int col)
     {
-        var p=Center(col,0);
+        var column=BakeSpans(Center(col,0));
+        if(settings.Flags!=null && column.Length>0)
+        {
+            var spans=new LayeredSpan[column.Length];
+            for(int i=0;i<spans.Length;i++)spans[i]=new(column[i].Floor,column[i].Ceiling,column[i].Fits,0);
+            settings.Flags(col,spans);
+            for(int i=0;i<spans.Length;i++)column[i].Flags=spans[i].Flags;
+        }
+        return column;
+    }
+
+    /// <summary>The standing spans of the column whose centre is <paramref name="p"/> (its height is ignored), lowest
+    /// first, without game flags. Safe on any thread.</summary>
+    internal Node[] BakeSpans(Vector3 p)
+    {
         int count=VerticalHits(p.X,p.Z,true),roofCount=VerticalHits(p.X,p.Z,false);
         var buffer=hits.Value;var roofs=ceilings.Value;
         float skin=settings.Skin,minNormal=settings.MinNormal;int walk=settings.WalkLayers;
@@ -250,13 +266,6 @@ public sealed class LayeredNavigationBuilder : IDisposable
                 node.Fits|=(byte)(1<<k);node.Feet[k]=feet;
             }
             if(node.Fits!=0)column.Add(node);
-        }
-        if(settings.Flags!=null && column.Count>0)
-        {
-            var spans=new LayeredSpan[column.Count];
-            for(int i=0;i<spans.Length;i++)spans[i]=new(column[i].Floor,column[i].Ceiling,column[i].Fits,0);
-            settings.Flags(col,spans);
-            for(int i=0;i<spans.Length;i++)column[i].Flags=spans[i].Flags;
         }
         return column.ToArray();
     }
@@ -346,8 +355,14 @@ public sealed class LayeredNavigationBuilder : IDisposable
     private Link Connect(Node[][] columns,int col,int col2,int fromIndex,int toIndex,int to)
     {
         var n=columns[col][fromIndex];var m=columns[col2][toIndex];
+        return Connect(n,m,Center(col,n.Floor),Center(col2,m.Floor),to);
+    }
+
+    /// <summary>The walk link from span <paramref name="n"/> (column centre <paramref name="a"/> at its floor) to span
+    /// <paramref name="m"/> of a neighbouring column (centre <paramref name="b"/>), per body class. Safe on any thread.</summary>
+    internal Link Connect(Node n,Node m,Vector3 a,Vector3 b,int to)
+    {
         int eligible=n.Fits&m.Fits;
-        var a=Center(col,n.Floor);var b=Center(col2,m.Floor);
         if(eligible==0)return default;
         bool wall=Math.Abs(a.Y-b.Y)>settings.MantleHeight;
         if(wall && !HasClimbFace(a,b) || !GroundBetween(a,b,out float rise))return default;
@@ -409,19 +424,9 @@ public sealed class LayeredNavigationBuilder : IDisposable
                     }
                     if(b<0)continue;
                     var m=columns[col2][b-starts[col2]];
-                    byte mask=0;
-                    for(int k=0;k<profiles.Length;k++)
-                    {
-                        byte bit=(byte)(1<<k);
-                        if((n.Fits&m.Fits&bit)==0 || n.Floor-m.Floor<=profiles[k].Step)continue;
-                        bool linked=false;
-                        foreach(var link in links[a])if(link.To==b && (link.Mask&bit)!=0){linked=true;break;}
-                        if(linked)continue;
-                        // Walk off the ledge at its own height, then fall straight down onto the floor below.
-                        var top=Center(col,n.Feet[k]);var bottom=Center(col2,m.Feet[k]);
-                        var over=new Vector3(bottom.X,top.Y+.065f,bottom.Z);
-                        if(!Blocked(k,top+Vector3.UnitY*.065f,over,settings.WalkLayers) && !Blocked(k,over,bottom,settings.WalkLayers))mask|=bit;
-                    }
+                    byte linked=0;
+                    foreach(var link in links[a])if(link.To==b)linked|=link.Mask;
+                    byte mask=DropMask(n,m,Center(col,0),Center(col2,0),linked);
                     if(mask!=0)(found??=[]).Add((a,new(b,mask,0,0)));
                 }
             }
@@ -435,6 +440,24 @@ public sealed class LayeredNavigationBuilder : IDisposable
                 if(same<0)links[a].Add(link);
                 else links[a][same]=links[a][same] with{Mask=(byte)(links[a][same].Mask|link.Mask)};
             }
+    }
+
+    /// <summary>The body classes that walk off ledge span <paramref name="n"/> (column centre <paramref name="a"/>) and
+    /// fall onto span <paramref name="m"/> of the neighbouring column (centre <paramref name="b"/>), leaving out
+    /// <paramref name="linked"/>, the classes that already walk there. Heights of the centres are ignored.</summary>
+    internal byte DropMask(Node n,Node m,Vector3 a,Vector3 b,byte linked)
+    {
+        byte mask=0;
+        for(int k=0;k<profiles.Length;k++)
+        {
+            byte bit=(byte)(1<<k);
+            if((n.Fits&m.Fits&bit)==0 || (linked&bit)!=0 || n.Floor-m.Floor<=profiles[k].Step)continue;
+            // Walk off the ledge at its own height, then fall straight down onto the floor below.
+            var top=new Vector3(a.X,n.Feet[k],a.Z);var bottom=new Vector3(b.X,m.Feet[k],b.Z);
+            var over=new Vector3(bottom.X,top.Y+.065f,bottom.Z);
+            if(!Blocked(k,top+Vector3.UnitY*.065f,over,settings.WalkLayers) && !Blocked(k,over,bottom,settings.WalkLayers))mask|=bit;
+        }
+        return mask;
     }
 
     // Numbers spans, keeps the previous grid's links away from the changed box [x0,x1]x[z0,z1] and

@@ -23,6 +23,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ThirdParty", "ThirdParty", 
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "FNA", "FNA", "{38DBC670-C8DF-9037-6AD2-F818EB942475}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexEngine.Tests", "Tests\CodexEngine.Tests\CodexEngine.Tests.csproj", "{DD97AFB5-5895-4753-A123-51DD87B19015}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -105,6 +109,18 @@ Global
 		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x64.Build.0 = Release|Any CPU
 		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x86.ActiveCfg = Release|Any CPU
 		{79266396-3250-49EC-BDC7-938ABBF0C045}.Release|x86.Build.0 = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|x64.Build.0 = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Debug|x86.Build.0 = Debug|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|x64.ActiveCfg = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|x64.Build.0 = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|x86.ActiveCfg = Release|Any CPU
+		{DD97AFB5-5895-4753-A123-51DD87B19015}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -112,5 +128,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{79266396-3250-49EC-BDC7-938ABBF0C045} = {FA674B5A-3394-926C-2B1E-70E5B00E4A5C}
 		{38DBC670-C8DF-9037-6AD2-F818EB942475} = {356D9C46-07F5-7F13-4EEF-5DD22B885BE8}
+		{DD97AFB5-5895-4753-A123-51DD87B19015} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

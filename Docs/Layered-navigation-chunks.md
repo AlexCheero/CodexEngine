@@ -1,0 +1,70 @@
+# Streamed layered navigation
+
+Routes over streets, roofs, storeys and sewers in a world that streams by cells. Everything is in
+`Runtime/Navigation/` (namespace `CodexEngine.Navigation`): `LayeredNavChunk.cs` (data, save and load, patches, links),
+`LayeredNavChunkBuilder.cs` (the bake), `ChunkedLayeredNav.cs` (the world and its search). Checks:
+`Tests/CodexEngine.Tests` (`dotnet run -c Release`, a test name filter as the argument).
+
+## Data
+
+- A chunk (`LayeredNavChunk`) is one square cell of a lattice: `Columns`² columns of `Step` metres from the lattice
+  `Origin` (a city cell of 192 m is 320 columns of 0.6 m). Chunk (x, z) covers columns `[x*Columns, (x+1)*Columns)`.
+- A column holds its walkable spans, lowest first, at most 15: the floor in centimetres (`short`), `NavSpanFlags`
+  (`Surface`, `Indoor`, `Sewer`, `Roof`, `Stairs`, `Crossing`, two spare bits) and per direction (the eight of
+  `FlowDirections`) a `NavStep`: `Walk`, `Climb` (a vault up or down to `MantleHeight`) or `Drop` (one way, to
+  `DropHeight`).
+- Which span of the next column a step lands on is not stored. It follows from the heights (`NavSpanGrid.ResolveWalk`:
+  the nearest within the vault height; `ResolveDrop`: the highest below), worked out when the chunk loads and, across a
+  border, when the neighbour does (stitching). The bake uses the same rule, so the two always agree.
+- `Links` are the chunk's baked `NavLink`s (ladders, manholes, summary links): kind, two world points on the floors of
+  their spans, a cost in metres of walking (raised to at least the ends' horizontal distance), a game payload, `OneWay`.
+- The coarse graph: one node per stretch of a border crossed on one layer (at most `MaxCrossing` columns) and per baked
+  link end, with the walking cost between every pair of nodes of the chunk (a Dijkstra from each, at bake time).
+- Files: `chunk.Save(path)` / `LayeredNavChunk.Load(path)`, gzip, magic `CLC1`. Heights are stored as differences
+  from the span before, which compresses well.
+
+## Baking
+
+1. Load the cell's collision into a `CollisionWorld` (and the ring of columns round it: a chunk bakes one column of each
+   neighbour so its border steps match theirs), then `OptimizeBroadPhase()`.
+2. `var builder = new LayeredNavChunkBuilder(world, settings)`; settings: `Columns`, `Step`, `Origin`, `Body`
+   (height, radius, step), `Bottom`, `Top`, `WalkLayers`, `MantleHeight`, `DropHeight`, `Watertight` (closed colliders:
+   a floor inside one is solid), `Flags` (a `NavColumnFlags` callback that sets each column's span flags from its
+   centre; without it a span under the sky is `Surface` when lowest, else `Roof`, and one under a ceiling `Indoor`).
+3. `builder.Build(x, z, links, workers)` with the chunk's baked links (both ends inside it) and a `RangeWorkers`. Each
+   column, step and coarse source is one work item writing only its own result: the chunk is the same, byte for byte,
+   on any number of threads.
+
+The column and step tests are `LayeredNavigationBuilder`'s (`BakeSpans`, `Connect`, `DropMask`), shared with the fixed
+grid. Walls higher than `MantleHeight` are not climbed: put a ladder link there.
+
+## Runtime
+
+```csharp
+var nav = new ChunkedLayeredNav(settings) { MaxWindow = 400, MaxExpanded = 40000 };
+nav.Add(LayeredNavChunk.Load(path));                // as a cell streams in; Remove(x, z) as it goes
+int door = nav.AddLink(new NavLink(NavLinkKind.Door, outside, inside, 2, doorEntity));
+nav.SetLinkEnabled(door, false);                    // locked
+var patch = nav.RentPatch(width, length, corner);   // an opened building's rooms, pooled
+patch.AddSpan(x, z, floor, NavSpanFlags.Indoor, openDirections);
+int id = nav.AddPatch(patch);                       // RemovePatch(id) gives it back to the pool
+PathStatus s = nav.FindPath(from, to, corners, links, out int count, NavLinkKinds.All);
+```
+
+- `FindPath` writes corners with their floor heights and, per corner, a `NavCornerLink`: the link to take from it to the
+  next (`Link` id, `Kind`, `Payload`), a grid vault (`Jump`) or drop (`Drop`, both with `Link` -1), or `None`. Where the
+  route starts by taking a link, the first corner is the start itself. `allowed` masks link kinds, vaults and drops.
+- It is also an `IPathfinder` (corners only), so `GridPathfinder` callers switch by changing the service.
+- The search: A* over spans in a window round the start and the goal (`MaxWindow`, `Margin`) with a budget
+  (`MaxExpanded`); past either the result is `Partial`, ending at the expanded span nearest the goal. A goal beyond the
+  window, or not reached within it, is planned on the coarse graph first (`MaxCoarseExpanded`), then walked leg by leg
+  with the fine search (`MaxRouteExpanded` in all). Runtime links and patches are taken by the fine search only; a
+  route into a patch from afar plans to its anchor (the lattice end of its first link).
+- Corners are string-pulled within a layer: a corner is skipped where a straight walk to a later one stays on `Walk`
+  steps, `Clearance` metres to each side. Links, vaults and drops always keep their corners.
+- `TryGetFloor(point)` gives the span under a point (the highest at most `SupportRise` above it) and its flags;
+  `Walkable(a, b)` tests a straight walk.
+- Queries run from any thread at once, borrow scratch from a pool and allocate nothing once warm (the test checks with
+  `GC.GetAllocatedBytesForCurrentThread`). The result depends only on the loaded data and the query. Adding and
+  removing chunks, patches and links locks and is for one thread; change them between query batches when results must
+  be reproducible.
