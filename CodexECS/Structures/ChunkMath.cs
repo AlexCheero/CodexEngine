@@ -13,9 +13,10 @@ namespace CodexECS
     /// Kernels over a chunk's page (FilterChunks.cs): 64 components in, 64 bits out. The answers are the same bits as the
     /// scalar code written beside each (element-wise IEEE operations in the same order, no fused multiply-add, no
     /// approximations), so a system may use them in the simulation; the vector path runs where AVX2 is, the scalar one
-    /// elsewhere.
+    /// elsewhere. The integer kernels (ChunkMath.Int.cs) are exact 64-bit range and disc tests for lockstep simulations
+    /// whose positions are integers.
     /// </summary>
-    public static class ChunkMath
+    public static partial class ChunkMath
     {
         /// <summary>
         /// Bit i set where points[i] lies within <paramref name="radius"/> of <paramref name="center"/>, exactly as
@@ -28,7 +29,7 @@ namespace CodexECS
             int i = 0;
             ulong within = 0;
 #if NET7_0_OR_GREATER
-            if (Avx2.IsSupported)
+            if (Avx2.IsSupported && !ForceScalar)
             {
                 // Eight points are 24 floats: three vectors, deinterleaved by blends and one permute per axis.
                 ref float f = ref Unsafe.As<Vector3, float>(ref MemoryMarshal.GetReference(points));
