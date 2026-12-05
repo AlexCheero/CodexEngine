@@ -80,7 +80,8 @@ public sealed class NavigationRaster
 
     /// <summary>
     /// Blocks the cells of a w by h mask (row-major, non-zero = stamped) placed at (cx0, cz0) for a non-zero owner key.
-    /// Cells off the raster are ignored. Clearance is brought up to date around the stamp.
+    /// Cells off the raster are ignored. Clearance is brought up to date around the stamp; the cells whose blocked state
+    /// changed go to the dirty log (<see cref="DirtySince"/>), which <see cref="LayeredNavigationGrid.Refresh"/> reads.
     /// </summary>
     public void Stamp(int owner,int cx0,int cz0,int w,int h,ReadOnlySpan<byte> mask)=>Apply(owner,cx0,cz0,w,h,mask,true);
     /// <summary>Takes back a <see cref="Stamp"/> of the same owner and mask.</summary>
@@ -92,11 +93,17 @@ public sealed class NavigationRaster
         if(w<0 || h<0 || mask.Length<w*h)throw new ArgumentException("The mask is smaller than w by h.");
         int x0=Math.Max(0,cx0),z0=Math.Max(0,cz0),x1=Math.Min(Width-1,cx0+w-1),z1=Math.Min(Length-1,cz0+h-1);
         if(x0>x1 || z0>z1)return;
+        // The cells whose blocked state flips: the dirty rectangle of this change.
+        int dx0=int.MaxValue,dz0=int.MaxValue,dx1=-1,dz1=-1;
         for(int z=z0;z<=z1;z++)
         for(int x=x0;x<=x1;x++)
         {
             if(mask[(z-cz0)*w+x-cx0]==0)continue;
             int i=z*Width+x;
+            if(terrain[i]==0 && stamps[i]==(add?0:1))
+            {
+                dx0=Math.Min(dx0,x);dz0=Math.Min(dz0,z);dx1=Math.Max(dx1,x);dz1=Math.Max(dz1,z);
+            }
             if(add)
             {
                 if(stamps[i]==ushort.MaxValue)throw new InvalidOperationException("Too many stamps on one cell.");
@@ -110,7 +117,49 @@ public sealed class NavigationRaster
             owners[i]^=owner;
         }
         Version++;
+        if(dx1>=0)LogDirty(dx0,dz0,dx1,dz1);
         Recompute(x0,z0,x1,z1);
+    }
+
+    // ---- the dirty log: for each change of blocked cells, the version it made and the cells' bounding rectangle.
+    // When full, the two oldest entries merge (their union, the newer version), so an old reader gets a superset.
+
+    private const int DirtyLogSize=32;
+    private readonly int[] dirtyVersion=new int[DirtyLogSize];
+    private readonly int[] dirtyRect=new int[DirtyLogSize*4];
+    private int dirtyCount;
+
+    private void LogDirty(int x0,int z0,int x1,int z1)
+    {
+        if(dirtyCount==DirtyLogSize)
+        {
+            dirtyRect[4]=Math.Min(dirtyRect[0],dirtyRect[4]);dirtyRect[5]=Math.Min(dirtyRect[1],dirtyRect[5]);
+            dirtyRect[6]=Math.Max(dirtyRect[2],dirtyRect[6]);dirtyRect[7]=Math.Max(dirtyRect[3],dirtyRect[7]);
+            Array.Copy(dirtyVersion,1,dirtyVersion,0,DirtyLogSize-1);
+            Array.Copy(dirtyRect,4,dirtyRect,0,(DirtyLogSize-1)*4);
+            dirtyCount--;
+        }
+        dirtyVersion[dirtyCount]=Version;
+        dirtyRect[dirtyCount*4]=x0;dirtyRect[dirtyCount*4+1]=z0;dirtyRect[dirtyCount*4+2]=x1;dirtyRect[dirtyCount*4+3]=z1;
+        dirtyCount++;
+    }
+
+    /// <summary>
+    /// The cells whose blocked state changed after <paramref name="version"/> (a <see cref="Version"/> read earlier):
+    /// false when none did; else a rectangle of cells (inclusive) holding every one of them, at most a little larger
+    /// for readers more than 32 changes behind. Grids built from the raster use it to refresh. 0 B.
+    /// </summary>
+    public bool DirtySince(int version,out int x0,out int z0,out int x1,out int z1)
+    {
+        x0=z0=int.MaxValue;x1=z1=-1;
+        for(int i=dirtyCount-1;i>=0 && dirtyVersion[i]-version>0;i--)
+        {
+            x0=Math.Min(x0,dirtyRect[i*4]);z0=Math.Min(z0,dirtyRect[i*4+1]);
+            x1=Math.Max(x1,dirtyRect[i*4+2]);z1=Math.Max(z1,dirtyRect[i*4+3]);
+        }
+        if(x1>=0)return true;
+        x0=z0=0;
+        return false;
     }
 
     // Row distances in the changed rows, clearance wherever it can see them.

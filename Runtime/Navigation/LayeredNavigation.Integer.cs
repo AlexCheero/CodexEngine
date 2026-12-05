@@ -148,7 +148,6 @@ public sealed partial class LayeredNavigation
     private int Approach(int goal,NavPoint target,int profile)
     {
         if(ApproachSearchCells<=0 || Approachable(goal,profile))return goal;
-        var reach=approachable[profile];
         int mask=1<<profile,width=Grid.Width,c=Grid.Column[goal],cx=c%width,cz=c/width,r=ApproachSearchCells,best=-1;
         int floor=Grid.FloorUnit[goal]-Grid.Units.PerMetre;
         long bestDistance=long.MaxValue;
@@ -156,7 +155,7 @@ public sealed partial class LayeredNavigation
         for(int x=Math.Max(0,cx-r);x<=Math.Min(width-1,cx+r);x++)
         {
             int n=Grid.Support(z*width+x,floor);
-            if(n<0 || Grid.FloorUnit[n]>floor || !reach[n] || (Grid.Occupancy[n]&mask)==0)continue;
+            if(n<0 || Grid.FloorUnit[n]>floor || !Grid.Approachable(n,profile) || (Grid.Occupancy[n]&mask)==0)continue;
             var at=Grid.CenterOf(n);
             long ddx=(long)at.X-target.X,ddz=(long)at.Z-target.Z;
             long d=ddx*ddx+ddz*ddz;
@@ -179,8 +178,9 @@ public sealed partial class LayeredNavigation
     {
         int column=Grid.Cell(target.X,target.Z),support=Grid.Support(column,target.Y);
         int elevation=support<0?(int)NavMath.FloorDiv(target.Y,Grid.Units.PerMetre):0;
-        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || !cachedIntegral)
+        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || !cachedIntegral || gridVersion!=Grid.Version)
         {
+            gridVersion=Grid.Version;
             cachedColumn=column;cachedSupport=support;cachedY=elevation;cachedMask=0;cachedIntegral=true;
         }
         int count=0,changedRegions=0;
@@ -194,7 +194,7 @@ public sealed partial class LayeredNavigation
                 int goal=GoalNear(target,p,column,support);
                 goals[p]=goal>=0?Approach(goal,target,p):goal;cachedMask|=1<<p;
             }
-            if(field.Goal==goals[p])continue;
+            if(field.Goal==goals[p] && field.Current)continue;
             dirty[count++]=p;
             if(field.ChangesRegion(goals[p]))changedRegions++;
         }

@@ -89,8 +89,8 @@ public sealed partial class LayeredNavigationGrid
     /// <paramref name="profileRadius"/>[p] (ascending, 0 = any open cell; <see cref="ClearanceClasses.Collapse"/> gives
     /// the radii that differ). Links join the eight neighbours where both spans hold the class, a diagonal only where
     /// both side cells hold it too. Transit costs are integers, so routes are the same on every machine. No gates.
-    /// The raster is kept for sweeps; stamping it later does not change this grid. Routing tables for every class are
-    /// built here, on <paramref name="jobs"/> when given. Load-time code.
+    /// The raster is kept for sweeps; stamping it changes this grid at the next <see cref="Refresh"/>. Routing tables
+    /// for every class are built here, on <paramref name="jobs"/> when given. Load-time code.
     /// </summary>
     public static LayeredNavigationGrid FromRaster(NavigationRaster raster,ReadOnlySpan<int> heights,ReadOnlySpan<int> profileRadius,
         int perMetre,JobScheduler jobs=null)
@@ -117,23 +117,14 @@ public sealed partial class LayeredNavigationGrid
             for(int x=0;x<width;x++)
             {
                 int node=z*width+x;
-                if(!linkPass)
-                {
-                    if(raster.Blocked(x,z))continue;
-                    int clear=raster.Clearance(x,z),mask=0;
-                    for(int p=0;p<profiles;p++)if(clear>=radii[p])mask|=1<<p;
-                    occupancy[node]=(byte)mask;
-                    continue;
-                }
+                if(!linkPass){occupancy[node]=RasterOccupancy(raster,radii,x,z);continue;}
                 for(int s=0;s<RasterSlots;s++)
                 {
                     int xx=x+slotX[s],zz=z+slotZ[s];
                     if((uint)xx>=(uint)width || (uint)zz>=(uint)length){links[node*RasterSlots+s]=new(node,0,0,0,0,0);continue;}
                     int to=zz*width+xx;
-                    int mask=occupancy[node]&occupancy[to];
-                    bool diagonal=slotX[s]!=0 && slotZ[s]!=0;
-                    if(diagonal)mask&=occupancy[z*width+xx]&occupancy[zz*width+x];
-                    int straight=diagonal?14:10;
+                    int mask=RasterMask(occupancy,width,x,z,s);
+                    int straight=slotX[s]!=0 && slotZ[s]!=0?14:10;
                     // The same rule as the float grid (40 per cell of rise, rounded half to even), in integers.
                     int reverse=straight+(int)NavMath.RoundHalfEven(40L*Math.Max(0,h[node]-h[to]),cell);
                     int forward=straight+(int)NavMath.RoundHalfEven(40L*Math.Max(0,h[to]-h[node]),cell);
@@ -150,9 +141,14 @@ public sealed partial class LayeredNavigationGrid
         long support=Math.Min(perMetre*8L/10,cell*55L/100);
         var grid=new LayeredNavigationGrid(raster,perMetre,h,radii,occupancy,links,(int)support);
         var atlases=new LayeredFlowAtlas[profiles];
-        if(jobs!=null)jobs.Run(profiles,1,(a,b)=>{for(int p=a;p<b;p++)atlases[p]=new(grid,links,p);});
-        else for(int p=0;p<profiles;p++)atlases[p]=new(grid,links,p);
+        if(jobs!=null)jobs.Run(profiles,1,(a,b)=>{for(int p=a;p<b;p++)atlases[p]=new(grid,links,p,true);});
+        else for(int p=0;p<profiles;p++)atlases[p]=new(grid,links,p,true);
         grid.rasterState=new GateState(links,atlases);
+        grid.rasterSeen=raster.Version;
+        int tiles=((width+LayeredFlowAtlas.Tile-1)/LayeredFlowAtlas.Tile)*((length+LayeredFlowAtlas.Tile-1)/LayeredFlowAtlas.Tile);
+        grid.tileBits=new byte[tiles];grid.touchedTiles=new int[tiles];
+        grid.refreshed=new int[profiles];
+        grid.refreshRange=grid.RefreshRange;
         return grid;
     }
 }

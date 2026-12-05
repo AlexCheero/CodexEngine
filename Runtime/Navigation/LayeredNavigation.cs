@@ -29,16 +29,14 @@ public sealed partial class LayeredNavigation
     private readonly int[] dirty,goals;
     private readonly Action<int,int> buildRange;
     private int cachedColumn=-2,cachedSupport=-2,cachedY,cachedMask;
-    // Per body class: spans agents can walk (or drop) to from the level's main walkable mass with every gate open.
-    // Gates stay out of it: a target behind a shut door keeps having no route, as before.
-    private readonly bool[][] approachable;
+    // The grid version the goals were snapped on.
+    private int gridVersion;
 
     public LayeredNavigation(LayeredNavigationGrid grid)
     {
         Grid=grid;
         fields=new LayeredFlowField[grid.ProfileCount];
         dirty=new int[grid.ProfileCount];goals=new int[grid.ProfileCount];
-        approachable=new bool[grid.ProfileCount][];
         buildRange=BuildRange;
         targets=new NavPoint[grid.ProfileCount];
         fieldStamp=new int[grid.ProfileCount];
@@ -61,61 +59,21 @@ public sealed partial class LayeredNavigation
     /// <summary>
     /// Whether agents of a class can walk to this span from the level's main walkable mass, every gate open: the
     /// largest set of spans that all reach each other, and everything it reaches by walking, climbing or dropping.
+    /// Kept on the grid (<see cref="LayeredNavigationGrid.Approachable"/>).
     /// </summary>
-    public bool Approachable(int node,int profile)=>node>=0 && (approachable[profile]??=FindApproachable(profile))[node];
+    public bool Approachable(int node,int profile)=>Grid.Approachable(node,profile);
 
-    private bool[] FindApproachable(int profile)
+    /// <summary>
+    /// Whether the grid changed (<see cref="LayeredNavigationGrid.Refresh"/>) since a field of this router was built:
+    /// such a field answers no route (<see cref="Next"/> -1) until the next rebuild that includes its class.
+    /// </summary>
+    public bool Stale
     {
-        int count=Grid.NodeCount,mask=1<<profile;
-        var links=Grid.Links;
-        // Iterative Tarjan: strongly connected components of the class's links.
-        var index=new int[count];Array.Fill(index,-1);
-        var low=new int[count];var component=new int[count];var onStack=new bool[count];
-        var stack=new int[count];var call=new (int Node,int Next)[count];
-        int counter=0,top=0,components=0,largest=-1,largestSize=0;
-        for(int root=0;root<count;root++)
+        get
         {
-            if(index[root]>=0 || (Grid.Occupancy[root]&mask)==0)continue;
-            int depth=0;call[depth++]=(root,Grid.Edges[root]);
-            index[root]=low[root]=counter++;stack[top++]=root;onStack[root]=true;
-            while(depth>0)
-            {
-                ref var frame=ref call[depth-1];
-                int v=frame.Node;
-                if(frame.Next<Grid.Edges[v+1])
-                {
-                    ref readonly var e=ref links[frame.Next++];
-                    if((e.Profiles&mask)==0)continue;
-                    int w=e.To;
-                    if(index[w]<0){index[w]=low[w]=counter++;stack[top++]=w;onStack[w]=true;call[depth++]=(w,Grid.Edges[w]);}
-                    else if(onStack[w])low[v]=Math.Min(low[v],index[w]);
-                    continue;
-                }
-                if(low[v]==index[v])
-                {
-                    int size=0,w;
-                    do{w=stack[--top];onStack[w]=false;component[w]=components;size++;}while(w!=v);
-                    if(size>largestSize){largestSize=size;largest=components;}
-                    components++;
-                }
-                depth--;
-                if(depth>0){int parent=call[depth-1].Node;low[parent]=Math.Min(low[parent],low[v]);}
-            }
+            foreach(var built in fields)if(built!=null && built.Goal!=-2 && !built.Current)return true;
+            return false;
         }
-        var reach=new bool[count];
-        if(largest<0)return reach;
-        int head=0,tail=0;
-        for(int n=0;n<count;n++)if(index[n]>=0 && component[n]==largest){reach[n]=true;stack[tail++]=n;}
-        while(head<tail)
-        {
-            int n=stack[head++];
-            for(int i=Grid.Edges[n];i<Grid.Edges[n+1];i++)
-            {
-                ref readonly var e=ref links[i];
-                if((e.Profiles&mask)!=0 && !reach[e.To]){reach[e.To]=true;stack[tail++]=e.To;}
-            }
-        }
-        return reach;
     }
 
     // For a goal agents cannot walk to, the nearest span they can at least a metre below it: they gather under a
@@ -123,14 +81,13 @@ public sealed partial class LayeredNavigation
     private int Approach(int goal,Vector3 target,int profile)
     {
         if(ApproachSearchCells<=0 || Approachable(goal,profile))return goal;
-        var reach=approachable[profile];
         int mask=1<<profile,width=Grid.Width,c=Grid.Column[goal],cx=c%width,cz=c/width,r=ApproachSearchCells,best=-1;
         float floor=Grid.Floors[goal]-1,bestDistance=float.PositiveInfinity;
         for(int z=Math.Max(0,cz-r);z<=Math.Min(Grid.Length-1,cz+r);z++)
         for(int x=Math.Max(0,cx-r);x<=Math.Min(width-1,cx+r);x++)
         {
             int n=Grid.Support(z*width+x,floor);
-            if(n<0 || Grid.Floors[n]>floor || !reach[n] || (Grid.Occupancy[n]&mask)==0)continue;
+            if(n<0 || Grid.Floors[n]>floor || !Grid.Approachable(n,profile) || (Grid.Occupancy[n]&mask)==0)continue;
             var at=Grid.CenterNode(n);
             float d=(at.X-target.X)*(at.X-target.X)+(at.Z-target.Z)*(at.Z-target.Z);
             if(d<bestDistance){bestDistance=d;best=n;}
@@ -147,7 +104,6 @@ public sealed partial class LayeredNavigation
     {
         if(grid==Grid)return;
         if(grid.ProfileCount!=Grid.ProfileCount)throw new ArgumentException("The grid has other body classes.");
-        Array.Clear(approachable);
         int open=gateState;
         Grid=grid;gateState=-1;
         SetOpenGates(open);
@@ -284,8 +240,9 @@ public sealed partial class LayeredNavigation
     {
         int column=Grid.Cell(target),support=Grid.Support(column,target.Y);
         int elevation=support<0?(int)MathF.Floor(target.Y):0;
-        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || cachedIntegral)
+        if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || cachedIntegral || gridVersion!=Grid.Version)
         {
+            gridVersion=Grid.Version;
             cachedColumn=column;cachedSupport=support;cachedY=elevation;cachedMask=0;cachedIntegral=false;
         }
         int count=0,changedRegions=0;
@@ -298,7 +255,7 @@ public sealed partial class LayeredNavigation
                 int goal=GoalNear(target,p,column,support);
                 goals[p]=goal>=0?Approach(goal,target,p):goal;cachedMask|=1<<p;
             }
-            if(field.Goal==goals[p])continue;
+            if(field.Goal==goals[p] && field.Current)continue;
             dirty[count++]=p;
             if(field.ChangesRegion(goals[p]))changedRegions++;
         }

@@ -29,7 +29,7 @@ public sealed partial class LayeredNavigation
     {
         internal long[][] Pages=[];
         internal int[] Used=[];
-        internal int UsedCount,Stamp=-1,Epoch=-1,RasterVersion,Radius=-1,Regions=-1;
+        internal int UsedCount,Stamp=-1,Epoch=-1,RasterVersion,GridVersion,Radius=-1,Regions=-1;
         internal LayeredFlowAtlas Atlas;
         // Raised before every reset; a page carries the generation it was taken in (slot PageSize), so a reader on
         // another thread never takes an entry from a page that was cleared or reused under it.
@@ -94,7 +94,7 @@ public sealed partial class LayeredNavigation
         var cache=Volatile.Read(ref anchorCaches[profile]);
         if(cache==null)return false;
         int generation=Volatile.Read(ref cache.Generation);
-        if(Stale(cache,profile))return false;
+        if(CacheStale(cache,profile))return false;
         var atlas=cache.Atlas;
         int region=atlas.Region[node];
         if(region<0)return false;
@@ -320,8 +320,8 @@ public sealed partial class LayeredNavigation
         return (long)NavMath.Isqrt((ulong)(dx*dx+dz*dz));
     }
 
-    private bool Stale(AnchorCache cache,int profile)=>
-        cache.Stamp!=fieldStamp[profile] || cache.Epoch!=routeEpoch || cache.RasterVersion!=Grid.Raster.Version
+    private bool CacheStale(AnchorCache cache,int profile)=>
+        cache.Stamp!=fieldStamp[profile] || cache.Epoch!=routeEpoch || cache.RasterVersion!=Grid.Raster.Version || cache.GridVersion!=Grid.Version
         || cache.Radius!=LegRadius(profile) || cache.Atlas!=atlases[profile];
 
     // The class's cache, started again when out of date. Runs on the router's own job.
@@ -331,20 +331,20 @@ public sealed partial class LayeredNavigation
         anchorCaches??=new AnchorCache[Grid.ProfileCount];
         var cache=anchorCaches[profile];
         if(cache==null)Volatile.Write(ref anchorCaches[profile],cache=new AnchorCache());
-        if(!Stale(cache,profile))return cache;
+        if(!CacheStale(cache,profile))return cache;
         Volatile.Write(ref cache.Generation,cache.Generation+1);
         int size=0;
         foreach(var atlas in atlases)if(atlas!=null)size=Math.Max(size,atlas.Largest);
         if(size!=pageSize){pageSize=size;pooled=0;DropAll();}
         else Release(cache);
         var current=atlases[profile];
-        if(cache.Pages.Length!=current.Sectors.Length)
+        if(cache.Pages.Length<current.Sectors.Length)
         {
             Volatile.Write(ref cache.Pages,new long[current.Sectors.Length][]);
             cache.Used=new int[current.Sectors.Length];cache.UsedCount=0;
         }
         cache.Atlas=current;cache.Stamp=fieldStamp[profile];cache.Epoch=routeEpoch;
-        cache.RasterVersion=Grid.Raster.Version;cache.Radius=LegRadius(profile);
+        cache.RasterVersion=Grid.Raster.Version;cache.GridVersion=Grid.Version;cache.Radius=LegRadius(profile);
         return cache;
     }
 

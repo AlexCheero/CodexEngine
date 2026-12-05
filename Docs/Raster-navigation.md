@@ -3,8 +3,9 @@
 Lockstep-safe routing over a blocked/open raster, beside the float, multi-storey `LayeredNavigationGrid`. Everything is in
 `Runtime/Navigation/` (namespace `CodexEngine.Navigation`): `NavUnits.cs` (`NavPoint`, `NavUnits`, `NavMath`,
 `ClearanceClasses`), `NavigationRaster.cs`, `LayeredNavigationGrid.Raster.cs` (units, `FromRaster`) and
-`LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs). Checks:
-`Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`.
+`LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs),
+`LayeredNavigationGrid.Refresh.cs` and `LayeredFlowAtlas.Raster.cs` (refresh, labels, approachability). Checks:
+`Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`, `RasterRefreshTests.cs`.
 
 ## Units
 
@@ -41,8 +42,11 @@ meets a cell corner. `Seek` differs on under 1% of queries, where an integer pro
   blocked.
 - Stamps: `Stamp(owner, cx0, cz0, w, h, mask)` / `Unstamp(...)` with a non-zero owner key. A cell keeps a `ushort`
   stamp count and the XOR of its stampers' keys, so `Owner(cx, cz)` (the single stamper, else 0) and unstamping are
-  exact for any blocker shape. `Version` rises on every change. Clearance is brought up to date around a stamp; grids
-  built from the raster are not (incremental grid refresh is a later step).
+  exact for any blocker shape. `Version` rises on every change. Clearance is brought up to date around a stamp.
+  Each change that flips cells between blocked and open goes to a small dirty log:
+  `DirtySince(version, out x0, out z0, out x1, out z1)` gives a rectangle holding every cell flipped after a version
+  (false when none). The log keeps 32 entries; older ones merge, so a reader far behind gets a slightly larger
+  rectangle. Grids built from the raster follow it at their next `Refresh`.
 - `Clearance(cx, cz)`: the exact distance from the cell centre to the nearest blocked cell (or the outside), floored, at
   most `ClearanceCap` (16 cells). Computed separably: the nearest blocked cell per row, then rows outward.
 - `DiscClear(x, z, r)`, `ClearSweep(ax, az, bx, bz, r, ignoredOwner)`: the exact capsule-box test (`CapsuleHitsBox`,
@@ -141,3 +145,65 @@ only, targets from the integer `Rebuild`.
   - 256² raster: filling the anchors of a route across the map about 110 µs; `Leg` about 2-4 µs a body (one or two
     whole-leg sweeps, often tens of metres), `RemainingFrom` about 0.5 µs once filled.
 
+
+## Refreshing a raster grid (`Refresh`)
+
+```csharp
+raster.Stamp(owner, cx0, cz0, w, h, mask);   // any blocker shape; Unstamp takes it back exactly
+int rebuilt = grid.Refresh(jobs);            // one ordered system, no queries or jobs on the grid meanwhile
+// grid.Version rose; every router is Stale and answers no route until its next Rebuild
+```
+
+- **What it does.** Reads the raster's dirty rectangle since the last refresh, recomputes the spans' classes in it
+  grown by the largest class radius plus two cells, and the link masks one cell further. Then, per body class (classes
+  on `jobs` when given), it rebuilds the 12 × 12 tiles whose spans or links of that class changed: regions, exits,
+  transit costs, reverses and entrances. Exits of the regions beside them are rescanned; their portals into unchanged
+  tiles are kept as they were. Returns the (tile, class) pairs rebuilt, 0 when nothing changed.
+- **Exact.** Region ids are canonical: tile-major (tiles in row-major order), then by each region's lowest node. When a
+  tile's region count changes, a remap pass moves the later regions (portals name regions by object, so only the
+  sectors and the region of each node move). `FromRaster` builds through the same procedure with every tile changed,
+  so a refreshed grid equals a fresh `FromRaster` of the same raster bit for bit: spans, links, regions, portals, labels
+  and approachability (checked over 600 random stamp/unstamp steps, bursts of several stamps, and a grid that
+  refreshes only every 23 steps), and therefore every `Next` and `RouteCost`. The result does not depend on the thread
+  count. Routes equal those of a constructor-built grid as before (renumbering regions does not change a route).
+- **Routers.** A field built before the refresh answers no route (`Next` -1, `RouteCost` int.MaxValue) until a rebuild
+  that includes its class; `LayeredNavigation.Stale` says whether any is out of date. The next `Rebuild` snaps goals
+  again and rebuilds every requested field even when its goal span is the same. Any-angle caches start again
+  (they also key on `Grid.Version`), so legs and anchors after the rebuild equal those on a fresh grid (checked).
+- **Allocation.** Sectors and portals come from per-class pools with tile-sized buffers, and the scratch only grows:
+  0 B once warm, on one thread and on jobs (checked).
+- **Cost** (`RefreshCost`, 512 × 512 raster of 1 m cells, 8 % blocked in clumps, 4 classes 50/150/212/250 cm, an
+  8 × 8 m blocker placed and removed at 64 places, shared 12-thread PC under load): `Stamp` about 0.1 ms; `Refresh`
+  median 2.3-3.0 ms on one thread, 0.9-1.0 ms on 12 threads (p95 1.4-2.2 ms). Most of it is the portal integrations of
+  the rebuilt regions and their neighbours. The old full rebuild took 118-1,707 ms.
+
+## Connectivity labels (X8)
+
+| Query (`LayeredNavigationGrid`, raster grids) | Answer |
+|---|---|
+| `Component(node, profile)` | the node's component for the class, -1 where the class does not stand |
+| `Connected(a, b, profile)` | whether a and b are in one component: each routes to the other |
+| `MainComponent(profile)`, `ComponentCount(profile)` | the heaviest component (most nodes, ties to the lowest label); how many |
+| `NearestConnected(target, profile, component, maxCells, out at)` | the node of the component whose centre lies nearest the target (ground plane), searched in square rings out to `maxCells` rings; ties to the smallest `long` squared distance, then row-major; -1 for none. The fallback goal for a target with no route |
+
+- Every raster link is two-way, so the components of the region graph are its strongly connected components.
+- Labels count from 0 in order of each component's first region. A `Refresh` may renumber them, so keep a node, not a
+  label, across refreshes.
+- A refresh updates them without flooding the whole graph. Old components and the new regions are united over the
+  new regions' exits. A component that lost regions is checked for a split: every piece keeps a region beside the
+  change with an exit into it, and those must still join through the new and neighbouring regions. When that check
+  is inconclusive (a component joined only by a long way round) the class floods all its regions: about 3 % of class
+  refreshes in `RefreshCost`.
+- Checked against a plain flood over the node links (partition, numbering, main component, `Connected`), and
+  `NearestConnected` against a brute force over the window. All 0 B, safe from any number of threads.
+
+## Approachability without allocation (X4)
+
+- `LayeredNavigationGrid.Approachable(node, profile)` (and the router's `Approachable`, which now forwards to it): a span
+  walkable from the level's main mass.
+  - Raster grids: the span's region is in the main component; kept by `Refresh`.
+  - Other grids: the same Tarjan algorithm as before, built once per class on first use or at `Prepare`, then shared by
+    every router (it was built per router).
+- Equal to the legacy algorithm on random rasters, except where two heaviest components weigh the same: the legacy rule
+  takes the one whose lowest node comes first, raster grids the one whose first region comes first (tile-major).
+- 0 B and lock-free once built.

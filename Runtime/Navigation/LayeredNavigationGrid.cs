@@ -167,8 +167,15 @@ public sealed partial class LayeredNavigationGrid
     }
     public ReadOnlySpan<LayeredGate> GateEdges=>Gates;
 
-    /// <summary>Builds the routing tables for a gate state ahead of use, for example on a worker after a rebake.</summary>
-    public void Prepare(int openGroups)=>State(openGroups);
+    /// <summary>
+    /// Builds the routing tables for a gate state ahead of use, for example on a worker after a rebake, and the
+    /// approachable spans of every class (<see cref="Approachable"/>).
+    /// </summary>
+    public void Prepare(int openGroups)
+    {
+        State(openGroups);
+        if(rasterState==null)for(int p=0;p<ProfileCount;p++)LegacyApproachable(p);
+    }
 
     // Gate states share their edge masks and region atlases between every router on this grid.
     internal GateState State(int openGroups)
