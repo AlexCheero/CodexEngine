@@ -67,6 +67,11 @@ PathStatus s = nav.FindPath(from, to, corners, links, out int count, NavLinkKind
   route into a patch from afar plans to its anchor (the lattice end of its first link).
 - Corners are string-pulled within a layer: a corner is skipped where a straight walk to a later one stays on `Walk`
   steps, `Clearance` metres to each side. Links, vaults and drops always keep their corners.
+- Patches: `AddPatch` seals a patch (joins its spans: a walk within the body's step height, or within `StairRise`, 0.7 m
+  by default, where either span is `NavSpanFlags.Stairs`, so a flight drawn as one rising span a column is walked);
+  `SealPatch(patch)` does it ahead on any thread (an opening's job) for a patch not added yet, and a sealed patch takes
+  no more spans. `RemovePatch(id, keep: true)` takes it out without pooling it (an interior that may go up again: add the
+  same patch back), `ReturnPatch(patch)` pools it later. `PatchCount` (added), `PooledPatches`.
 - `TryGetFloor(point)` gives the span under a point (the highest at most `SupportRise` above it) and its flags;
   `Walkable(a, b)` tests a straight walk.
 - Queries run from any thread at once, borrow scratch from a pool and allocate nothing once warm (the test checks with

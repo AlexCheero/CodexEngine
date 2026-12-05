@@ -185,6 +185,57 @@ static class LayeredNavTests
     }
 
     [Test]
+    public static void PatchStairsKeptAndAddedAgain()
+    {
+        var nav = Shared.Nav();
+        // two floors (10 m and 13 m) of a 6 x 10 patch, a flight along z on x 0..1 rising 0.5 m a column from z 2 to z 7,
+        // a wall between the flight and the rest (x 2) on both floors but at z 0..1 and z 8..9 (the landings)
+        var patch = nav.RentPatch(6, 10, new Vector2(44, 20));
+        for (int z = 0; z < 10; z++)
+            for (int x = 0; x < 6; x++)
+            {
+                bool flight = x < 2 && z >= 2 && z <= 7, wall = z >= 2 && z <= 7;
+                byte open = (byte)(x == 1 && wall ? 0xFF & ~(1 << 0) & ~(1 << 1) & ~(1 << 7) : x == 2 && wall ? 0xFF & ~(1 << 4) & ~(1 << 3) & ~(1 << 5) : 0xFF);
+                if (flight) patch.AddSpan(x, z, 10 + (z - 1) * .5f, NavSpanFlags.Indoor | NavSpanFlags.Stairs, open);
+                else
+                {
+                    if (!(x < 2 && z >= 8)) patch.AddSpan(x, z, 10, NavSpanFlags.Indoor, open);
+                    if (!(x < 2 && z < 2)) patch.AddSpan(x, z, 13, NavSpanFlags.Indoor, open);
+                }
+            }
+        // sealed on another thread, as a game's opening job would
+        System.Threading.Tasks.Task.Run(() => nav.SealPatch(patch)).Wait();
+        Check.That(patch.Sealed, "sealed off the world's thread");
+        int id = nav.AddPatch(patch);
+        int door = nav.AddLink(new NavLink(NavLinkKind.Door, new(43.5f, 0, 20.3f), new(44.9f, 10, 20.3f), 2, 505));
+        for (int round = 0; round < 2; round++)
+        {
+            var (status, corners, links) = Route(nav, new(36, 0, 25), new(47.3f, 13, 20.3f));
+            Check.That(status == PathStatus.Complete, $"up the stairs (round {round}): {status}");
+            Check.That(IndexOf(links, NavLinkKind.Door) >= 0, "in by the door");
+            Check.Near(corners[^1].Y, 13, .01f, "on the upper floor");
+            Check.That(corners.Any(c => c.Y > 10.4f && c.Y < 12.6f), "a corner on the flight");
+            nav.RemovePatch(id, keep: true);
+            Check.That(!nav.LinkResolved(door) && patch.Sealed && patch.Id == 0, "kept out of the world, sealed");
+            int pooled = nav.PooledPatches;
+            id = nav.AddPatch(patch);
+            Check.That(nav.LinkResolved(door) && nav.PooledPatches == pooled, "added again from the caller's hands");
+        }
+        // walls of a step only: no stairs flag, no way up
+        var flat = nav.RentPatch(2, 4, new Vector2(50, 20));
+        for (int z = 0; z < 4; z++) for (int x = 0; x < 2; x++) flat.AddSpan(x, z, 10 + z * .5f, NavSpanFlags.Indoor);
+        int fid = nav.AddPatch(flat);
+        int up = nav.AddLink(new NavLink(NavLinkKind.Door, new(49.5f, 0, 20.3f), new(50.3f, 10, 20.3f), 2, 506));
+        var (st2, c2, _) = Route(nav, new(48, 0, 21), new(50.3f, 11.5f, 22.1f));
+        Check.That(st2 != PathStatus.Complete || c2[^1].Y < 10.6f, $"0.5 m rises are no walk without stairs: {st2}");
+        nav.RemoveLink(up); nav.RemovePatch(fid);
+        nav.RemoveLink(door);
+        nav.RemovePatch(id, keep: true);
+        nav.ReturnPatch(patch);
+        Check.That(nav.PatchCount == 0, "no patch left");
+    }
+
+    [Test]
     public static void PartialUnderBudget()
     {
         var full = Shared.Nav();

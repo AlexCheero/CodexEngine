@@ -73,6 +73,10 @@ public sealed class ChunkedLayeredNav : IPathfinder
     public float Clearance { get; init; } = .3f;
     /// <summary>A point stands on the highest floor at most this far above it (metres).</summary>
     public float SupportRise { get; init; } = .6f;
+    /// <summary>The most a patch's walk rises or falls between neighbouring columns onto or off a
+    /// <see cref="NavSpanFlags.Stairs"/> span (metres): a flight of 0.19 m risers on 0.25 m treads rises 0.65 m over a
+    /// diagonal of 0.6 m columns. Other walks keep to the body's step.</summary>
+    public float StairRise { get; init; } = .7f;
 
     /// <param name="settings">The bake's settings: lattice, column size, body, vault and drop heights.</param>
     public ChunkedLayeredNav(LayeredNavChunkSettings settings)
@@ -199,11 +203,16 @@ public sealed class ChunkedLayeredNav : IPathfinder
         return p;
     }
 
-    /// <summary>Joins a filled patch's spans and adds it; returns its id. Links to it resolve from now on.</summary>
+    /// <summary>Lays a filled patch's spans out and joins them (what <see cref="AddPatch"/> does first), so that the work can
+    /// be done off the thread that adds it: safe from any thread on a patch no world holds yet. Does nothing to a sealed one.</summary>
+    public void SealPatch(NavPatch patch) => patch.Seal(stepCm, (int)MathF.Round(StairRise * 100));
+
+    /// <summary>Joins a filled patch's spans (unless <see cref="SealPatch"/> did) and adds it; returns its id. Links to it
+    /// resolve from now on.</summary>
     public int AddPatch(NavPatch patch)
     {
         if (patch.Id != 0) throw new InvalidOperationException("The patch is already added.");
-        patch.Seal(stepCm);
+        SealPatch(patch);
         lock (gate)
         {
             int id = 1;
@@ -224,7 +233,11 @@ public sealed class ChunkedLayeredNav : IPathfinder
     }
 
     /// <summary>Removes a patch and returns it to the pool; links that ended in it wait unresolved (remove them too).</summary>
-    public void RemovePatch(int id)
+    public void RemovePatch(int id) => RemovePatch(id, keep: false);
+
+    /// <summary>Removes a patch; with <paramref name="keep"/> it is not pooled but stays the caller's, sealed, to be added
+    /// again (<see cref="AddPatch"/>) or given back (<see cref="ReturnPatch"/>). Links that ended in it wait unresolved.</summary>
+    public void RemovePatch(int id, bool keep)
     {
         lock (gate)
         {
@@ -242,11 +255,35 @@ public sealed class ChunkedLayeredNav : IPathfinder
             patches[id] = null;
             while (patchHigh > 1 && patches[patchHigh - 1] == null) patchHigh--;
             patch.Id = 0;
-            if (pooled == pool.Length) Array.Resize(ref pool, pooled * 2);
-            pool[pooled++] = patch;
+            patch.Anchor = NavKey.None;
+            if (!keep)
+            {
+                if (pooled == pool.Length) Array.Resize(ref pool, pooled * 2);
+                pool[pooled++] = patch;
+            }
             Interlocked.Increment(ref revision);
         }
     }
+
+    /// <summary>Gives a patch no world holds (rented and never added, or removed with keep) back to the pool. Any thread.</summary>
+    public void ReturnPatch(NavPatch patch)
+    {
+        if (patch == null) return;
+        if (patch.Id != 0) throw new InvalidOperationException("The patch is still added.");
+        lock (gate)
+        {
+            for (int i = 0; i < pooled; i++) if (pool[i] == patch) return;
+            if (pooled == pool.Length) Array.Resize(ref pool, pooled * 2);
+            pool[pooled++] = patch;
+        }
+    }
+
+    /// <summary>Patches held by the world now, and spare ones in its pool (checks).</summary>
+    public int PatchCount
+    {
+        get { lock (gate) { int n = 0; for (int i = 1; i < patchHigh; i++) if (patches[i] != null) n++; return n; } }
+    }
+    public int PooledPatches { get { lock (gate) return pooled; } }
 
     internal NavPatch Patch(int id)
     {

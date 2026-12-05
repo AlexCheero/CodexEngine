@@ -544,16 +544,21 @@ public sealed class NavPatch : NavSpanGrid
 
     internal NavPatch() { }
 
+    /// <summary>Its spans are laid out and joined (<see cref="ChunkedLayeredNav.SealPatch"/>, or the world's
+    /// <see cref="ChunkedLayeredNav.AddPatch"/>): no more <see cref="AddSpan"/> until it is rented again.</summary>
+    public bool Sealed { get; private set; }
+
     internal void Reset(int width, int length, Vector2 min, float step)
     {
         if (width <= 0 || length <= 0 || width > 65535 || length > 65535) throw new ArgumentOutOfRangeException(nameof(width));
-        Width = width; Length = length; Min = min; Step = step; pending = 0; SpanCount = 0; Id = 0; Anchor = NavKey.None;
+        Width = width; Length = length; Min = min; Step = step; pending = 0; SpanCount = 0; Id = 0; Anchor = NavKey.None; Sealed = false;
     }
 
     /// <summary>A floor at column (x, z) at height <paramref name="floor"/> (metres). <paramref name="open"/> has a bit per
     /// direction of <see cref="FlowDirections"/> a body may leave it by (clear the bits across a wall).</summary>
     public void AddSpan(int x, int z, float floor, NavSpanFlags flags, byte open = 0xFF)
     {
+        if (Sealed) throw new InvalidOperationException("The patch is sealed.");
         if ((uint)x >= (uint)Width || (uint)z >= (uint)Length) throw new ArgumentOutOfRangeException(nameof(x));
         if (pending == order.Length)
         {
@@ -568,10 +573,13 @@ public sealed class NavPatch : NavSpanGrid
         pending++;
     }
 
-    /// <summary>Lays the spans out and joins them: a walk where floors are within <paramref name="stepCm"/> and both ends'
-    /// open bits allow it; a diagonal only where both sides are walked to the same span.</summary>
-    internal void Seal(int stepCm)
+    /// <summary>Lays the spans out and joins them: a walk where floors are within <paramref name="stepCm"/> (within
+    /// <paramref name="stairCm"/> where either span is <see cref="NavSpanFlags.Stairs"/>: a flight's columns rise more than a
+    /// step each) and both ends' open bits allow it; a diagonal only where both sides are walked to the same span.</summary>
+    internal void Seal(int stepCm, int stairCm)
     {
+        if (Sealed) return;
+        stairCm = Math.Max(stairCm, stepCm);
         Array.Sort(order, pendingIndex, 0, pending);
         int columns = Width * Length;
         if (counts.Length < columns) counts = new byte[columns];
@@ -583,7 +591,7 @@ public sealed class NavPatch : NavSpanGrid
         }
         Layout(counts);
         Allocate(SpanCount);
-        ReachCm = stepCm; DropCm = 0;
+        ReachCm = stairCm; DropCm = 0;
         // the spans in sorted order, skipping a column's extra ones
         int s = 0, lastCol = -1, inCol = 0;
         var open = parent.Length >= SpanCount ? parent : (parent = new int[Math.Max(SpanCount, 64)]);
@@ -610,7 +618,10 @@ public sealed class NavPatch : NavSpanGrid
                         {
                             int nx = x + Dx[d], nz = z + Dz[d];
                             if ((uint)nx >= (uint)Width || (uint)nz >= (uint)Length || (open[a] & (1 << d)) == 0) continue;
-                            int nf = First(nx, nz), t = ResolveWalk(Height[a], Height.AsSpan(nf, End(nx, nz) - nf), stepCm);
+                            int nf = First(nx, nz), n = End(nx, nz) - nf, t = ResolveWalk(Height[a], Height.AsSpan(nf, n), stairCm);
+                            // (a rise over a step only onto or off stairs; else the nearest within a step)
+                            if (t >= 0 && Math.Abs(Height[nf + t] - Height[a]) > stepCm && ((SpanFlags[a] | SpanFlags[nf + t]) & (byte)NavSpanFlags.Stairs) == 0)
+                                t = ResolveWalk(Height[a], Height.AsSpan(nf, n), stepCm);
                             if (t < 0 || (open[nf + t] & (1 << ((d + 4) & 7))) == 0) continue;
                             if (pass == 1)
                             {
@@ -622,6 +633,7 @@ public sealed class NavPatch : NavSpanGrid
                         }
                     }
         LabelRegions(parent.Length >= SpanCount ? parent : (parent = new int[SpanCount]));
+        Sealed = true;
     }
 
     /// <summary>Whether span a (column x, z) walks to <paramref name="target"/> diagonally (direction d) along both sides.</summary>
