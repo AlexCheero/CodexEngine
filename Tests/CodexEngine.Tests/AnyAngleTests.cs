@@ -255,22 +255,24 @@ static class AnyAngleTests
     }
 
     // Walks a body 8 units a tick toward the rule's target. Returns the ticks to arrive (-1 never) and counts the
-    // switches back to the target before the last one (A -> B -> A).
+    // switches back to the target before the last one (A -> B -> A). A target is the old rule's point and the new rule's
+    // key: the new rule's point for one target moves while the body rejoins a grazed line (LegSweepMargin).
     static int Walk(LayeredNavigation nav, NavigationRaster r, NavPoint start, NavPoint goal, bool old, out int reversals, out int switches)
     {
         reversals = switches = 0;
         var pos = start; int keep = -1;
-        NavPoint previous = default, last = default; bool any = false;
+        long previous = 0, last = 0; bool any = false;
         for (int tick = 0; tick < 3000; tick++)
         {
             if (Length(pos, goal) <= 1) return tick;
             NavPoint end;
             if (old) end = OldLeg(nav, r, pos);
             else { keep = nav.Leg(pos, 0, BodyRadius, OldReach, keep, out end); Check.That(keep >= 0, "the new rule finds a leg"); }
-            if (!any || end != last)
+            long target = old ? ((long)end.X << 32) ^ (uint)end.Z : keep;
+            if (!any || target != last)
             {
-                if (any) { switches++; if (switches > 1 && end == previous) reversals++; }
-                previous = last; last = end; any = true;
+                if (any) { switches++; if (switches > 1 && target == previous) reversals++; }
+                previous = last; last = target; any = true;
             }
             double d = Length(pos, end);
             if (d <= Step) pos = end;
@@ -403,6 +405,71 @@ static class AnyAngleTests
             results[at++] = nav.RemainingFrom(points[i], node, p);
             bool far = nav.FarthestLegEnd(points[i], node, p, 40, 3, out var f);
             results[at++] = far ? ((long)f.X << 32) ^ (uint)f.Z : -1;
+        }
+    }
+
+    // A body walking toward its Leg in whole-unit steps (each component rounded, inside the step circle), refused when
+    // the step would overlap blocked ground; true when it gets 2 km down toward the goal in the ticks given.
+    static bool WalksIn(LayeredNavigation nav, NavigationRaster r, NavPoint from, NavPoint goal, int radius, int step, int ticks)
+    {
+        int key = -1;
+        for (int t = 0; t < ticks; t++)
+        {
+            if (Math.Abs(from.Z - goal.Z) < 3000) return true;
+            key = nav.Leg(from, 0, radius, 300, key, out var end);
+            // A target under the body's feet yields no step (a mover arrives within its own tolerance): never within an eighth
+            // of a cell unless it is the goal.
+            if (nav.LegSweepMargin >= 0 && Length(from, end) < Cell / 8 && Length(end, goal) > 1) return false;
+            long dx = end.X - from.X, dz = end.Z - from.Z, ax = Math.Abs(dx), az = Math.Abs(dz);
+            if (dx == 0 && dz == 0) continue;
+            long sx = dx, sz = dz;
+            if (dx * dx + dz * dz > (long)step * step)
+            {
+                // Nearest components inside the step circle, trimming the one that overshoots its exact share most (a small
+                // sideways share rounds away).
+                long length = (long)Math.Sqrt(dx * dx + dz * dz);
+                sx = (ax * step + length / 2) / length; sz = (az * step + length / 2) / length;
+                while (sx * sx + sz * sz > (long)step * step)
+                {
+                    if (sx != 0 && (sz == 0 || sx * length - ax * step >= sz * length - az * step)) --sx; else --sz;
+                }
+                sx = dx < 0 ? -sx : sx; sz = dz < 0 ? -sz : sz;
+            }
+            var next = new NavPoint(from.X + (int)sx, 0, from.Z + (int)sz);
+            if (r.DiscClear(next.X, next.Z, radius)) from = next;
+        }
+        return Math.Abs(from.Z - goal.Z) < 3000;
+    }
+
+    [Test]
+    public static void LegToleratesRoundingAtAGrazingCorner()
+    {
+        // One blocked cell [8700, 8800] x [-2100, -2000]; the route runs south down x = 8650, the cell centres, 50 from its
+        // west side, toward a goal 5 km away. A body of radius 48 just east of the line grazes the cell's corner (8700, -2000)
+        // by a fraction of a unit: a target it sweeps to by that fraction is lost after one rounded step (the small sideways
+        // share rounds away), and without a margin it turned back to its node's centre and forth again forever.
+        const int w = 40, l = 80;
+        var t = new byte[w * l];
+        t[59 * w + 27] = 1;
+        var r = new NavigationRaster(w, l, Cell, 6000, -8000, t);
+        var goal = new NavPoint(8374, 0, -7151);
+        foreach (int margin in new[] { -1, 0 })
+        {
+            var nav = new LayeredNavigation(GridOf(r, 48)) { LegSweepMargin = margin };
+            nav.Rebuild(goal, 1);
+            int stalled = 0, tried = 0;
+            for (int x = 8645; x <= 8653; x++)
+                for (int z = -1995; z <= -1940; z += 5)
+                {
+                    if (!r.DiscClear(x, z, 48)) continue;
+                    tried++;
+                    if (!WalksIn(nav, r, new NavPoint(x, 0, z), goal, 48, 8, 900)) stalled++;
+                }
+            if (margin < 0) Check.That(stalled > 0, $"without the margin some starts stall ({stalled} of {tried}): the case is live");
+            else Check.That(tried > 50 && stalled == 0, $"every start walks past the corner: {stalled} of {tried} stalled");
+            if (margin < 0) continue;
+            int key = nav.Leg(new NavPoint(8653, 0, -1980), 0, 48, 300, -1, out var end);
+            Check.That(key >= 0 && r.ClearSweep(8653, -1980, end.X, end.Z, 48 + 2), $"a new target sweeps clear with the margin ({end.X}, {end.Z})");
         }
     }
 

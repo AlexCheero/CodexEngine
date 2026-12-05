@@ -28,6 +28,16 @@ public sealed partial class LayeredNavigation
     /// </summary>
     public int LegKeepSlack{get;set;}
 
+    /// <summary>
+    /// The clearance (units) <see cref="Leg"/> asks of a new target beyond the body's radius, so a body that steps toward
+    /// it in whole units (and drifts off the swept line by rounding) still sweeps clear next tick instead of losing a
+    /// target it grazed by a fraction of a unit. The kept target is checked at the plain radius. 0 means 2 units;
+    /// below 0 turns the margin off.
+    /// </summary>
+    public int LegSweepMargin{get;set;}
+
+    private int SweepMargin=>LegSweepMargin==0?2:Math.Max(0,LegSweepMargin);
+
     private sealed class AnchorCache
     {
         // Entries[node] (Pack, 0 = not filled) counts while Marks[the node's region] equals FillStamp (1-255).
@@ -191,6 +201,10 @@ public sealed partial class LayeredNavigation
     /// <item>the farthest node down the descent within <paramref name="reach"/>;</item>
     /// <item>the node's own <see cref="Bend"/> (its centre); when even that is not clear it is taken unswept.</item>
     /// </list>
+    /// New targets are first sought with <see cref="LegSweepMargin"/> added to the radius, then at the plain radius. A
+    /// target found only at the plain radius is grazed: a body stepping toward it in whole units drifts off the line and
+    /// loses it next tick, and a small sideways share never moves it. It then walks back onto the line from its node's
+    /// centre to the target (when that line clears with the margin), at 45 degrees ahead and at least a quarter cell on.
     /// A body whose disc already overlaps blocked ground sweeps at the largest radius its start is clear at.
     /// The target of <paramref name="keep"/> (the key returned last tick, or -1) stays while it sweeps clear, is more
     /// than a quarter cell away and its route is no more than <see cref="LegKeepSlack"/> longer than the best
@@ -205,26 +219,15 @@ public sealed partial class LayeredNavigation
         var cache=Fresh(profile);
         bodyRadius=StartRadius(from,bodyRadius);
         int key=-1;NavPoint target=default;
-        if(beside.X!=0 || beside.Z!=0)
-        {
-            var centre=new NavPoint(from.X-beside.X,from.Y,from.Z-beside.Z);
-            int lane=LegNode(centre,profile);
-            if(lane>=0)LegOf(cache,from,centre,lane,profile,bodyRadius,reach,beside.X,beside.Z,1,ref key,ref target);
-        }
-        if(key<0)LegOf(cache,from,from,node,profile,bodyRadius,reach,0,0,0,ref key,ref target);
+        // New targets first with the margin, then at the plain radius. A target found only at the plain radius is grazed:
+        // the body heads back onto the clear line from its node's centre to it, at 45 degrees, so it does not lose the
+        // target to a rounded step (a small sideways share rounds away).
+        int margin=bodyRadius<0?0:SweepMargin;
+        if(margin>0)Candidates(cache,from,node,profile,bodyRadius+margin,reach,beside,ref key,ref target);
         if(key<0)
         {
-            // The farthest node down the descent within reach that the body reaches in a straight line.
-            int at=node,limit=Math.Min(64,reach/Math.Max(1,Grid.Units.Cell)*2+4);
-            for(int s=0;s<limit;s++)
-            {
-                int next=Next(at,profile);
-                if(next<0 || next==at)break;
-                at=next;
-                var b=Bend(at,profile);
-                if(Distance(from,b)>reach)break;
-                if(Sweep(from,b,bodyRadius)){key=at*2;target=b;}
-            }
+            Candidates(cache,from,node,profile,bodyRadius,reach,beside,ref key,ref target);
+            if(key>=0 && margin>0)target=Rejoin(from,Bend(node,profile),target,bodyRadius,margin);
         }
         bool swept=true;
         if(key<0)
@@ -284,7 +287,7 @@ public sealed partial class LayeredNavigation
     /// across a group: the end moves outward from the turn, along the bisector of the way in (from the body) and the way
     /// out (to the next leg's end), by <paramref name="spreadCcw"/> at a counter-clockwise turn in (X, Z) and by
     /// <paramref name="spreadCw"/> at a clockwise one. The distance is halved until the body sweeps clear to the point and
-    /// the point sweeps clear on to the next leg's end, both at <paramref name="bodyRadius"/>; below a quarter cell the
+    /// the point sweeps clear on to the next leg's end, both at <paramref name="bodyRadius"/> plus <see cref="LegSweepMargin"/>; below a quarter cell the
     /// end stays. The end stays at the goal, at a turn under 30 degrees, and with a spread of 0. A body
     /// within <paramref name="reach"/> of its point (where <see cref="Leg"/> would take the next leg had it been at the
     /// bend) takes the next leg, spread the same way, when it sweeps clear to it, else walks to the bend itself so it does
@@ -297,6 +300,7 @@ public sealed partial class LayeredNavigation
         if(key<0 || (spreadCcw<=0 && spreadCw<=0))return key;
         var cache=Fresh(profile);
         int radius=StartRadius(from,bodyRadius);
+        if(radius>=0)radius+=SweepMargin; // new targets, as in Leg
         for(int step=0;step<3;step++)
         {
             int node=key>>1;
@@ -369,6 +373,45 @@ public sealed partial class LayeredNavigation
         }
         bend=new(bend.X+offsetX,bend.Y,bend.Z+offsetZ);
         if(Sweep(from,bend,bodyRadius)){key=anchor*2+lane;target=bend;}
+    }
+
+    // A grazed target: the point on the line from the own centre to it that lies as far ahead of the body's foot on the line
+    // as the body is off it (at least a quarter cell, so the point is never under the body's feet), when that line sweeps clear with the margin and the body sweeps clear to the point; else the
+    // target as it is.
+    private NavPoint Rejoin(NavPoint from,NavPoint own,NavPoint target,int radius,int margin)
+    {
+        long lx=(long)target.X-own.X,lz=(long)target.Z-own.Z,len2=lx*lx+lz*lz;
+        if(len2==0 || !Sweep(own,target,radius+margin))return target;
+        long fx=(long)from.X-own.X,fz=(long)from.Z-own.Z;
+        long dot=fx*lx+fz*lz;
+        long len=(long)NavMath.Isqrt((ulong)len2);
+        long cross=Math.Abs(fx*lz-fz*lx)/Math.Max(1,len);      // the body's distance off the line
+        long along=Math.Min(len,Math.Max(0,dot/len)+Math.Max(Math.Max(1,Grid.Units.Cell/4),cross)); // its foot (not behind the centre), moved ahead by that distance, at least a quarter cell
+        var p=new NavPoint((int)(own.X+lx*along/len),target.Y,(int)(own.Z+lz*along/len));
+        return Sweep(from,p,radius)?p:target;
+    }
+
+    // The lane leg, the own leg, then the farthest node down the descent within reach, each swept at the radius.
+    private void Candidates(AnchorCache cache,NavPoint from,int node,int profile,int radius,int reach,NavPoint beside,ref int key,ref NavPoint target)
+    {
+        if(beside.X!=0 || beside.Z!=0)
+        {
+            var centre=new NavPoint(from.X-beside.X,from.Y,from.Z-beside.Z);
+            int lane=LegNode(centre,profile);
+            if(lane>=0)LegOf(cache,from,centre,lane,profile,radius,reach,beside.X,beside.Z,1,ref key,ref target);
+        }
+        if(key<0)LegOf(cache,from,from,node,profile,radius,reach,0,0,0,ref key,ref target);
+        if(key>=0)return;
+        int at=node,limit=Math.Min(64,reach/Math.Max(1,Grid.Units.Cell)*2+4);
+        for(int s=0;s<limit;s++)
+        {
+            int next=Next(at,profile);
+            if(next<0 || next==at)break;
+            at=next;
+            var b=Bend(at,profile);
+            if(Distance(from,b)>reach)break;
+            if(Sweep(from,b,radius)){key=at*2;target=b;}
+        }
     }
 
     // ---- the cache
