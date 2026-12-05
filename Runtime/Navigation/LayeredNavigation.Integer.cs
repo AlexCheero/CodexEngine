@@ -176,6 +176,18 @@ public sealed partial class LayeredNavigation
     /// </summary>
     public void Rebuild(NavPoint target,int activeProfileMask,RangeWorkers workers)
     {
+        int count=PrepareBuild(target,activeProfileMask,out int changedRegions);
+        CommitTargets(target,activeProfileMask);
+        if(count==0)return;
+        if(workers!=null && (changedRegions>=2 || count>=4))workers.Run(count,1,buildRange);
+        else BuildRange(0,count);
+    }
+
+    // The first half of an integer rebuild, on the driver thread: snaps the goals (cached while the target's cell and the
+    // grid stay the same) and lists the classes whose fields must build in dirty[0..count). Changes no answer: a field
+    // is only replaced by BuildField. Used by Rebuild and LayeredRouteBatch.
+    internal int PrepareBuild(NavPoint target,int activeProfileMask,out int changedRegions)
+    {
         int column=Grid.Cell(target.X,target.Z),support=Grid.Support(column,target.Y);
         int elevation=support<0?(int)NavMath.FloorDiv(target.Y,Grid.Units.PerMetre):0;
         if(cachedColumn!=column || cachedSupport!=support || cachedY!=elevation || !cachedIntegral || gridVersion!=Grid.Version)
@@ -183,11 +195,10 @@ public sealed partial class LayeredNavigation
             gridVersion=Grid.Version;
             cachedColumn=column;cachedSupport=support;cachedY=elevation;cachedMask=0;cachedIntegral=true;
         }
-        int count=0,changedRegions=0;
+        int count=0;changedRegions=0;
         for(int p=0;p<fields.Length;p++)
         {
             if((activeProfileMask&(1<<p))==0)continue;
-            targets[p]=target;
             var field=fields[p]??=new(atlases[p]);
             if((cachedMask&(1<<p))==0)
             {
@@ -198,10 +209,32 @@ public sealed partial class LayeredNavigation
             dirty[count++]=p;
             if(field.ChangesRegion(goals[p]))changedRegions++;
         }
-        if(count==0)return;
-        if(workers!=null && (changedRegions>=2 || count>=4))workers.Run(count,1,buildRange);
-        else BuildRange(0,count);
+        return count;
     }
+
+    // The target every class of the mask answers for (Target, Bend) once its field is built.
+    internal void CommitTargets(NavPoint target,int activeProfileMask)
+    {
+        for(int p=0;p<fields.Length;p++)if((activeProfileMask&(1<<p))!=0)targets[p]=target;
+    }
+
+    // The class listed i-th by the last PrepareBuild.
+    internal int DirtyProfile(int i)=>dirty[i];
+
+    // Builds one class's field toward the goal PrepareBuild snapped. Job-safe: writes only that field and its stamp, so
+    // the classes of one router, and any number of routers, build in parallel.
+    internal void BuildField(int profile){fields[profile].Build(goals[profile]);fieldStamp[profile]++;}
+
+    /// <summary>
+    /// The cost units <see cref="LayeredRouteBatch"/> charges for building this class's field: the regions of its atlas
+    /// (on a raster grid the same on every machine, and on a refreshed grid the same as on a fresh one).
+    /// </summary>
+    public int BuildCost(int profile)=>Math.Max(1,atlases[profile].SectorCount);
+
+    // The batch this router waits in, and its slot there; a router waits in one batch at a time.
+    internal LayeredRouteBatch QueuedIn;
+    internal int QueuedSlot;
+    internal bool Building;
 
     // ---- sweeps on raster grids
 

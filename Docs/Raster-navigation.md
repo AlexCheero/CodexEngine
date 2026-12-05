@@ -5,8 +5,9 @@ Lockstep-safe routing over a blocked/open raster, beside the float, multi-storey
 `ClearanceClasses`), `NavigationRaster.cs`, `LayeredNavigationGrid.Raster.cs` (units, `FromRaster`) and
 `LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs),
 `LayeredNavigationGrid.Refresh.cs` and `LayeredFlowAtlas.Raster.cs` (refresh, labels, approachability, portal costs),
-`LayeredFlowField.cs` (the routes of raster grids, X11). Checks:
-`Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`, `RasterRefreshTests.cs`.
+`LayeredFlowField.cs` (the routes of raster grids, X11), `LayeredNavigationGrid.Escape.cs` (the escape query, X9),
+`LayeredRouteBatch.cs` (budgeted, job-parallel field builds, X10). Checks:
+`Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`, `RasterRefreshTests.cs`, `RouteBatchTests.cs`.
 
 ## Units
 
@@ -263,3 +264,79 @@ int rebuilt = grid.Refresh(jobs);            // one ordered system, no queries o
 - Equal to the legacy algorithm on random rasters, except where two heaviest components weigh the same: the legacy rule
   takes the one whose lowest node comes first, raster grids the one whose first region comes first (tile-major).
 - 0 B and lock-free once built.
+
+## Escaping blocked ground (X9)
+
+```csharp
+int node = grid.Escape(p, radius, profile, component, maxCells, ignoredOwner, out NavPoint standAt, out NavPoint step);
+```
+
+For a body whose disc overlaps blocked ground (a blocker stamped on top of it, a push into a wall), the nearest place it
+can stand. Raster grids only; integer, exact, 0 B, safe from any number of jobs while nobody stamps or refreshes.
+
+- **A cell qualifies** when the disc of `radius` at its centre touches no blocked cell (the exact `ClearSweep` test,
+  with the cells whose single owner is `ignoredOwner` left out: the body's own footprint; 0 leaves out none), and, for
+  `profile` 0 or more, the class stands on it (occupancy at the last `Refresh`) and, for `component` 0 or more, it lies
+  in that component (`MainComponent(profile)` for the main mass; -1 any).
+- **The answer** is the qualifying centre nearest to p on the ground plane, searched in square rings out to `maxCells`;
+  ties to the smallest `long` squared distance, then the lower node (row-major). -1 when none qualifies within the
+  rings. When the disc at p is already clear and p's own cell qualifies, the answer is p itself (no escape needed).
+- **`step`**: the farthest point toward `standAt` the body sweeps to from p at its radius (`SweepLimit`, the same owner
+  left out). `step == standAt`: walk there (a body leaving its own footprint). `step == p`: its disc already overlaps
+  another's blocked cells, so no walk leaves; place or push it to `standAt`.
+- **Not a BFS** (the design's sketch): a body caught inside another owner's blocker has no clear path out, so a search
+  over passable cells finds nothing; the straight nearest place plus `step` covers both cases, and needs no scratch.
+- Checked against a brute force over the whole window (8,400 queries on random rasters with overlapping footprints of
+  six owners, all classes and none, random radii 0-320, components, ring limits, points inside footprints, on cell
+  corners and centres (ties), at and past the raster's edges, and a grid one stamp behind its raster); a body walks out
+  of its own footprint but not another's; equal on one thread and on jobs; about 0.3 µs a query beside a 5 × 5 footprint.
+
+## Budgeted, job-parallel field builds (X10)
+
+```csharp
+var batch = new LayeredRouteBatch(capacity);
+batch.Request(router, target, profileMask, priority, key);  // any system, any time (one thread)
+int built = batch.Run(jobs, maxBuilds, maxCost);           // once a tick, in one ordered system
+// or: var h = batch.Start(jobs, maxBuilds, maxCost); ...other work...; batch.Complete();
+```
+
+A field build is the expensive part of routing since X11 (a per-field portal Dijkstra; see the costs above), and a goal
+that moves within its region now costs a whole build. The batch spreads builds over ticks and over threads.
+
+- **Requests.** `Request` asks for `router.Rebuild(target, profileMask)` at a later tick. A router waits in one batch at a
+  time; asking again takes the new target, priority and key and adds the classes. Until it is taken the router keeps
+  answering from its old fields (`Target` included). `Cancel` withdraws a request. Keys break ties: keep them unique
+  (an entity or squad id).
+- **Order.** Stale routers first (`LayeredNavigation.Stale`: the grid refreshed since a field of theirs was built), then
+  the lower priority, then the lower key, then the earlier request. After a `Refresh`, request every stale router again
+  (decision 5).
+- **Budget.** `maxBuilds` field builds and `maxCost` cost units a tick; a field costs `router.BuildCost(profile)`, the
+  regions of its class (equal on a refreshed and a fresh grid, so a joiner chooses alike). Requests are taken in order
+  while they fit; the first that does not ends the tick, so nothing overtakes a waiting request. The first request that
+  needs a build is always taken, whatever its size (a router of 4 classes under a budget of 2 still makes progress);
+  `maxBuilds` 0 takes nothing. A request whose goals did not move (same snapped goal, grid unchanged) is taken free.
+  Never wall-clock time: every machine takes the same requests on the same tick.
+- **Threads.** Goals are snapped and the requests chosen on the calling thread; then every field of the tick is its own
+  job on the `JobScheduler` (null builds inline). A field is a pure function of the grid and its goal and build scratch
+  is per thread, so routes and the requests taken per tick are the same on any thread count (checked: no jobs, 1 and 12
+  threads give the same keys per tick and the same `Next` on every node, across two refreshes). Between `Start` and
+  `Complete` the routers being built answer nothing and the grid must not refresh; other routers may be queried.
+  `TakenCount` / `TakenKey(i)` / `Taken(i)`, `BuiltCount`, `BuiltCost` describe the last tick.
+- **Same as `Rebuild`.** The integer `Rebuild` now runs the same two halves (snap and choose, then build), so a batch's
+  fields, `Target` and any-angle caches equal a plain `Rebuild`'s (checked).
+- **No double buffering** (the design's `BeginRebuild` / `BuildPending` / `Publish`): a build reads the atlas that
+  `Refresh` changes in place, so builds cannot run across a refresh anyway, and `Start`/`Complete` within a tick lets
+  other work overlap. A tick-spanning build (start at T, take at T+K) would need the atlas frozen as well.
+- **Allocation.** None once warm: the batch's arrays and the routers' pools only grow, and each worker's build scratch
+  grows to the largest build it has met (checked over 80 rounds with refreshes, on one thread and on jobs).
+- **Measured** (`BatchThroughput`, rasters of 1 m cells with 10 % clumps, 4 classes 50/150/212/250 cm, routers toward
+  random targets, all in one tick; shared 12-thread PC under load, three runs):
+
+  | | 1 thread | 12 threads |
+  |---|---|---|
+  | 256², 50 routers (200 fields) | 1.9-2.6 fields/ms (77-107 ms) | 20-30 fields/ms (7-10 ms) |
+  | 512², 24 routers (96 fields) | 0.4-0.6 fields/ms (164-250 ms) | 6-9 fields/ms (11-16 ms) |
+
+  200 routers (800 fields) on 256² in one tick on 12 threads: 47-74 ms. One field on one thread takes 0.4-0.5 ms on 256² and
+  1.7-2.6 ms on 512², so a tick of as many fields as threads takes about one field's time; budget by that.
+
