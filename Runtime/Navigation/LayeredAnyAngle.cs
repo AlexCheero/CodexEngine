@@ -375,6 +375,56 @@ public sealed partial class LayeredNavigation
         if(Sweep(from,bend,bodyRadius)){key=anchor*2+lane;target=bend;}
     }
 
+    /// <summary>
+    /// The first choke down the route from <paramref name="from"/>: walking the descent from <see cref="LegNode"/> (the own
+    /// node first) up to <paramref name="reach"/> units of route, the first node whose passage across the way on (the open
+    /// ground through its centre, square to the step to the next node, out to the first blocked cell on each side) is at most
+    /// <paramref name="maxWidth"/> wide. Returns the node, or -1 when there is none within reach (or no route);
+    /// <paramref name="at"/> is its centre and <paramref name="distance"/> the route length to it (from the body to the
+    /// own node's centre, then centre to centre). Reads the field and the raster only; nothing allocated.
+    /// </summary>
+    public int Choke(NavPoint from,int profile,int reach,int maxWidth,out NavPoint at,out int distance)
+    {
+        at=from;distance=0;
+        int node=LegNode(from,profile);
+        if(node<0 || maxWidth<=0)return -1;
+        var c=Grid.CenterOf(node);
+        long walked=Distance(from,c);
+        int limit=Math.Min(256,reach/Math.Max(1,Grid.Units.Cell)*2+4);
+        for(int s=0;s<limit && walked<=reach;s++)
+        {
+            int next=Next(node,profile);
+            if(next<0 || next==node)return -1;   // the goal: nothing narrow before it
+            var n=Grid.CenterOf(next);
+            if(Across(c,n,maxWidth)<=maxWidth){at=c;distance=(int)walked;return node;}
+            walked+=Distance(c,n);
+            node=next;c=n;
+        }
+        return -1;
+    }
+
+    // The open width (units) through a, square to the step a -> b, out to the first blocked cell on each side, sampled every
+    // quarter cell; more than cap once it passes it.
+    private int Across(NavPoint a,NavPoint b,int cap)
+    {
+        long dx=(long)b.X-a.X,dz=(long)b.Z-a.Z,len=(long)NavMath.Isqrt((ulong)(dx*dx+dz*dz));
+        if(len==0)return cap+1;
+        var raster=Grid.Raster;
+        int step=Math.Max(1,Grid.Units.Cell/4),width=0;
+        for(int side=-1;side<=1;side+=2)
+        {
+            int d=step;
+            for(;width+d<=cap+step;d+=step)
+            {
+                int x=(int)(a.X+side*-dz*d/len),z=(int)(a.Z+side*dx*d/len);
+                if(raster.Blocked(raster.CellX(x),raster.CellZ(z)))break;
+            }
+            width+=d;
+            if(width>cap)return width;
+        }
+        return width;
+    }
+
     // A grazed target: the point on the line from the own centre to it that lies as far ahead of the body's foot on the line
     // as the body is off it (at least a quarter cell, so the point is never under the body's feet), when that line sweeps clear with the margin and the body sweeps clear to the point; else the
     // target as it is.

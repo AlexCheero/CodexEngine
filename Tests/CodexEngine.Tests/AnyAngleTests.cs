@@ -405,6 +405,8 @@ static class AnyAngleTests
             results[at++] = nav.RemainingFrom(points[i], node, p);
             bool far = nav.FarthestLegEnd(points[i], node, p, 40, 3, out var f);
             results[at++] = far ? ((long)f.X << 32) ^ (uint)f.Z : -1;
+            int choke = nav.Choke(points[i], p, 1500, 250, out var ca, out int cd);
+            results[at - 1] ^= ((long)choke << 40) ^ ((long)cd << 20) ^ ca.X ^ ((long)ca.Z << 8);
         }
     }
 
@@ -471,6 +473,31 @@ static class AnyAngleTests
             int key = nav.Leg(new NavPoint(8653, 0, -1980), 0, 48, 300, -1, out var end);
             Check.That(key >= 0 && r.ClearSweep(8653, -1980, end.X, end.Z, 48 + 2), $"a new target sweeps clear with the margin ({end.X}, {end.Z})");
         }
+    }
+
+    [Test]
+    public static void ChokeFindsTheDoorAhead()
+    {
+        // A wall down x 2000..2100 with doors: one cell at z 2000..2100, five cells at z 3000..3500. The goal lies beyond it.
+        const int w = 40;
+        var t = new byte[w * w];
+        for (int z = 0; z < w; z++) if (z != 20 && (z < 30 || z >= 35)) t[z * w + 20] = 1;
+        var r = new NavigationRaster(w, w, Cell, 0, 0, t);
+        var nav = new LayeredNavigation(GridOf(r, 40));
+        nav.Rebuild(new NavPoint(3550, 0, 2050), 1);
+        var from = new NavPoint(550, 0, 2050);
+        int node = nav.Choke(from, 0, 3000, 150, out var at, out int distance);
+        Check.That(node >= 0 && at.X == 2050 && at.Z == 2050, $"the one-cell door is the choke ({at.X}, {at.Z})");
+        Check.That(Math.Abs(distance - 1500) <= 100, $"its route distance is about 15 m ({distance})");
+        Check.That(nav.Choke(from, 0, 3000, 50, out _, out _) < 0, "a door wider than the width asked is no choke");
+        Check.That(nav.Choke(from, 0, 1000, 150, out _, out _) < 0, "out of reach");
+        // Through the wide door: no choke for 1.5 m, one for 6 m.
+        nav.Rebuild(new NavPoint(3550, 0, 3250), 1);
+        var low = new NavPoint(550, 0, 3250);
+        Check.That(nav.Choke(low, 0, 3000, 150, out _, out _) < 0, "the five-cell door is no choke at 1.5 m");
+        Check.That(nav.Choke(low, 0, 3000, 600, out var wide, out _) >= 0 && wide.X >= 1900 && wide.X <= 2150, $"but is one at 6 m ({wide.X}, {wide.Z})");
+        // Open ground: nothing.
+        Check.That(nav.Choke(new NavPoint(2550, 0, 1050), 0, 3000, 150, out _, out _) < 0, "past the wall the way is open");
     }
 
     [Test]
