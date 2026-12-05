@@ -242,6 +242,9 @@ static class RasterNavTests
     [Test]
     public static void FromRasterRoutesLikeConstructorGrid()
     {
+        // The same spans and links passed to the constructor give a grid with the legacy region costs. Both route the
+        // same nodes to the same goals, every descent arrives along links, and the raster grid's descents (X11 costs)
+        // are no longer on average.
         seed = 31337;
         int[] radii = [0, 64, 192];
         var (r, _, grid, built) = Twins(60, 52, radii);
@@ -249,6 +252,7 @@ static class RasterNavTests
         var b = new LayeredNavigation(built);
         using var workers = new R.RangeWorkers(2);
         int compared = 0, routed = 0;
+        double rasterSum = 0, legacySum = 0;
         for (int g = 0; g < 12; g++)
         {
             int goal = Rand(grid.NodeCount);
@@ -261,15 +265,21 @@ static class RasterNavTests
                 Check.That(a.Goal(p) == b.Goal(p), $"goal {g} class {p}: {a.Goal(p)} vs {b.Goal(p)}");
                 for (int node = 0; node < grid.NodeCount; node++)
                 {
-                    Check.That(a.Next(node, p) == b.Next(node, p) && a.RouteCost(node, p) == b.RouteCost(node, p),
-                        $"goal {g} class {p} node {node}: next {a.Next(node, p)} vs {b.Next(node, p)}, cost {a.RouteCost(node, p)} vs {b.RouteCost(node, p)}");
+                    bool here = a.Next(node, p) >= 0;
+                    Check.That(here == b.Next(node, p) >= 0 && here == (a.RouteCost(node, p) != int.MaxValue),
+                        $"goal {g} class {p} node {node}: next {a.Next(node, p)} vs {b.Next(node, p)}, cost {a.RouteCost(node, p)}");
                     compared++;
-                    if (a.Next(node, p) >= 0) routed++;
+                    if (!here) continue;
+                    routed++;
+                    long x = DescentCost(a, grid, p, node, grid.NodeCount), y = DescentCost(b, built, p, node, built.NodeCount);
+                    Check.That(x >= 0 && y >= 0, $"goal {g} class {p} node {node}: both descents arrive");
+                    rasterSum += x; legacySum += y;
                 }
             }
         }
-        Console.WriteLine($"     {compared} (node, class, goal) routes equal, {routed} with a route");
+        Console.WriteLine($"     {compared} (node, class, goal) routes, {routed} with a route on both; raster descents {rasterSum / legacySum:F4} of the legacy length");
         Check.That(routed > compared / 4, "most nodes route");
+        Check.That(rasterSum <= legacySum, "raster descents are no longer");
     }
 
     // ---- X2: integer and float parity
@@ -480,6 +490,9 @@ static class RasterNavTests
                 sum += r.SweepLimit(a.X, a.Z, b.X, b.Z, 30) + (r.DiscClear(a.X, a.Z, 60) ? 1 : 0) + r.Clearance(i % r.Width, i % r.Length);
                 nav.Rebuild(points[i % 4], 0b111);
                 sum += nav.Next(grid.Cell(a.X, a.Z), p) + nav.Target(p).X;
+                // every region's page of every class
+                for (int n = i % 5; n < grid.NodeCount; n += 5)
+                    for (int q = 0; q < 3; q++) sum += nav.Next(n, q) + nav.RouteCost(n, q);
             }
         }
         for (int i = 0; i < 3; i++) Pass();
@@ -551,5 +564,215 @@ static class RasterNavTests
             for (int p = 0; p < 4; p++)
                 Check.That(one.Profiles(node) == many.Profiles(node) && a.Next(node, p) == b.Next(node, p) && a.RouteCost(node, p) == b.RouteCost(node, p), $"same grid on threads at {node}");
         Check.That(clear > 0, "some sweeps clear");
+    }
+
+    // ---- X11: the hierarchical descent against an exact grid Dijkstra
+
+    // A raster of one of several kinds: 0 scattered cells, 1 rectangular clumps, 2 long walls with gaps, 3 a mix.
+    static NavigationRaster DescentRaster(int side, int kind, int density)
+    {
+        var t = new byte[side * side];
+        void Rect(int x, int z, int w, int h) { for (int zz = Math.Max(0, z); zz < Math.Min(side, z + h); zz++) for (int xx = Math.Max(0, x); xx < Math.Min(side, x + w); xx++) t[zz * side + xx] = 1; }
+        int area = side * side;
+        if (kind is 0 or 3) for (int i = 0; i < area; i++) if (Rand(100) < density / (kind == 3 ? 2 : 1)) t[i] = 1;
+        if (kind is 1 or 3) for (int i = 0; i < area * density / 1000; i++) Rect(Rand(side), Rand(side), 1 + Rand(7), 1 + Rand(7));
+        if (kind is 2 or 3)
+            for (int i = 0; i < side * density / 60 + 2; i++)
+            {
+                bool across = Rand(2) == 0;
+                int at = Rand(side), from = Rand(side), length = side / 4 + Rand(side / 2);
+                for (int k = 0; k < length; k++)
+                {
+                    if (Rand(14) == 0) { k += 1 + Rand(3); continue; }
+                    int x = across ? from + k : at, z = across ? at : from + k;
+                    if ((uint)x < side && (uint)z < side) t[z * side + x] = 1;
+                }
+            }
+        return new NavigationRaster(side, side, 100, -side * 50, -side * 50, t);
+    }
+
+    // Exact grid distances to a goal over a class's links (raster links are two-way with equal costs on flat ground).
+    static void ExactCosts(LayeredNavigationGrid g, int p, int goal, int[] dist, PriorityQueue<int, int> q)
+    {
+        Array.Fill(dist, int.MaxValue);
+        dist[goal] = 0; q.Enqueue(goal, 0);
+        while (q.TryDequeue(out int v, out int d))
+        {
+            if (d != dist[v]) continue;
+            for (int e = g.Edges[v]; e < g.Edges[v + 1]; e++)
+            {
+                var link = g.Links[e];
+                if ((link.Profiles & (1 << p)) == 0 || link.To == v) continue;
+                int nd = d + link.ForwardCost;
+                if (nd < dist[link.To]) { dist[link.To] = nd; q.Enqueue(link.To, nd); }
+            }
+        }
+    }
+
+    // The cost of following Next from a node to the goal, or -1 when the descent leaves the links or loops.
+    static long DescentCost(LayeredNavigation nav, LayeredNavigationGrid g, int p, int node, int limit)
+    {
+        long cost = 0;
+        for (int steps = 0; steps <= limit; steps++)
+        {
+            int next = nav.Next(node, p);
+            if (next == node) return cost;
+            if (next < 0) return -1;
+            int link = -1;
+            for (int e = g.Edges[node]; e < g.Edges[node + 1]; e++) if (g.Links[e].To == next && (g.Links[e].Profiles & (1 << p)) != 0) { link = e; break; }
+            if (link < 0) return -1;
+            cost += g.Links[link].ForwardCost;
+            node = next;
+        }
+        return -1;
+    }
+
+    // Descent / exact ratios over random rasters (every kind, three densities), every clearance class, several goals
+    // per class, every routed node as a start.
+    internal static List<double> DescentRatios(int rasters, int side, int goalsPerClass, int startsPerGoal)
+    {
+        var ratios = new List<double>();
+        int[] radii = [50, 150, 212, 250];
+        int[] densities = [4, 10, 18];
+        var q = new PriorityQueue<int, int>();
+        for (int round = 0; round < rasters; round++)
+        {
+            var r = DescentRaster(side, round % 4, densities[round / 4 % 3]);
+            var g = LayeredNavigationGrid.FromRaster(r, [], radii, 100);
+            var nav = new LayeredNavigation(g);
+            var dist = new int[g.NodeCount];
+            for (int p = 0; p < radii.Length; p++)
+                for (int k = 0; k < goalsPerClass; k++)
+                {
+                    int goal = -1;
+                    for (int t = 0; t < 1000 && goal < 0; t++) { int n = Rand(g.NodeCount); if ((g.Occupancy[n] & (1 << p)) != 0) goal = n; }
+                    if (goal < 0) continue;
+                    nav.Rebuild(g.CenterOf(goal), 1 << p);
+                    Check.That(nav.Goal(p) == goal, "the goal is the target's span");
+                    ExactCosts(g, p, goal, dist, q);
+                    for (int s = 0; s < startsPerGoal; s++)
+                    {
+                        int start = Rand(g.NodeCount);
+                        if (start == goal || dist[start] == int.MaxValue) continue;
+                        Check.That(nav.Next(start, p) >= 0, $"a node the goal reaches routes ({start}, class {p})");
+                        long cost = DescentCost(nav, g, p, start, g.NodeCount);
+                        Check.That(cost > 0, $"the descent from {start} (class {p}) reaches the goal along links");
+                        Check.That(cost <= nav.RouteCost(start, p), $"RouteCost {nav.RouteCost(start, p)} bounds the descent {cost}");
+                        ratios.Add(cost / (double)dist[start]);
+                    }
+                }
+        }
+        return ratios;
+    }
+
+    internal static string Distribution(List<double> ratios, out double mean, out double max)
+    {
+        var sorted = ratios.ToArray(); Array.Sort(sorted);
+        mean = sorted.Average(); max = sorted[^1];
+        double p95 = sorted[(int)(sorted.Length * .95)], p99 = sorted[(int)(sorted.Length * .99)];
+        int worse = sorted.Count(x => x > 1 + 1e-9);
+        return $"{sorted.Length} routes: mean {mean:F4}, p95 {p95:F4}, p99 {p99:F4}, max {max:F4}, {100.0 * worse / sorted.Length:F1}% longer than the exact path";
+    }
+
+    [Test]
+    public static void FieldBuildAndQueryCost()
+    {
+        // Rebuilding a router's 4 class fields toward random targets, and Next / RouteCost once the regions' pages are
+        // filled, on 256² and 512² rasters of clumps (10 %).
+        seed = 77;
+        foreach (int side in new[] { 256, 512 })
+        {
+            var r = DescentRaster(side, 1, 10);
+            var g = LayeredNavigationGrid.FromRaster(r, [], [50, 150, 212, 250], 100);
+            var nav = new LayeredNavigation(g);
+            var targets = new NavPoint[40];
+            for (int i = 0; i < targets.Length; i++) targets[i] = g.CenterOf(Rand(g.NodeCount));
+            double build = double.MaxValue;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                var clock = Stopwatch.StartNew();
+                foreach (var t in targets) nav.Rebuild(t, 0b1111);
+                build = Math.Min(build, clock.Elapsed.TotalMilliseconds / targets.Length);
+                if (attempt == 1) Thread.Sleep(200);
+            }
+            var nodes = new int[100000];
+            for (int i = 0; i < nodes.Length; i++) nodes[i] = Rand(g.NodeCount);
+            long sum = 0;
+            var fill = Stopwatch.StartNew();
+            foreach (int n in nodes) sum += nav.Next(n, 0);
+            double first = fill.Elapsed.TotalMilliseconds;
+            double next = double.MaxValue, cost = double.MaxValue, walk = double.MaxValue;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                var clock = Stopwatch.StartNew();
+                foreach (int n in nodes) sum += nav.Next(n, 0);
+                next = Math.Min(next, clock.Elapsed.TotalMilliseconds * 1e6 / nodes.Length);
+                clock.Restart();
+                foreach (int n in nodes) sum += nav.RouteCost(n, 0);
+                cost = Math.Min(cost, clock.Elapsed.TotalMilliseconds * 1e6 / nodes.Length);
+                clock.Restart();
+                long steps = 0;
+                for (int i = 0; i < 300; i++)
+                    for (int n = nodes[i], k = 0; k < 4 * side; k++) { int m = nav.Next(n, 0); steps++; if (m == n || m < 0) break; n = m; }
+                walk = Math.Min(walk, clock.Elapsed.TotalMilliseconds * 1e6 / steps);
+            }
+            int regions = 0, portals = 0, pairs = 0;
+            for (int p = 0; p < 4; p++)
+            {
+                var a = g.State(0).Atlases[p];
+                regions += a.SectorCount;
+                for (int k = 0; k < a.SectorCount; k++)
+                {
+                    var s = a.Sectors[k];
+                    portals += s.ExitCount;
+                    for (int j = 0; j < s.ExitCount; j++) { int earlier = 0; while (s.Exits[earlier].To != s.Exits[j].To) earlier++; if (earlier == j) pairs++; }
+                }
+            }
+            Console.WriteLine($"     {side}²: {regions} regions, {portals} portals ({pairs} neighbour pairs) over 4 classes; Rebuild of 4 classes {build:F2} ms; " +
+                              $"Next {next:F0} ns, RouteCost {cost:F0} ns at random nodes, Next {walk:F0} ns along descents; pages of class 0 filled by 100k random queries in {first:F1} ms");
+            Check.That(sum != 0, "queries ran");
+        }
+    }
+
+    [Test]
+    public static void PagesFillAlikeFromManyJobs()
+    {
+        // Many jobs query one router at once, racing to fill its regions' pages; every answer equals a lone thread's.
+        seed = 2468;
+        var r = DescentRaster(120, 3, 10);
+        var g = LayeredNavigationGrid.FromRaster(r, [], [50, 150, 212, 250], 100);
+        var shared = new LayeredNavigation(g);
+        var alone = new LayeredNavigation(g);
+        using var workers = new R.RangeWorkers(Environment.ProcessorCount);
+        var next = new int[g.NodeCount];
+        var cost = new int[g.NodeCount];
+        int checkedNodes = 0;
+        for (int round = 0; round < 6; round++)
+        {
+            var target = g.CenterOf(Rand(g.NodeCount));
+            shared.Rebuild(target, 0b1111);
+            alone.Rebuild(target, 0b1111);
+            for (int p = 0; p < 4; p++)
+            {
+                // nodes in a scattered order, so jobs meet in the same regions
+                workers.Run(g.NodeCount, 64, (a, b) => { for (int i = a; i < b; i++) { int n = (int)((long)i * 7919 % g.NodeCount); next[n] = shared.Next(n, p); cost[n] = shared.RouteCost(n, p); } });
+                for (int n = 0; n < g.NodeCount; n++)
+                {
+                    Check.That(next[n] == alone.Next(n, p) && cost[n] == alone.RouteCost(n, p), $"round {round} class {p} node {n}: {next[n]}/{cost[n]} vs {alone.Next(n, p)}/{alone.RouteCost(n, p)}");
+                    checkedNodes++;
+                }
+            }
+        }
+        Console.WriteLine($"     {checkedNodes} (node, class) answers from {workers.Scheduler.ThreadCount} threads equal one thread's");
+    }
+
+    [Test]
+    public static void DescentNearOptimal()
+    {
+        seed = 1111;
+        var ratios = DescentRatios(24, 96, 3, 400);
+        Console.WriteLine($"     descent against exact Dijkstra, {Distribution(ratios, out double mean, out double max)}");
+        Check.That(mean <= 1.02, $"mean ratio {mean:F4} within 2%");
+        Check.That(max <= 1.25, $"worst ratio {max:F4} within 25%");
     }
 }

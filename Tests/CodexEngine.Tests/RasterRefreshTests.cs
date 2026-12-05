@@ -46,6 +46,8 @@ static class RasterRefreshTests
             if (x.SectorCount != y.SectorCount) return $"class {p}: {x.SectorCount} vs {y.SectorCount} regions";
             for (int n = 0; n < a.NodeCount; n++)
                 if (x.Region[n] != y.Region[n] || x.Local[n] != y.Local[n]) return $"class {p} node {n}: region {x.Region[n]}/{y.Region[n]}, local {x.Local[n]}/{y.Local[n]}";
+            var incoming = new int[x.SectorCount];
+            for (int q = 0; q < x.SectorCount; q++) for (int k = 0; k < x.Sectors[q].ExitCount; k++) incoming[x.Sectors[q].Exits[k].To]++;
             for (int r = 0; r < x.SectorCount; r++)
             {
                 var s = x.Sectors[r];
@@ -58,13 +60,26 @@ static class RasterRefreshTests
                     var u = s.Exits[j];
                     var v = t.Exits[j];
                     if (u.To != v.To || u.From != v.From || u.From != r || u.TransitCost != v.TransitCost) return $"class {p} region {r} exit {j}: to {u.To}/{v.To}, from {u.From}/{v.From}, cost {u.TransitCost}/{v.TransitCost}";
-                    if (u.Reverse == null || v.Reverse == null || u.Reverse.From != v.Reverse.From || u.Reverse.To != v.Reverse.To || u.Reverse.To != r) return $"class {p} region {r} exit {j}: reverse";
-                    if (!ReferenceEquals(x.Sectors[u.To].Exits.AsSpan(0, x.Sectors[u.To].ExitCount).ToArray().FirstOrDefault(q => q.To == r), u.Reverse)) return $"class {p} region {r} exit {j}: reverse object";
+                    if (u.Run != v.Run) return $"class {p} region {r} exit {j}: run {u.Run}/{v.Run}";
+                    if (u.Reverse == null || v.Reverse == null || u.Reverse.From != v.Reverse.From || u.Reverse.To != v.Reverse.To || u.Reverse.Run != v.Reverse.Run || u.Reverse.To != r) return $"class {p} region {r} exit {j}: reverse";
+                    // the reverse: the target's first portal back, of the same run when there is one
+                    var backs = x.Sectors[u.To].Exits.AsSpan(0, x.Sectors[u.To].ExitCount).ToArray().Where(q => q.To == r).ToList();
+                    if (!ReferenceEquals(backs.FirstOrDefault(q => q.Run == u.Run) ?? backs.FirstOrDefault(), u.Reverse)) return $"class {p} region {r} exit {j}: reverse object";
                     for (int i = 0; i < s.Count; i++)
                         if (u.Next[i] != v.Next[i] || u.Distance[i] != v.Distance[i]) return $"class {p} region {r} exit {j} local {i}: next {u.Next[i]}/{v.Next[i]}, distance {u.Distance[i]}/{v.Distance[i]}";
+                    if (u.LandCount != v.LandCount || !u.Lands.AsSpan(0, u.LandCount).SequenceEqual(v.Lands.AsSpan(0, v.LandCount))) return $"class {p} region {r} exit {j}: landings";
+                    if (s.ExitIndex[j] != u.Index || t.ExitIndex[j] != v.Index) return $"class {p} region {r} exit {j}: ids";
+                    // relaxations: one per entrance, in entrance order (ids differ between the grids; weights must not)
+                    int ua = u.Index * x.RelaxStride, va = v.Index * y.RelaxStride;
+                    if (x.Relax[ua] != s.EntranceCount || y.Relax[va] != t.EntranceCount) return $"class {p} region {r} exit {j}: relaxation count";
+                    for (int i = 0; i < s.EntranceCount; i++)
+                        if (x.Relax[ua + 1 + 2 * i] != s.Entrances[i].Index || y.Relax[va + 1 + 2 * i] != t.Entrances[i].Index || x.Relax[ua + 2 + 2 * i] != y.Relax[va + 2 + 2 * i])
+                            return $"class {p} region {r} exit {j} entrance {i}: weight {x.Relax[ua + 2 + 2 * i]}/{y.Relax[va + 2 + 2 * i]}";
                 }
+                // entrances: every neighbour portal into the region, in a fixed order
+                if (incoming[r] != s.EntranceCount) return $"class {p} region {r}: {s.EntranceCount} entrances of {incoming[r]} portals in";
                 for (int j = 0; j < s.EntranceCount; j++)
-                    if (s.Entrances[j].From != t.Entrances[j].From || s.Entrances[j].To != r || !ReferenceEquals(s.Entrances[j], s.Exits[j].Reverse)) return $"class {p} region {r} entrance {j}";
+                    if (s.Entrances[j].From != t.Entrances[j].From || s.Entrances[j].Run != t.Entrances[j].Run || s.Entrances[j].To != r || t.Entrances[j].To != r) return $"class {p} region {r} entrance {j}";
                 if (x.Label[r] != y.Label[r]) return $"class {p} region {r}: label {x.Label[r]} vs {y.Label[r]}";
             }
             if (x.LabelCount != y.LabelCount || x.Main != y.Main) return $"class {p}: labels {x.LabelCount}/{y.LabelCount}, main {x.Main}/{y.Main}";

@@ -11,6 +11,27 @@ namespace CodexEngine.Navigation;
 internal sealed partial class LayeredFlowAtlas
 {
     private const int TileNodes=Tile*Tile;
+    /// <summary>
+    /// Crossings per portal along a tile edge: a raster region's crossings into one neighbour are split into runs of
+    /// this many cells, so the flow toward a portal never heads for a crossing far from the one the route needs (X11).
+    /// </summary>
+    internal const int PortalRun=4;
+    /// <summary>
+    /// Portal ids: a portal keeps the id it was made with through the pool, so fields keep per-portal values in flat
+    /// arrays of PortalIds entries.
+    /// </summary>
+    internal int PortalIds;
+    /// <summary>
+    /// The portals' relaxations in a field's Dijkstra, side by side for a fast walk: portal id i's block starts at
+    /// i * RelaxStride, [0] the count, then pairs of (entrance id, weight), one per entrance of its source region. The
+    /// stride only grows, when a region has more entrances than a block holds.
+    /// </summary>
+    internal int[] Relax=[];
+    internal int RelaxStride=1+2*16;
+    /// <summary>At least every region's heaviest weight (only grows; sizes the fields' bucket rings).</summary>
+    internal int HeaviestWeight;
+    /// <summary>Whether this is a raster atlas: regions in tiles, portals in runs, costs by what lies beyond (X11).</summary>
+    internal bool Raster=>tileFirst!=null;
     private readonly int tilesX,tilesZ;
     // First region of each tile, plus the region count at the end; nextFirst is the buffer a refresh builds into.
     private int[] tileFirst,nextFirst;
@@ -64,6 +85,11 @@ internal sealed partial class LayeredFlowAtlas
         for(int t=0;t<tiles;t++)all[t]=t;
         Refresh(all,tiles,null);
     }
+
+    internal int TilesX=>tilesX;
+    internal int TilesZ=>tilesZ;
+    /// <summary>The first region of a tile; the next tile's first ends its range.</summary>
+    internal int FirstRegion(int tile)=>tileFirst[tile];
 
     private int TileOf(int node)
     {
@@ -279,6 +305,7 @@ internal sealed partial class LayeredFlowAtlas
         Grow(ref kept,old);
         Array.Clear(kept,0,old);
         var edges=Grid.Edges;
+        int dearest=0;
         for(int i=0;i<s.Count;i++)
         {
             int node=s.Nodes[i];
@@ -286,20 +313,22 @@ internal sealed partial class LayeredFlowAtlas
             {
                 ref readonly var edge=ref Links[e];
                 if((edge.Profiles&Mask)==0)continue;
+                dearest=Math.Max(dearest,Math.Max(edge.ForwardCost,edge.ReverseCost));
                 int other=Region[edge.To];
                 if(other==r)continue;
                 var target=Sectors[other];
+                int run=RunOf(node,edge.To);
                 int j=0;
-                while(j<m && scan[j].Target!=target)j++;
+                while(j<m && (scan[j].Target!=target || scan[j].Run!=run))j++;
                 if(j==m)
                 {
                     Portal p=null;
                     if(reuse && tileState[TileOf(edge.To)]!=1)
                         for(int k=0;k<old;k++)
-                            if(s.Exits[k].Target==target){p=s.Exits[k];kept[k]=true;break;}
+                            if(s.Exits[k].Target==target && s.Exits[k].Run==run){p=s.Exits[k];kept[k]=true;break;}
                     Grow(ref scan,m+1);Grow(ref scanNew,m+1);
                     scanNew[m]=p==null;
-                    scan[m++]=p??RentPortal(target,s);
+                    scan[m++]=p??RentPortal(target,s,run);
                 }
                 if(!scanNew[j])continue;
                 var portal=scan[j];
@@ -313,41 +342,148 @@ internal sealed partial class LayeredFlowAtlas
         Array.Copy(scan,s.Exits,m);
         if(s.ExitCount>m)Array.Clear(s.Exits,m,s.ExitCount-m);
         s.ExitCount=m;
+        Grow(ref s.ExitIndex,m);
+        for(int j=0;j<m;j++)s.ExitIndex[j]=s.Exits[j].Index;
         int cell=Grid.Units.Cell;
+        bool tabled=false;
         for(int j=0;j<m;j++)
         {
             if(!scanNew[j])continue;
             var portal=s.Exits[j];
-            int cheapest=int.MaxValue;
+            int cheapest=int.MaxValue,lands=0;
+            bool ring=dearest<Ring;
             for(int i=0;i<s.Count;i++)
             {
                 int distance=portal.Distance[i];
                 if(distance==int.MaxValue)continue;
-                frontier.Enqueue(s.Nodes[i],distance);cheapest=Math.Min(cheapest,distance);
+                if(!ring)frontier.Enqueue(s.Nodes[i],distance);
+                cheapest=Math.Min(cheapest,distance);
+                // The landings: where the portal's crossings arrive, each once, in flood order.
+                int land=portal.Next[i],k=0;
+                while(k<lands && portal.Lands[k]!=land)k++;
+                if(k==lands)portal.Lands[lands++]=land;
             }
+            portal.LandCount=lands;
             portal.TransitCost=cheapest+TenCentreDistance(s,portal.Target,cell);
-            Integrate(r,portal.Next,portal.Distance,frontier);
+            if(ring)
+            {
+                if(!tabled){Neighbours(s);tabled=true;}
+                IntegrateRing(s,portal.Next,portal.Distance,cheapest);
+            }
+            else Integrate(r,portal.Next,portal.Distance,frontier);
         }
         Array.Clear(scan,0,m);
     }
 
-    // Each exit's reverse, and the entrances: the exits' reverses in exit order (every raster link is two-way).
+    // Integrate with a bucket ring (Dial's algorithm) instead of a heap, for regions whose link costs are all below
+    // Ring: every pending distance then lies within Ring of the one being settled. Seeds are the nodes with a distance;
+    // equal distances settle in a fixed order, so the result depends only on the region.
+    private const int Ring=256,Slots=LayeredNavigationGrid.RasterSlots;
+    private readonly int[] ringHead=new int[Ring];
+    private readonly int[] ringNode=new int[TileNodes*(Slots+1)],ringNext=new int[TileNodes*(Slots+1)];
+    // The region being integrated, per node and slot: the neighbour's index in the region (-1 for none: no two-way
+    // link of the class, or another region) and the cost of stepping from it to the node.
+    private readonly int[] tableLocal=new int[TileNodes*Slots],tableCost=new int[TileNodes*Slots];
+
+    private void Neighbours(Sector s)
+    {
+        var edges=Grid.Edges;
+        int r=s.Id;
+        for(int i=0;i<s.Count;i++)
+        {
+            int node=s.Nodes[i],at=i*Slots,e0=edges[node];
+            for(int k=0;k<Slots;k++)
+            {
+                ref readonly var edge=ref Links[e0+k];
+                int to=edge.To;
+                bool inside=(edge.Profiles&edge.Back&Mask)!=0 && Region[to]==r;
+                tableLocal[at+k]=inside?Local[to]:-1;
+                tableCost[at+k]=edge.ReverseCost;
+            }
+        }
+    }
+
+    private void IntegrateRing(Sector s,int[] next,int[] distance,int from)
+    {
+        Array.Fill(ringHead,-1);
+        int entries=0,pending=0;
+        for(int i=0;i<s.Count;i++)
+        {
+            int d=distance[i];
+            if(d==int.MaxValue)continue;
+            int b=d&(Ring-1);
+            ringNode[entries]=i;ringNext[entries]=ringHead[b];ringHead[b]=entries++;pending++;
+        }
+        for(int at=from;pending>0;at++)
+        {
+            int b=at&(Ring-1);
+            while(ringHead[b]>=0)
+            {
+                int entry=ringHead[b];
+                ringHead[b]=ringNext[entry];pending--;
+                int i=ringNode[entry];
+                if(distance[i]!=at)continue;
+                int node=s.Nodes[i];
+                for(int k=i*Slots,end=k+Slots;k<end;k++)
+                {
+                    int local=tableLocal[k];
+                    if(local<0)continue;
+                    int d=at+tableCost[k];
+                    if(d>=distance[local])continue;
+                    distance[local]=d;next[local]=node;
+                    int bucket=d&(Ring-1);
+                    ringNode[entries]=local;ringNext[entries]=ringHead[bucket];ringHead[bucket]=entries++;pending++;
+                }
+            }
+        }
+    }
+
+    // Each exit's reverse (the first portal back from its target, the same run when there is one), and the entrances:
+    // every portal of a neighbour into this region, neighbours in order of this region's first exit to them, each
+    // neighbour's portals in its exit order (every raster link is two-way, so the neighbours are the exits' targets).
     private void Reverses(int r)
     {
         var s=Sectors[r];
-        Grow(ref s.Entrances,s.ExitCount);
         int n=0;
         for(int j=0;j<s.ExitCount;j++)
         {
             var p=s.Exits[j];
             var target=p.Target;
             Portal back=null;
-            for(int k=0;k<target.ExitCount;k++)if(target.Exits[k].Target==s){back=target.Exits[k];break;}
+            bool seen=false;
+            for(int k=0;k<j && !seen;k++)seen=s.Exits[k].Target==target;
+            for(int k=0;k<target.ExitCount;k++)
+            {
+                var q=target.Exits[k];
+                if(q.Target!=s)continue;
+                if(back==null || q.Run==p.Run && back.Run!=p.Run)back=q;
+                if(seen)continue;
+                Grow(ref s.Entrances,n+1);
+                s.Entrances[n++]=q;
+            }
             p.Reverse=back;
-            if(back!=null)s.Entrances[n++]=back;
         }
         if(s.EntranceCount>n)Array.Clear(s.Entrances,n,s.EntranceCount-n);
         s.EntranceCount=n;
+        // Each exit's relaxations: per entrance, the farthest of its landings from the exit, an upper bound on the way
+        // on through the exit for every body the entrance lands.
+        for(int j=0;j<s.ExitCount;j++)
+        {
+            var p=s.Exits[j];
+            var distance=p.Distance;
+            if(RelaxStride<1+2*n)WidenRelax(n);
+            var relax=Relax;
+            int at=p.Index*RelaxStride;
+            relax[at]=n;
+            for(int i=0;i<n;i++)
+            {
+                var e=s.Entrances[i];
+                int worst=0;
+                for(int k=0;k<e.LandCount;k++)worst=Math.Max(worst,distance[Local[e.Lands[k]]]);
+                relax[at+1+2*i]=e.Index;relax[at+2+2*i]=worst;
+                if(worst>HeaviestWeight)HeaviestWeight=worst;
+            }
+        }
     }
 
     // ---- labels
@@ -509,7 +645,7 @@ internal sealed partial class LayeredFlowAtlas
     private Sector RentSector()
     {
         if(sectorsPooled>0)return sectorPool[--sectorsPooled];
-        return new Sector(new int[TileNodes]){Exits=new Portal[32],Entrances=new Portal[32]};
+        return new Sector(new int[TileNodes]){Exits=new Portal[32],Entrances=new Portal[32],ExitIndex=new int[32]};
     }
 
     private void ReleaseSector(Sector s)
@@ -522,10 +658,36 @@ internal sealed partial class LayeredFlowAtlas
         sectorPool[sectorsPooled++]=s;
     }
 
-    private Portal RentPortal(Sector target,Sector source)
+    // The run of a crossing from a node to a neighbour in another tile: its cell along the shared tile edge divided by
+    // PortalRun; 0 for a crossing at a tile corner.
+    private int RunOf(int node,int to)
     {
-        var p=portalsPooled>0?portalPool[--portalsPooled]:new Portal(target,TileNodes);
-        p.Target=target;p.Source=source;p.TransitCost=0;p.Reverse=null;
+        int width=Grid.Width,x=node%width,z=node/width;
+        bool acrossX=x/Tile!=to%width/Tile,acrossZ=z/Tile!=to/width/Tile;
+        if(acrossX && acrossZ)return 0;
+        return (acrossX?z%Tile:x%Tile)/PortalRun;
+    }
+
+    private Portal NewPortal(Sector target)
+    {
+        var p=new Portal(target,TileNodes){Lands=new int[PortalRun],Index=PortalIds++};
+        Grow(ref Relax,PortalIds*RelaxStride);
+        return p;
+    }
+
+    // A wider block for every portal (a region with more entrances than a block holds).
+    private void WidenRelax(int entrances)
+    {
+        int stride=1+2*Math.Max(entrances,RelaxStride-1);
+        var wider=new int[Math.Max(PortalIds,Relax.Length/RelaxStride)*stride];
+        for(int id=0;id<PortalIds;id++)Array.Copy(Relax,id*RelaxStride,wider,id*stride,RelaxStride);
+        Relax=wider;RelaxStride=stride;
+    }
+
+    private Portal RentPortal(Sector target,Sector source,int run)
+    {
+        var p=portalsPooled>0?portalPool[--portalsPooled]:NewPortal(target);
+        p.Target=target;p.Source=source;p.TransitCost=0;p.Reverse=null;p.Run=run;p.LandCount=0;
         Array.Fill(p.Distance,int.MaxValue,0,source.Count);
         Array.Clear(p.Next,0,source.Count);
         return p;

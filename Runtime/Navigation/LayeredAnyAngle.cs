@@ -161,14 +161,14 @@ public sealed partial class LayeredNavigation
         if(column<0)return -1;
         int mask=1<<profile;
         int node=Grid.Support(column,from.Y);
-        if(node>=0 && (Grid.Occupancy[node]&mask)!=0 && RouteCost(node,profile)!=int.MaxValue)return node;
+        if(node>=0 && (Grid.Occupancy[node]&mask)!=0 && Routes(node,profile))return node;
         int width=Grid.Width,cx=column%width,cz=column/width,best=-1;
         long nearest=long.MaxValue;
         for(int z=Math.Max(0,cz-2);z<=Math.Min(Grid.Length-1,cz+2);z++)
         for(int x=Math.Max(0,cx-2);x<=Math.Min(width-1,cx+2);x++)
         {
             int n=Grid.Support(z*width+x,from.Y);
-            if(n<0 || (Grid.Occupancy[n]&mask)==0 || RouteCost(n,profile)==int.MaxValue)continue;
+            if(n<0 || (Grid.Occupancy[n]&mask)==0 || !Routes(n,profile))continue;
             var c=Grid.CenterOf(n);
             long dx=(long)c.X-from.X,dz=(long)c.Z-from.Z,d=dx*dx+dz*dz;
             if(d<nearest){nearest=d;best=n;}

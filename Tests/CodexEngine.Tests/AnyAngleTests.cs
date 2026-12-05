@@ -222,6 +222,7 @@ static class AnyAngleTests
                           $"over the {routes} whose field descent is optimal; mean {allSum / all:F4} over all (the field's own detours included)");
         Check.That(routes >= all / 3, "most routes have an optimal descent");
         Check.That(mean <= 1.02, $"mean ratio {mean:F4} within 2%");
+        Check.That(allSum / all <= 1.02, $"mean ratio over all routes {allSum / all:F4} within 2% (X11: the descent itself is near optimal)");
     }
 
     // ---- the start rule

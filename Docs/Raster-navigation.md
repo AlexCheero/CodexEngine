@@ -4,7 +4,8 @@ Lockstep-safe routing over a blocked/open raster, beside the float, multi-storey
 `Runtime/Navigation/` (namespace `CodexEngine.Navigation`): `NavUnits.cs` (`NavPoint`, `NavUnits`, `NavMath`,
 `ClearanceClasses`), `NavigationRaster.cs`, `LayeredNavigationGrid.Raster.cs` (units, `FromRaster`) and
 `LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs),
-`LayeredNavigationGrid.Refresh.cs` and `LayeredFlowAtlas.Raster.cs` (refresh, labels, approachability). Checks:
+`LayeredNavigationGrid.Refresh.cs` and `LayeredFlowAtlas.Raster.cs` (refresh, labels, approachability, portal costs),
+`LayeredFlowField.cs` (the routes of raster grids, X11). Checks:
 `Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`, `RasterRefreshTests.cs`.
 
 ## Units
@@ -73,14 +74,67 @@ var grid = LayeredNavigationGrid.FromRaster(raster, heights, classRadius[..count
 - On square cells a centre's clearance only takes the values (cell / 2)·√(u² + v²), u and v 0 or odd, so
   `ClearanceClasses.Collapse` merges radii that erode the same cells. On 100 cm cells the 25 cm bands from 50 to 250 cm
   become 4 classes (50, 150, 212, 250); on 50 cm cells 7 (75, 106, 125, 175, 215, 225, 257).
-- Transit costs are integers: link costs as the float rule (40 per cell of rise, half to even) and region distances from
-  exact integer centres, so routes are the same on every machine. A raster grid routes exactly like the same spans and
-  links passed to the constructor (checked on every node). Legacy grids keep their float costs.
+- Costs are integers: link costs as the float rule (40 per cell of rise, half to even), and portal costs by what lies
+  beyond each portal (see "Route quality" below), so routes are the same on every machine. A raster grid routes the
+  same nodes to the same goals as the same spans and links passed to the constructor, along descents 9 % shorter on
+  average (checked on every node); grids built any other way keep the legacy region costs exactly.
 - No gates, one storey; the routing tables of every class are built in `FromRaster` (on `jobs` when given), so routers
   never take the lock of the gate-state cache. `Save` writes a raster grid as a plain grid.
 - Cost on a shared 12-thread PC (`SweepAndBuildCost`): the 256² raster with its clearance about 5 ms; `FromRaster` with
-  4 classes 120-170 ms on one thread, 60-90 ms on 12; a sweep of up to 15 m at 60 cm about 0.2 µs (0.25 µs without the
-  clearance skips).
+  4 classes 210-340 ms on one thread, 115-165 ms on 12 (the same runs without X11: 180-230 and 90-100 ms); a sweep of
+  up to 15 m at 60 cm about 0.2 µs (0.25 µs without the clearance skips).
+
+## Route quality: portal costs by what lies beyond (X11)
+
+A raster grid's routes come from a hierarchical field: flows inside 12 × 12 tiles (regions) and a search over the portals
+between them. The legacy costs (each region's exit by its centre's distance to the next region's, one exit per region,
+each portal flow heading for its nearest crossing) made the descent take a longer way round than the grid's own
+shortest path: up to 3.4× on random rasters, and 75 % of routes longer than the exact path. Pulling a route taut (the
+any-angle legs) cannot undo that. Raster grids now cost the portal graph by what lies beyond each portal:
+
+- **Portals in runs.** A region's crossings into one neighbour are split into runs of `PortalRun` (4) cells along the
+  tile edge (a corner crossing is a run of its own), so a node heading for a portal heads for a crossing near the one
+  its route needs. About 1.75× the portals of one per neighbour.
+- **Weights.** For every exit of a region and every entrance into it (each portal of a neighbour into the region), the
+  farthest of the entrance's landings from the exit, by the exit's flow. Static: rebuilt with the region by `Refresh`.
+- **A field** (`Rebuild`) integrates the exact flow over the 3 × 3 tiles around the goal's tile (every link of the
+  class inside that window), then runs a Dijkstra over the portals: an entrance into the window starts at its farthest
+  landing's local cost, and an exit's value F carries to the entrances of its region by the weights.
+- **A node** takes the least of its local cost in the window and, over its region's exits, the exit's flow distance plus
+  F; a node on a tile's edge also looks one step across the edge onto the neighbour's value. `Next` steps toward the
+  least (ties to the local flow, then exits in order, then slots in order); `RouteCost` is that least value, in link
+  cost units (10 a cell, 14 a diagonal, plus climbs).
+- **Always arrives.** A portal's F is at least the value of every node it lands on, so a node's value falls by at least
+  the link cost on every step: no descent loops, and `RouteCost` bounds the cost of the descent from the node (checked
+  on every route below).
+- **Pages.** A field keeps per region a page of each node's step (a byte), filled on the first `Next` there and
+  published lock-free; a page is a pure function of the field, so jobs racing to fill one agree (checked: 12 threads
+  against one). The pages come from the router's pool, which grows to the most a build used: 0 B once warm.
+  `RouteCost` is computed per call (0.3-1.4 µs); `LegNode` and the other any-angle queries test for a route by the
+  node's component instead.
+
+Measured (`DescentNearOptimal`: 24 random 96 × 96 rasters, scattered cells, clumps, long walls with gaps and a mix at
+4/10/18 % density, the four classes of 100 cm cells (50/150/212/250 cm), 3 goals per class, 400 random starts per goal;
+the descent's cost against an exact grid Dijkstra over the class's links):
+
+| | mean | p95 | p99 | max | longer than exact |
+|---|---|---|---|---|---|
+| legacy costs | 1.057 | 1.187 | 1.350 | 3.43 | 74.6 % |
+| X11 | 1.003 | 1.017 | 1.031 | 1.08 | 22.5 % |
+
+The test holds the mean within 2 % and the worst within 25 %. Runs of 6 cells give a mean of 1.006 and a worst of 1.21;
+no runs (one portal per neighbour) a worst of 1.32; without the exact window around the goal, short routes across a tile
+edge next to the goal reach 1.32.
+
+Cost (shared 12-thread PC under load, so ranges; `FieldBuildAndQueryCost`, the same runs without X11 in brackets):
+- `Rebuild` of a router's 4 classes: 256² 2-5.5 ms (0.4-1.1), 512² 10-15 ms (3-6.5). Most of it is the portal
+  Dijkstra (on 256² about 5,000 portals and 56,000 relaxations a class); X10 should budget builds by this. A goal that
+  moves to another span of its region now costs a whole build too (legacy grids only reintegrate the region).
+- `Next` 15-30 ns once its page is filled (8-25 ns); filling a page costs a few µs.
+- `FromRaster` and `Refresh` take 1.1-1.3× as long (more portal flows to integrate, now over a per-region neighbour
+  table on a bucket ring).
+- Memory: per portal its flow (2 × 144 ints) and weights; per field its F per portal and the pages it filled
+  (144 B a region).
 
 ## Any-angle legs (`LayeredAnyAngle.cs`)
 
@@ -136,10 +190,9 @@ only, targets from the integer `Rebuild`.
 - **Allocation.** None once warm: the page pool and the descent scratch only grow.
 - **Measured** (`AnyAngleTests`, shared 12-thread PC):
   - Taut routes on random 40 × 40 rasters, classes of 50 and 150: every leg sweeps clear. Against a visibility-graph
-    optimum (points on every convex corner's arc and the exact grid path's turns, exact sweeps), mean 1.009, worst 1.17,
-    on the routes whose field descent is as short as the exact grid path. Over all routes the mean is 1.040: the
-    hierarchical field (portal flows between 12 × 12 regions) sometimes takes a longer way round (its descent up to 2×
-    the exact grid path), which no pulling taut undoes.
+    optimum (points on every convex corner's arc and the exact grid path's turns, exact sweeps), mean 1.011, worst 1.17,
+    on the routes whose field descent is as short as the exact grid path, and 1.011 over all routes (1.040 before X11,
+    when the field's descent sometimes took a longer way round).
   - `RemainingFrom` falls by the distance walked (±1) on 98% of ticks and by the whole walk within 0.01%; where a body
     walking past a corner crosses a node whose centre does not see its bend, it rises a little and falls back.
   - 256² raster: filling the anchors of a route across the map about 110 µs; `Leg` about 2-4 µs a body (one or two
@@ -165,17 +218,20 @@ int rebuilt = grid.Refresh(jobs);            // one ordered system, no queries o
   so a refreshed grid equals a fresh `FromRaster` of the same raster bit for bit: spans, links, regions, portals, labels
   and approachability (checked over 600 random stamp/unstamp steps, bursts of several stamps, and a grid that
   refreshes only every 23 steps), and therefore every `Next` and `RouteCost`. The result does not depend on the thread
-  count. Routes equal those of a constructor-built grid as before (renumbering regions does not change a route).
+  count, and nor do routes on the ids portals happen to get from the pool.
 - **Routers.** A field built before the refresh answers no route (`Next` -1, `RouteCost` int.MaxValue) until a rebuild
   that includes its class; `LayeredNavigation.Stale` says whether any is out of date. The next `Rebuild` snaps goals
   again and rebuilds every requested field even when its goal span is the same. Any-angle caches start again
   (they also key on `Grid.Version`), so legs and anchors after the rebuild equal those on a fresh grid (checked).
 - **Allocation.** Sectors and portals come from per-class pools with tile-sized buffers, and the scratch only grows:
   0 B once warm, on one thread and on jobs (checked).
+- **Portal costs** (X11) are part of the rebuilt tiles: runs, landings and the weights of the rebuilt regions and
+  the regions beside them. Portal ids stay with pooled portals.
 - **Cost** (`RefreshCost`, 512 × 512 raster of 1 m cells, 8 % blocked in clumps, 4 classes 50/150/212/250 cm, an
   8 × 8 m blocker placed and removed at 64 places, shared 12-thread PC under load): `Stamp` about 0.1 ms; `Refresh`
-  median 2.3-3.0 ms on one thread, 0.9-1.0 ms on 12 threads (p95 1.4-2.2 ms). Most of it is the portal integrations of
-  the rebuilt regions and their neighbours. The old full rebuild took 118-1,707 ms.
+  median 3.2-3.5 ms on one thread, 1.0-1.3 ms on 12 threads (without X11, in the same runs: 2.5-2.9 and 0.95-1.05 ms).
+  Most of it is the portal integrations of the rebuilt regions and their neighbours. The old full rebuild took
+  118-1,707 ms.
 
 ## Connectivity labels (X8)
 
