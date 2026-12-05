@@ -189,7 +189,7 @@ Engine rule (`AGENTS.md`): pass components by `ref` or `in`; read them from the 
 
 ## 7. Cached reference types and allocations
 
-Nothing on the tick or frame path allocates on the heap. The way to get there is to obtain every reference-typed
+Nothing on the tick or frame path makes garbage: repeated, short-lived heap allocations. The way to get there is to obtain every reference-typed
 object once and keep it in a `readonly` field of the system (or view) that uses it.
 
 Cache in the constructor:
@@ -222,7 +222,10 @@ Forbidden on the tick and frame path:
 - `Task`, `Parallel.For`, `ThreadLocal<T>`, raw threads: use the world's `JobScheduler`.
 
 Allowed: allocation at load, when a level cell streams in, when an entity kind appears for the first time, in tools,
-and in debug paths that are off by default. A rare, tiny allocation that would cost much readability to remove may
+and in debug paths that are off by default. Memory that is allocated and kept is not garbage, wherever it happens: a
+buffer, pool, cache or page growing to a new high-water mark, a table built on first use. Do not pre-size, pre-build or
+reserve at load only to keep such growth out of a measured window; the allocation gate counts garbage (bytes allocated
+less the live heap's growth over the window), not every byte. A rare, tiny allocation that would cost much readability to remove may
 stay if the system's header comment names it; the allocation gate (section 14) then needs an explicit allowance for it.
 
 ## 8. Parallel work and determinism
@@ -430,7 +433,7 @@ Four checks every ported game has, runnable headless, each a section of the game
 
 | Gate | What it does | Passes when |
 |---|---|---|
-| `alloc` | warms up, then runs a busy scripted scene for N ticks (and, once the client is back, N frames) and reads `GC.GetAllocatedBytesForCurrentThread()` on the simulation thread and `GC.GetTotalAllocatedBytes(true)` for the process | 0 bytes on the simulation thread; process total within the listed allowances |
+| `alloc` | warms up, then runs a busy scripted scene for N ticks (and, once the client is back, N frames) and reads `GC.GetAllocatedBytesForCurrentThread()` on the simulation thread and `GC.GetTotalAllocatedBytes(true)` for the process | no garbage on the simulation thread (allocated bytes less the live heap's growth over the window, full collection at each end); process total within the listed allowances |
 | `threads` | runs the same scripted scene twice from the same seed, once with `world.Jobs = null` and once with all workers, and compares `SimulationLoop.TryHash(tick)` every tick | every hash equal |
 | `rollback` | on a client-style world running the prediction subset: runs K ticks, calls `SimulationLoop.Rollback(tick - R)` with unchanged inputs, compares the hash of the last tick with the first run's | equal |
 | `loopback` | a server world and one or more client worlds over `SimulatedNetwork` with loss and delay from `NetworkConditions`; a scripted input run | the client's predicted avatar stays within a stated distance of the server's; no hard snaps in steady state; bytes per second per client under the plan's budget |
