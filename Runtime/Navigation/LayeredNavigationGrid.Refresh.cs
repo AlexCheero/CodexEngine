@@ -45,7 +45,8 @@ public sealed partial class LayeredNavigationGrid
     /// result equals a fresh <see cref="FromRaster"/> of the same raster exactly, on any number of threads. Returns the
     /// (tile, class) pairs rebuilt; 0 when nothing changed. Raises <see cref="Version"/> when the grid changed.
     /// <para>Call it from one ordered system, with no queries or jobs on this grid running. Every router of the grid
-    /// is <see cref="LayeredNavigation.Stale"/> afterwards and must rebuild its fields. Nothing allocated once warm.</para>
+    /// is <see cref="LayeredNavigation.Stale"/> afterwards and must rebuild its fields. Nothing allocated while every class
+    /// stays within its capacity (<see cref="Reserve"/>, <see cref="ReserveWorstCase"/>); past it the tables grow.</para>
     /// </summary>
     public int Refresh(JobScheduler jobs=null)
     {
@@ -106,6 +107,44 @@ public sealed partial class LayeredNavigationGrid
     private void RefreshRange(int start,int end)
     {
         for(int p=start;p<end;p++)refreshed[p]=rasterState.Atlases[p].Refresh(touchedTiles,touchedCount,tileBits);
+    }
+
+    // ---- X12: capacity
+
+    /// <summary>
+    /// A raster grid's routing tables for one body class (<see cref="Capacity"/>): the regions and portals it holds
+    /// now, how many it holds without allocating, and the proven most it can ever hold on this grid.
+    /// </summary>
+    public readonly record struct RoutingCapacity(int Regions,int Portals,int RegionCapacity,int PortalCapacity,int MaxRegions,int MaxPortals);
+
+    /// <summary>The routing tables of a body class on a raster grid: counts, capacity and proven bounds.</summary>
+    public RoutingCapacity Capacity(int profile)
+    {
+        var a=RasterAtlas(profile);
+        return new(a.SectorCount,a.LivePortals,a.RegionCapacity,a.PortalCapacity,a.MaxRegions,a.MaxPortals);
+    }
+
+    /// <summary>
+    /// Pre-allocates a body class's routing tables for <paramref name="regions"/> regions and <paramref name="portals"/>
+    /// portals in all (each clamped to the class's proven <see cref="RoutingCapacity.MaxRegions"/> and
+    /// <see cref="RoutingCapacity.MaxPortals"/>; less than the class holds now changes nothing). While a class stays
+    /// within its capacity, <see cref="Refresh"/> and the field builds of routers on this grid allocate nothing, whatever
+    /// is stamped; past it they grow the tables again (allocating, still exact). Load-time: call it after
+    /// <see cref="FromRaster"/>, with no queries or jobs on the grid; fields built before it grow once at their next build.
+    /// </summary>
+    public void Reserve(int profile,int regions,int portals)
+    {
+        if((uint)profile>=(uint)ProfileCount)throw new ArgumentOutOfRangeException(nameof(profile));
+        RasterAtlas(profile).Reserve(regions,portals);
+    }
+
+    /// <summary>
+    /// <see cref="Reserve"/> every class to its proven bounds: afterwards no sequence of stamps and refreshes makes the
+    /// grid or its routers' builds allocate. Costs memory (see Docs/Raster-navigation.md, "Capacity").
+    /// </summary>
+    public void ReserveWorstCase()
+    {
+        for(int p=0;p<ProfileCount;p++)Reserve(p,int.MaxValue,int.MaxValue);
     }
 
     // ---- X8: connectivity labels

@@ -47,39 +47,39 @@ static class RasterRefreshTests
             for (int n = 0; n < a.NodeCount; n++)
                 if (x.Region[n] != y.Region[n] || x.Local[n] != y.Local[n]) return $"class {p} node {n}: region {x.Region[n]}/{y.Region[n]}, local {x.Local[n]}/{y.Local[n]}";
             var incoming = new int[x.SectorCount];
-            for (int q = 0; q < x.SectorCount; q++) for (int k = 0; k < x.Sectors[q].ExitCount; k++) incoming[x.Sectors[q].Exits[k].To]++;
+            for (int q = 0; q < x.SectorCount; q++) for (int k = 0; k < x.Sectors[q].ExitCount; k++) incoming[x.Sectors[q].Exit(k).To]++;
             for (int r = 0; r < x.SectorCount; r++)
             {
                 var s = x.Sectors[r];
                 var t = y.Sectors[r];
                 if (s.Count != t.Count || s.SumX != t.SumX || s.SumZ != t.SumZ || s.SumH != t.SumH) return $"class {p} region {r}: size or sums";
-                for (int i = 0; i < s.Count; i++) if (s.Nodes[i] != t.Nodes[i]) return $"class {p} region {r}: node order";
+                for (int i = 0; i < s.Count; i++) if (s.Node(i) != t.Node(i)) return $"class {p} region {r}: node order";
                 if (s.ExitCount != t.ExitCount || s.EntranceCount != t.EntranceCount) return $"class {p} region {r}: {s.ExitCount}/{t.ExitCount} exits, {s.EntranceCount}/{t.EntranceCount} entrances";
                 for (int j = 0; j < s.ExitCount; j++)
                 {
-                    var u = s.Exits[j];
-                    var v = t.Exits[j];
+                    var u = s.Exit(j);
+                    var v = t.Exit(j);
                     if (u.To != v.To || u.From != v.From || u.From != r || u.TransitCost != v.TransitCost) return $"class {p} region {r} exit {j}: to {u.To}/{v.To}, from {u.From}/{v.From}, cost {u.TransitCost}/{v.TransitCost}";
                     if (u.Run != v.Run) return $"class {p} region {r} exit {j}: run {u.Run}/{v.Run}";
                     if (u.Reverse == null || v.Reverse == null || u.Reverse.From != v.Reverse.From || u.Reverse.To != v.Reverse.To || u.Reverse.Run != v.Reverse.Run || u.Reverse.To != r) return $"class {p} region {r} exit {j}: reverse";
                     // the reverse: the target's first portal back, of the same run when there is one
-                    var backs = x.Sectors[u.To].Exits.AsSpan(0, x.Sectors[u.To].ExitCount).ToArray().Where(q => q.To == r).ToList();
+                    var backs = Enumerable.Range(0, x.Sectors[u.To].ExitCount).Select(x.Sectors[u.To].Exit).Where(q => q.To == r).ToList();
                     if (!ReferenceEquals(backs.FirstOrDefault(q => q.Run == u.Run) ?? backs.FirstOrDefault(), u.Reverse)) return $"class {p} region {r} exit {j}: reverse object";
                     for (int i = 0; i < s.Count; i++)
                         if (u.Next[i] != v.Next[i] || u.Distance[i] != v.Distance[i]) return $"class {p} region {r} exit {j} local {i}: next {u.Next[i]}/{v.Next[i]}, distance {u.Distance[i]}/{v.Distance[i]}";
                     if (u.LandCount != v.LandCount || !u.Lands.AsSpan(0, u.LandCount).SequenceEqual(v.Lands.AsSpan(0, v.LandCount))) return $"class {p} region {r} exit {j}: landings";
-                    if (s.ExitIndex[j] != u.Index || t.ExitIndex[j] != v.Index) return $"class {p} region {r} exit {j}: ids";
+                    if (s.ExitId(j) != u.Index || t.ExitId(j) != v.Index) return $"class {p} region {r} exit {j}: ids";
                     // relaxations: one per entrance, in entrance order (ids differ between the grids; weights must not)
                     int ua = u.Index * x.RelaxStride, va = v.Index * y.RelaxStride;
                     if (x.Relax[ua] != s.EntranceCount || y.Relax[va] != t.EntranceCount) return $"class {p} region {r} exit {j}: relaxation count";
                     for (int i = 0; i < s.EntranceCount; i++)
-                        if (x.Relax[ua + 1 + 2 * i] != s.Entrances[i].Index || y.Relax[va + 1 + 2 * i] != t.Entrances[i].Index || x.Relax[ua + 2 + 2 * i] != y.Relax[va + 2 + 2 * i])
+                        if (x.Relax[ua + 1 + 2 * i] != s.Entrance(i).Index || y.Relax[va + 1 + 2 * i] != t.Entrance(i).Index || x.Relax[ua + 2 + 2 * i] != y.Relax[va + 2 + 2 * i])
                             return $"class {p} region {r} exit {j} entrance {i}: weight {x.Relax[ua + 2 + 2 * i]}/{y.Relax[va + 2 + 2 * i]}";
                 }
                 // entrances: every neighbour portal into the region, in a fixed order
                 if (incoming[r] != s.EntranceCount) return $"class {p} region {r}: {s.EntranceCount} entrances of {incoming[r]} portals in";
                 for (int j = 0; j < s.EntranceCount; j++)
-                    if (s.Entrances[j].From != t.Entrances[j].From || s.Entrances[j].Run != t.Entrances[j].Run || s.Entrances[j].To != r || t.Entrances[j].To != r) return $"class {p} region {r} entrance {j}";
+                    if (s.Entrance(j).From != t.Entrance(j).From || s.Entrance(j).Run != t.Entrance(j).Run || s.Entrance(j).To != r || t.Entrance(j).To != r) return $"class {p} region {r} entrance {j}";
                 if (x.Label[r] != y.Label[r]) return $"class {p} region {r}: label {x.Label[r]} vs {y.Label[r]}";
             }
             if (x.LabelCount != y.LabelCount || x.Main != y.Main) return $"class {p}: labels {x.LabelCount}/{y.LabelCount}, main {x.Main}/{y.Main}";
@@ -452,6 +452,238 @@ static class RasterRefreshTests
         long parallel = GC.GetTotalAllocatedBytes(true) - before;
         Check.That(serial == 0 && parallel == 0, $"{serial} B on one thread, {parallel} B on jobs over {5 * spots.Length * 2} stamps and refreshes");
         Check.That(sum != 0, "ran");
+    }
+
+    // ---- X12: a reserved grid allocates nothing, whatever is stamped
+
+    [Test]
+    public static void ReservedGridAllocatesNothing()
+    {
+        seed = 12012;
+        // 125 x 100 cells (partial tiles on two sides), 8 % clumps, rolling heights and an 8 m plateau (links of 300+, so
+        // the heap paths and a wide weight ring run too), classes from bare cells to 2.5 m.
+        const int w = 125, l = 100;
+        var raster = RandomRaster(w, l, 100, 0, 0);
+        var clumps = new byte[w * l];
+        for (int i = 0; i < 260; i++)
+        {
+            int x = Rand(w), z = Rand(l), cw = 1 + Rand(4), ch = 1 + Rand(4);
+            for (int zz = z; zz < Math.Min(l, z + ch); zz++) for (int xx = x; xx < Math.Min(w, x + cw); xx++) clumps[zz * w + xx] = 1;
+        }
+        raster.Stamp(1, 0, 0, w, l, clumps);
+        var heights = Heights(w, l);
+        for (int z = 60; z < 80; z++) for (int x = 20; x < 45; x++) heights[z * w + x] += 800;
+        int[] radii = [0, 75, 150, 250];
+        using var workers = new R.RangeWorkers(4);
+        var grid = LayeredNavigationGrid.FromRaster(raster, heights, radii, 100, workers.Scheduler);
+        var built = new LayeredNavigationGrid.RoutingCapacity[radii.Length];
+        for (int p = 0; p < radii.Length; p++) built[p] = grid.Capacity(p);
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        long memory = GC.GetTotalMemory(true);
+        grid.ReserveWorstCase();
+        long reserved = GC.GetTotalMemory(true) - memory;
+        for (int p = 0; p < radii.Length; p++)
+        {
+            var c = grid.Capacity(p);
+            Check.That(c.RegionCapacity == c.MaxRegions && c.PortalCapacity == c.MaxPortals && c.Regions == built[p].Regions && c.Portals == built[p].Portals,
+                $"class {p}: reserved to the bounds ({c})");
+        }
+
+        // Masks, made before anything is measured: small blocks (solid or with holes), structures, checkerboards (the most
+        // regions a tile can hold), "portal storms" (singleton cells along tile edges facing open regions: nearly the
+        // most portals) and stripes.
+        var masks = new List<(int W, int H, byte[] Mask)>();
+        for (int i = 0; i < 40; i++)
+        {
+            int mw = 1 + Rand(8), mh = 1 + Rand(8);
+            var m = new byte[mw * mh];
+            bool solid = Rand(2) == 0;
+            for (int k = 0; k < m.Length; k++) m[k] = (byte)(solid || Rand(3) != 0 ? 1 : 0);
+            masks.Add((mw, mh, m));
+        }
+        int structures = masks.Count;
+        for (int i = 0; i < 8; i++)
+        {
+            int mw = 16 + Rand(25), mh = 16 + Rand(25);
+            var m = new byte[mw * mh];
+            Array.Fill(m, (byte)1);
+            if (i % 2 == 1) for (int z = 2; z < mh - 2; z++) for (int x = 2; x < mw - 2; x++) m[z * mw + x] = 0; // a walled yard
+            if (i % 4 == 3) for (int z = mh / 2 - 1; z <= mh / 2 + 1; z++) m[z * mw] = 0;                        // with a gate
+            masks.Add((mw, mh, m));
+        }
+        int checkers = masks.Count;
+        foreach (int side in new[] { 12, 24, 37 })
+            for (int phase = 0; phase < 2; phase++)
+            {
+                var m = new byte[side * side];
+                for (int z = 0; z < side; z++) for (int x = 0; x < side; x++) m[z * side + x] = (byte)((x + z + phase) % 2);
+                masks.Add((side, side, m));
+            }
+        int fullChecker = masks.Count;
+        for (int phase = 0; phase < 2; phase++)
+        {
+            var m = new byte[w * l];
+            for (int z = 0; z < l; z++) for (int x = 0; x < w; x++) m[z * w + x] = (byte)((x + z + phase) % 2);
+            masks.Add((w, l, m));
+        }
+        static byte Storm(int x, int z)
+        {
+            int lx = x % 12, lz = z % 12;
+            if (lx == 1 || lz == 1) return 1;                         // cut the tile's first column and row off its inside
+            if (lx == 0 || lx == 11) return (byte)(lz & 1);           // alternate cells along the vertical tile edges
+            if (lz == 0 || lz == 11) return (byte)(lx & 1);           // and along the horizontal ones
+            return 0;
+        }
+        int storms = masks.Count;
+        foreach (int side in new[] { 36, 48 })
+        {
+            var m = new byte[side * side];
+            for (int z = 0; z < side; z++) for (int x = 0; x < side; x++) m[z * side + x] = Storm(x, z);
+            masks.Add((side, side, m));
+        }
+        int fullStorm = masks.Count;
+        {
+            var m = new byte[w * l];
+            for (int z = 0; z < l; z++) for (int x = 0; x < w; x++) m[z * w + x] = Storm(x, z);
+            masks.Add((w, l, m));
+        }
+        int stripes = masks.Count;
+        for (int i = 0; i < 4; i++)
+        {
+            int side = 30;
+            var m = new byte[side * side];
+            for (int z = 0; z < side; z++) for (int x = 0; x < side; x++) m[z * side + x] = (byte)((i < 2 ? z : x) % (2 + i % 2) == 0 ? 1 : 0);
+            masks.Add((side, side, m));
+        }
+        var maskArray = masks.ToArray();
+
+        // Live stamps in a fixed array (owner, x, z, mask).
+        const int MaxLive = 48;
+        var live = new (int Owner, int X, int Z, int Mask)[MaxLive];
+        int liveCount = 0, owner = 2;
+        int[] ops = new int[8];
+        void Place(int mask, int x, int z)
+        {
+            if (liveCount == MaxLive) Remove(0);
+            var (mw, mh, m) = maskArray[mask];
+            raster.Stamp(owner, x, z, mw, mh, m);
+            live[liveCount++] = (owner++, x, z, mask);
+        }
+        void Remove(int k)
+        {
+            var s = live[k];
+            var (mw, mh, m) = maskArray[s.Mask];
+            raster.Unstamp(s.Owner, s.X, s.Z, mw, mh, m);
+            live[k] = live[--liveCount];
+        }
+        // One step's changes: blocks, structures, clusters, edges and corners, worst-case fragmentation, removals.
+        void Change()
+        {
+            int changes = Rand(4) == 0 ? 2 + Rand(3) : 1;
+            for (int c = 0; c < changes; c++)
+            {
+                int kind = Rand(100);
+                if (kind < 30 && liveCount > 0) { Remove(Rand(liveCount)); ops[0]++; }
+                else if (kind < 52) { int m = Rand(structures); Place(m, Rand(w + 6) - 4, Rand(l + 6) - 4); ops[1]++; }
+                else if (kind < 62) { int m = structures + Rand(checkers - structures); Place(m, Rand(w) - 10, Rand(l) - 10); ops[2]++; }
+                else if (kind < 70)
+                {
+                    int cx = Rand(w), cz = Rand(l), n = 3 + Rand(3);
+                    for (int i = 0; i < n; i++) Place(Rand(structures), cx + Rand(9) - 4, cz + Rand(9) - 4);
+                    ops[3]++;
+                }
+                else if (kind < 78)
+                {
+                    // along an edge or in a corner, partly off the raster
+                    int m = Rand(structures);
+                    int x = Rand(2) == 0 ? -Rand(4) : w - maskArray[m].W + Rand(4), z = Rand(3) == 0 ? Rand(l) : Rand(2) == 0 ? -Rand(4) : l - maskArray[m].H + Rand(4);
+                    Place(m, x, z);
+                    ops[4]++;
+                }
+                else if (kind < 86)
+                {
+                    bool full = Rand(6) == 0;
+                    int m = full ? fullChecker + Rand(2) : checkers + Rand(fullChecker - checkers);
+                    Place(m, full ? 0 : Rand(w) - 6, full ? 0 : Rand(l) - 6);
+                    ops[5]++;
+                }
+                else if (kind < 94)
+                {
+                    bool full = Rand(6) == 0;
+                    int m = full ? fullStorm : storms + Rand(fullStorm - storms);
+                    // aligned to the tiles, so the pattern sits on their edges
+                    Place(m, full ? 0 : Rand(w / 12) * 12, full ? 0 : Rand(l / 12) * 12);
+                    ops[6]++;
+                }
+                else { Place(stripes + Rand(masks.Count - stripes), Rand(w) - 8, Rand(l) - 8); ops[7]++; }
+            }
+        }
+
+        const int Routers = 4;
+        var navs = new LayeredNavigation[Routers];
+        for (int i = 0; i < Routers; i++) navs[i] = new LayeredNavigation(grid);
+        var batch = new LayeredRouteBatch(8);
+        var peakRegions = new int[radii.Length];
+        var peakPortals = new int[radii.Length];
+        long sum = 0;
+        void Step(int step, bool jobs)
+        {
+            Change();
+            sum += grid.Refresh(jobs ? workers.Scheduler : null);
+            if (!jobs) for (int i = 0; i < Routers; i++) navs[i].Rebuild(grid.CenterOf(Rand(grid.NodeCount)), 0b1111);
+            else
+            {
+                for (int i = 0; i < Routers; i++) batch.Request(navs[i], grid.CenterOf(Rand(grid.NodeCount)), 0b1111, i % 2, i);
+                while (batch.Pending > 0) sum += batch.Run(workers.Scheduler, 6);
+            }
+            // queries fill the routers' pages
+            for (int q = 0; q < 48; q++)
+            {
+                int node = Rand(grid.NodeCount), p = q & 3;
+                var nav = navs[q % Routers];
+                sum += nav.Next(node, p) + (nav.Routes(node, p) ? 1 : 0) + (nav.RouteCost(node, p) & 7);
+            }
+            for (int p = 0; p < radii.Length; p++)
+            {
+                var c = grid.Capacity(p);
+                peakRegions[p] = Math.Max(peakRegions[p], c.Regions);
+                peakPortals[p] = Math.Max(peakPortals[p], c.Portals);
+            }
+        }
+
+        // Warm: the routers' fields, every worker's build scratch, every code path.
+        for (int step = 0; step < 80; step++) Step(step, step % 4 != 0);
+        Array.Clear(ops);
+        const int Steps = 600;
+        long serialBytes = 0, jobBytes = 0;
+        int allocatingSteps = 0, checks = 0;
+        string first = null;
+        for (int step = 0; step < Steps; step++)
+        {
+            bool jobs = step % 2 == 1;
+            long before = jobs ? GC.GetTotalAllocatedBytes(true) : GC.GetAllocatedBytesForCurrentThread();
+            Step(step, jobs);
+            long bytes = (jobs ? GC.GetTotalAllocatedBytes(true) : GC.GetAllocatedBytesForCurrentThread()) - before;
+            if (jobs) jobBytes += bytes; else serialBytes += bytes;
+            if (bytes != 0) { allocatingSteps++; first ??= $"step {step} ({(jobs ? "jobs" : "one thread")}): {bytes} B"; }
+            // exact all along (outside the measurement): equal to a fresh build, and routes equal
+            if (step % 150 == 149)
+            {
+                var fresh = LayeredNavigationGrid.FromRaster(raster, heights, radii, 100);
+                string d = Difference(grid, fresh);
+                Check.That(d == null, $"step {step}: reserved grid differs from fresh: {d}");
+                d = RouteDifference(grid, fresh, 1);
+                Check.That(d == null, $"step {step}: routes differ: {d}");
+                checks++;
+            }
+        }
+        string peaks = string.Join(", ", Enumerable.Range(0, radii.Length).Select(p =>
+            $"{peakRegions[p]}/{grid.Capacity(p).MaxRegions} regions, {peakPortals[p]}/{grid.Capacity(p).MaxPortals} portals"));
+        Console.WriteLine($"     {Steps} steps ({ops[0]} removals, {ops[1]} blocks, {ops[2]} structures, {ops[3]} clusters, {ops[4]} at edges, {ops[5]} checkerboards, {ops[6]} portal storms, {ops[7]} stripes), {checks} checks against fresh builds");
+        Console.WriteLine($"     peak per class (of the proven bound): {peaks}; worst-case reserve {reserved / 1048576.0:F1} MB on {w} x {l}");
+        Console.WriteLine($"     {serialBytes} B on one thread, {jobBytes} B on jobs; {allocatingSteps} steps allocated{(first != null ? ", first " + first : "")}");
+        Check.That(serialBytes == 0 && jobBytes == 0 && sum != 0, $"0 B per step once reserved ({serialBytes} B one thread, {jobBytes} B jobs, {allocatingSteps} steps; first {first})");
+        Check.That(ops[5] > 20 && ops[6] > 20, "the worst cases ran");
     }
 
     [Test]

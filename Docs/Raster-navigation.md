@@ -6,7 +6,8 @@ Lockstep-safe routing over a blocked/open raster, beside the float, multi-storey
 `LayeredNavigation.Integer.cs` (integer queries), `LayeredAnyAngle.cs` (any-angle legs),
 `LayeredNavigationGrid.Refresh.cs` and `LayeredFlowAtlas.Raster.cs` (refresh, labels, approachability, portal costs),
 `LayeredFlowField.cs` (the routes of raster grids, X11), `LayeredNavigationGrid.Escape.cs` (the escape query, X9),
-`LayeredRouteBatch.cs` (budgeted, job-parallel field builds, X10). Checks:
+`LayeredRouteBatch.cs` (budgeted, job-parallel field builds, X10); capacity and `Reserve` (X12) in
+`LayeredNavigationGrid.Refresh.cs`. Checks:
 `Tests/CodexEngine.Tests/RasterNavTests.cs`, `AnyAngleTests.cs`, `RasterRefreshTests.cs`, `RouteBatchTests.cs`.
 
 ## Units
@@ -29,6 +30,7 @@ The float queries' rules on `NavPoint`, with exact tie rules, so every machine g
 | `Seek(from, to, profile, lookAhead, side, out dirX, out dirZ)` | the float probes in 30° steps from a Q14 table, unit vector by integer square root; returns the step (0 straight, odd toward `side`, -1 none) and a Q14 heading |
 | `SnapGoal(target, profile)` | the float goal search and ledge approach; ties go to the smallest `long` squared distance, then row-major order |
 | `Rebuild(target, mask[, workers])` | as the float rebuild, goals from `SnapGoal`; `Target(profile)` returns the target last used |
+| `Routes(node, profile)` | whether the node has a route to the class's goal (`RouteCost` finite) without computing it: on raster grids its region lies in the goal's component; false for a class never built or stale since a `Refresh` |
 | `ClearSweep(a, b, radius[, ignoredOwner])`, `ClearProfileSweep(a, b, profile[, ignoredOwner])` | raster grids only: the exact capsule sweep below, at a radius or at a class's radius |
 
 They allocate nothing once warm. The read-only ones are safe from any number of jobs while nobody rebuilds.
@@ -110,7 +112,8 @@ any-angle legs) cannot undo that. Raster grids now cost the portal graph by what
   on every route below).
 - **Pages.** A field keeps per region a page of each node's step (a byte), filled on the first `Next` there and
   published lock-free; a page is a pure function of the field, so jobs racing to fill one agree (checked: 12 threads
-  against one). The pages come from the router's pool, which grows to the most a build used: 0 B once warm.
+  against one). The pages live in a slab of one 144-byte block per tile, each region's page at its place in its tile
+  (X12), marked filled per region by the build's stamp: no pool, 0 B.
   `RouteCost` is computed per call (0.3-1.4 µs); `LegNode` and the other any-angle queries test for a route by the
   node's component instead.
 
@@ -134,8 +137,8 @@ Cost (shared 12-thread PC under load, so ranges; `FieldBuildAndQueryCost`, the s
 - `Next` 15-30 ns once its page is filled (8-25 ns); filling a page costs a few µs.
 - `FromRaster` and `Refresh` take 1.1-1.3× as long (more portal flows to integrate, now over a per-region neighbour
   table on a bucket ring).
-- Memory: per portal its flow (2 × 144 ints) and weights; per field its F per portal and the pages it filled
-  (144 B a region).
+- Memory: per portal its flow (2 × 144 ints) and weights; per field its F per portal (and per thread a list link per
+  portal), a byte per region, and the page slab (144 B a tile).
 
 ## Any-angle legs (`LayeredAnyAngle.cs`)
 
@@ -224,8 +227,9 @@ int rebuilt = grid.Refresh(jobs);            // one ordered system, no queries o
   that includes its class; `LayeredNavigation.Stale` says whether any is out of date. The next `Rebuild` snaps goals
   again and rebuilds every requested field even when its goal span is the same. Any-angle caches start again
   (they also key on `Grid.Version`), so legs and anchors after the rebuild equal those on a fresh grid (checked).
-- **Allocation.** Sectors and portals come from per-class pools with tile-sized buffers, and the scratch only grows:
-  0 B once warm, on one thread and on jobs (checked).
+- **Allocation.** Sectors and portals come from per-class pools, and every other array is sized to the class's
+  capacity: 0 B while each class stays within it, on one thread and on jobs. Past it the tables grow (allocating,
+  still exact). `Reserve` sets the capacity up to proven bounds; see "Capacity" below.
 - **Portal costs** (X11) are part of the rebuilt tiles: runs, landings and the weights of the rebuilt regions and
   the regions beside them. Portal ids stay with pooled portals.
 - **Cost** (`RefreshCost`, 512 × 512 raster of 1 m cells, 8 % blocked in clumps, 4 classes 50/150/212/250 cm, an
@@ -233,6 +237,80 @@ int rebuilt = grid.Refresh(jobs);            // one ordered system, no queries o
   median 3.2-3.5 ms on one thread, 1.0-1.3 ms on 12 threads (without X11, in the same runs: 2.5-2.9 and 0.95-1.05 ms).
   Most of it is the portal integrations of the rebuilt regions and their neighbours. The old full rebuild took
   118-1,707 ms.
+
+## Capacity: a refresh that never allocates (X12)
+
+```csharp
+var grid = LayeredNavigationGrid.FromRaster(raster, heights, radii, perMetre, jobs);
+grid.ReserveWorstCase();                          // or per class: grid.Reserve(p, regions, portals)
+var c = grid.Capacity(p);                         // Regions, Portals, RegionCapacity, PortalCapacity, MaxRegions, MaxPortals
+```
+
+Before X12 the per-class pools only grew to the most a refresh had needed, so a long game kept finding new high-water
+marks (a game's alloc gate saw 15 of 400 random placements allocate, 160 B to 2.1 MB, up to placement 390).
+
+- **Proven bounds** (per class, `MaxRegions`, `MaxPortals`):
+  - Regions: two 4-adjacent spans of a class always share a region (their straight link carries the class), so a
+    tile holds at most one region per domino of a domino tiling: `ceil(w / 2) · h` for a w × h tile, 72 for 12 × 12
+    (a checkerboard reaches it).
+  - Portals: along a tile edge, the straight crossings of one run (4 cells) whose both sides hold the class form at
+    most 2 groups of neighbouring cells, and a group is one (region, neighbour) pair. A diagonal crossing has its
+    straight neighbour as a side cell, in the same neighbour region, so it adds a portal only at a tile corner. So at
+    most `4 · 3 · 2 + 4` = 28 portals leave a tile and 28 enter it (`TilePortals`; a hill-climbing search over
+    random rasters reaches exactly 28 and never more). Partial tiles at the grid's edge count fewer.
+  - On a 256² grid of 1 m cells that is 32,768 regions and 12,516 portals per class; on 512², 131,072 and 50,064
+    (built from the test map below: about 500-2,400 regions and 4,800-27,500 portals per class).
+- **Layout.** A region's nodes, exits, exit ids and entrances now live in per-class arrays with a fixed block per tile
+  (144 node slots, 28 exit and 28 entrance slots), so a sector is a small object and those arrays never grow. Every
+  other per-region array (labels, the remap's spare arrays, the label update's scratch) is sized to the region
+  capacity, the weight table to the portal capacity with a stride for 28 entrances. A field's F array, its per-region
+  fill marks and its page slab (144 B a tile) are sized from the atlas when the field is made. The portal Dijkstra
+  keeps each pending portal once in its bucket (a list link per portal id instead of one entry per relaxation) and
+  takes the seeds as the sweep reaches them, so its ring only has to exceed the heaviest weight, which is bounded by
+  144 times the grid's dearest link (costs never change after `FromRaster`).
+- **`Reserve(profile, regions, portals)`** fills a class's pools up to those totals (clamped to the bounds; less than
+  the class holds changes nothing) and widens its weights to 28 entrances. `ReserveWorstCase()` reserves every class to
+  its bounds: afterwards no sequence of stamps and refreshes allocates, nor do the routers' field builds (`Rebuild`,
+  `LayeredRouteBatch`) or `Next`. Without a reserve nothing changes from before: the tables grow as needed. Load-time:
+  call it after `FromRaster`, before the routers' first builds (a field made earlier grows once at its next build).
+  Past the reserved capacity the tables grow again, allocating, and stay exact; `Capacity(p)` shows how close a class is.
+- **Per-thread scratch.** Each worker's build scratch is sized on its first build for the grid: one link per portal
+  id, and a weight ring of the smallest power of two above 144 times the dearest link (1 m cells: 2,048 entries on
+  flat ground, 65,536 with 10 m cliffs; capped at 2^20). Warm every worker once (the test runs 80 rounds).
+- **Memory** (`FromRaster` of the `RefreshCost` raster, 1 m cells, 8 % blocked in clumps, 4 classes 50/150/212/250 cm;
+  managed heap after a full collection):
+
+  | | 256² | 512² |
+  |---|---|---|
+  | `FromRaster` before X12 | 48.9 MB | 198.6 MB |
+  | `FromRaster` now, no reserve | 48.6 MB | 197.2 MB |
+  | + `Reserve(p, 2 × regions + 1,024, 1.5 × portals)` per class | +20 MB | +75 MB |
+  | + `Reserve(p, int.MaxValue, portals as built)` (regions to the bound) | +28 MB | +108 MB |
+  | + `ReserveWorstCase()` | +67 MB (115 MB in all) | +263 MB (460 MB in all) |
+  | the worst case with the old layout (estimated: 144-node and 3 × 32-slot arrays per sector) | about 0.25 GB more | about 1 GB more |
+  | a router of 4 classes after a build (before X12: after a build / with every page filled) | 0.54 MB (0.28 / 0.62) | 1.53 MB (0.83 / 2.12) |
+  | the same router on a worst-case reserved grid | 0.67 MB | 2.49 MB |
+
+  A region at its bound costs about 210 B (the sector, its slots in the label and remap arrays); a portal about 1.4 KB
+  (its flow of 2 × 144 ints and its weights). Most of a worst-case reserve is portals.
+- **Choosing.** `ReserveWorstCase` is the guarantee. A game that knows its maps can reserve less: for example regions to
+  the bound (cheap per region, and the one that checkerboard-like stamps exhaust) and portals at a margin over what its
+  heaviest play-test reached, watching `Capacity` in development builds.
+- **Cost.** Unchanged within the noise of a shared 12-thread PC: `Refresh` of an 8 × 8 m blocker on 512² median
+  2.0-3.6 ms on one thread and 0.8-1.2 ms on 12 (the same runs before X12: 2.1-3.1 and 0.85-1.2 ms), with or without a
+  reserve; `Rebuild` of 4 classes on 512² on one thread, median of 240: 9.4, 10.2 and 18.0 ms in three runs against
+  17.3, 10.4 and 11.2 ms before, alternating (the load swings more than the change). A reserved grid's builds sweep
+  F over every portal id (`MaxPortals`), a few µs more per field.
+- **Checked** (`ReservedGridAllocatesNothing`): a 125 × 100 grid (partial tiles) with rolling heights and an 8 m
+  plateau (links over 256, so the heap paths and a wide weight ring run), classes 0/75/150/250 cm, reserved to the
+  worst case, 4 routers. 600 steps of blocks, structures (walled yards, gates), clusters, edge and corner stamps,
+  checkerboards (local and the whole raster), "portal storms" (singleton cells along tile edges facing open regions)
+  and stripes, with removals; each step refreshes, rebuilds every router (alternately with `Rebuild` on this thread
+  and a `LayeredRouteBatch` on jobs) and queries `Next`, `Routes` and `RouteCost`. 0 B on this thread
+  (`GC.GetAllocatedBytesForCurrentThread`) and on jobs (`GC.GetTotalAllocatedBytes(true)`); bare-cell regions reach
+  75 % of their bound and portals 55 %; the grid equals a fresh `FromRaster` (tables and routes) at four points.
+- **Not covered:** the any-angle cache (`Anchor`, `Leg`): its page pool grows with the regions its queries touch
+  (query time, not a build), and its page table is sized to the region capacity on first use.
 
 ## Connectivity labels (X8)
 
@@ -327,8 +405,10 @@ that moves within its region now costs a whole build. The batch spreads builds o
 - **No double buffering** (the design's `BeginRebuild` / `BuildPending` / `Publish`): a build reads the atlas that
   `Refresh` changes in place, so builds cannot run across a refresh anyway, and `Start`/`Complete` within a tick lets
   other work overlap. A tick-spanning build (start at T, take at T+K) would need the atlas frozen as well.
-- **Allocation.** None once warm: the batch's arrays and the routers' pools only grow, and each worker's build scratch
-  grows to the largest build it has met (checked over 80 rounds with refreshes, on one thread and on jobs).
+- **Allocation.** None once warm: the batch's arrays only grow (to the most requests waiting), a field's arrays are
+  sized to its class's capacity when the field is made, and each worker's build scratch is sized on its first build
+  for the grid (a link per portal id, a weight ring sized from the grid's dearest link). With a reserved grid nothing
+  allocates whatever is stamped (checked over 80 rounds with refreshes, and in `ReservedGridAllocatesNothing`).
 - **Measured** (`BatchThroughput`, rasters of 1 m cells with 10 % clumps, 4 classes 50/150/212/250 cm, routers toward
   random targets, all in one tick; shared 12-thread PC under load, three runs):
 

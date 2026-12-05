@@ -725,7 +725,7 @@ static class RasterNavTests
                 {
                     var s = a.Sectors[k];
                     portals += s.ExitCount;
-                    for (int j = 0; j < s.ExitCount; j++) { int earlier = 0; while (s.Exits[earlier].To != s.Exits[j].To) earlier++; if (earlier == j) pairs++; }
+                    for (int j = 0; j < s.ExitCount; j++) { int earlier = 0; while (s.Exit(earlier).To != s.Exit(j).To) earlier++; if (earlier == j) pairs++; }
                 }
             }
             Console.WriteLine($"     {side}²: {regions} regions, {portals} portals ({pairs} neighbour pairs) over 4 classes; Rebuild of 4 classes {build:F2} ms; " +

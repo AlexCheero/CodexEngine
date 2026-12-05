@@ -18,8 +18,8 @@ namespace CodexEngine.Navigation;
 /// <para>
 /// Threads: call everything here from one thread. Between <see cref="Start"/> and <see cref="Complete"/>, the routers
 /// being built answer nothing (do not query them) and their grid must not refresh; every other router may be queried.
-/// Nothing allocated once the batch and the routers' pools have grown to the load (the first build of a class
-/// allocates its field).
+/// Nothing allocated once the batch has grown to the load and every worker has built once (the first build of a class
+/// allocates its field), while the grid stays within its capacity (<see cref="LayeredNavigationGrid.Reserve"/>).
 /// </para>
 /// </summary>
 public sealed class LayeredRouteBatch

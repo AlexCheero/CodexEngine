@@ -6,8 +6,14 @@ namespace CodexEngine.Navigation;
 //
 // Every link of a raster grid is two-way, so regions, portals and their reverses are symmetric: a region's entrances
 // are its exits' reverses, and the components of the region graph are its strongly connected components (labels, X8).
-// Sectors and portals come from the atlas's own pools with buffers the size of a tile; the scratch only grows. After a
-// few refreshes nothing allocates.
+//
+// Memory (X12). A region's nodes, exits, exit ids and entrances live in per-class arrays with a fixed block per tile
+// (144 node slots, TilePortals portal slots), so a sector object is small and the arrays never grow. Sectors and portals
+// come from pools; every other per-region array is sized to the region capacity (Sectors.Length). Proven bounds cap
+// what a class can ever need: MaxRegions (4-adjacent spans of a class share a region, so a tile holds at most one region
+// per domino of a domino tiling) and MaxPortals (per tile edge and run, the crossings into one neighbour form at most
+// ceil(run / 2) groups, a diagonal crossing shares its straight neighbour's portal except at a tile corner). Reserve
+// fills the pools up to a capacity; below it nothing allocates, whatever is stamped.
 internal sealed partial class LayeredFlowAtlas
 {
     private const int TileNodes=Tile*Tile;
@@ -16,6 +22,21 @@ internal sealed partial class LayeredFlowAtlas
     /// this many cells, so the flow toward a portal never heads for a crossing far from the one the route needs (X11).
     /// </summary>
     internal const int PortalRun=4;
+    /// <summary>
+    /// The most portals that leave one tile, and the most that enter it: per edge ceil(run / 2) per run, plus one per
+    /// corner (28 for 12 x 12 tiles in runs of 4). A tile's exits and entrances each get this many slots.
+    /// </summary>
+    internal const int TilePortals=4*(Tile/PortalRun)*((PortalRun+1)/2)+4;
+    /// <summary>The proven most regions and portals this class can ever hold on its grid (X12).</summary>
+    internal readonly int MaxRegions,MaxPortals;
+    /// <summary>The dearest link cost of the grid (costs never change after FromRaster), and a bucket ring every weight fits.</summary>
+    internal readonly int MaxLinkCost,WeightRing;
+    // Per tile: its regions' nodes (TileNodes slots), and its regions' exits, exit ids and entrances (TilePortals slots).
+    private readonly int[] nodeSlab,idSlab;
+    private readonly Portal[] exitSlab,entranceSlab;
+    // A tile's exits before its rescan (the regions' new exits overwrite the block as they are found).
+    private readonly Portal[] oldExits=new Portal[TilePortals];
+    private int sectorsMade;
     /// <summary>
     /// Portal ids: a portal keeps the id it was made with through the pool, so fields keep per-portal values in flat
     /// arrays of PortalIds entries.
@@ -49,9 +70,10 @@ internal sealed partial class LayeredFlowAtlas
     private int[] floodNodes=[],floodStart=[],tileRegions=[];
     private readonly int[] visited=new int[TileNodes];
     private int visitStamp;
-    private Portal[] scan=[];
-    private bool[] scanNew=[],kept=[];
-    private readonly PriorityQueue<int,int> frontier=new();
+    private Portal[] scan=new Portal[TilePortals];
+    private bool[] scanNew=new bool[TilePortals],kept=new bool[TilePortals];
+    // A region's integration on the heap: at most every node once plus one push per link.
+    private readonly PriorityQueue<int,int> frontier=new(TileNodes*(Slots+1));
 
     /// <summary>Component label of each region (X8), in order of each component's first region.</summary>
     internal int[] Label=[];
@@ -80,10 +102,42 @@ internal sealed partial class LayeredFlowAtlas
         int tiles=tilesX*tilesZ;
         tileFirst=new int[tiles+1];nextFirst=new int[tiles+1];
         tileState=new byte[tiles];
+        around=new int[tiles];
+        nodeSlab=new int[tiles*TileNodes];
+        exitSlab=new Portal[tiles*TilePortals];entranceSlab=new Portal[tiles*TilePortals];idSlab=new int[tiles*TilePortals];
+        for(int tz=0;tz<tilesZ;tz++)
+        for(int tx=0;tx<tilesX;tx++)
+        {
+            int tw=Math.Min(Tile,grid.Width-tx*Tile),th=Math.Min(Tile,grid.Length-tz*Tile);
+            MaxRegions+=Math.Min((tw+1)/2*th,(th+1)/2*tw);
+            MaxPortals+=TileBound(tx,tz,tw,th);
+        }
+        int dearest=0;
+        foreach(ref readonly var link in links.AsSpan())dearest=Math.Max(dearest,Math.Max(link.ForwardCost,link.ReverseCost));
+        MaxLinkCost=dearest;
+        // A weight is a flow distance inside one region: at most 144 links. Capped for extreme climbs (grows past it).
+        long ring=256;
+        while(ring<=(long)TileNodes*dearest && ring<1<<20)ring*=2;
+        WeightRing=(int)ring;
         Sectors=[];
         var all=new int[tiles];
         for(int t=0;t<tiles;t++)all[t]=t;
         Refresh(all,tiles,null);
+    }
+
+    // The most portals that leave (or enter) a tile: per edge with a neighbour tile, ceil(n / 2) per run of n cells,
+    // plus one per corner with a diagonal neighbour.
+    private int TileBound(int tx,int tz,int tw,int th)
+    {
+        static int Edge(int length)
+        {
+            int n=0;
+            for(int at=0;at<length;at+=PortalRun)n+=(Math.Min(PortalRun,length-at)+1)/2;
+            return n;
+        }
+        bool left=tx>0,right=tx<tilesX-1,up=tz>0,down=tz<tilesZ-1;
+        int bound=(left?Edge(th):0)+(right?Edge(th):0)+(up?Edge(tw):0)+(down?Edge(tw):0);
+        return bound+(left&&up?1:0)+(right&&up?1:0)+(left&&down?1:0)+(right&&down?1:0);
     }
 
     internal int TilesX=>tilesX;
@@ -127,18 +181,13 @@ internal sealed partial class LayeredFlowAtlas
                 int n=z*tilesX+x;
                 if(tileState[n]!=0)continue;
                 tileState[n]=2;
-                Grow(ref around,aroundCount+1);
                 around[aroundCount++]=n;
             }
         }
-        for(int i=0;i<changedCount;i++)
-            for(int r=tileFirst[changed[i]];r<tileFirst[changed[i]+1];r++)Exits(r,false);
-        for(int i=0;i<aroundCount;i++)
-            for(int r=tileFirst[around[i]];r<tileFirst[around[i]+1];r++)Exits(r,true);
-        for(int i=0;i<changedCount;i++)
-            for(int r=tileFirst[changed[i]];r<tileFirst[changed[i]+1];r++)Reverses(r);
-        for(int i=0;i<aroundCount;i++)
-            for(int r=tileFirst[around[i]];r<tileFirst[around[i]+1];r++)Reverses(r);
+        for(int i=0;i<changedCount;i++)TileExits(changed[i],false);
+        for(int i=0;i<aroundCount;i++)TileExits(around[i],true);
+        for(int i=0;i<changedCount;i++)TileReverses(changed[i]);
+        for(int i=0;i<aroundCount;i++)TileReverses(around[i]);
         if(first || !UpdateLabels()){FloodLabels();FullLabels++;}
         else IncrementalLabels++;
         for(int i=0;i<changedCount;i++)tileState[changed[i]]=0;
@@ -221,15 +270,13 @@ internal sealed partial class LayeredFlowAtlas
         }
         for(int i=0;i<touchedCount;i++){int l=touchedLabels[i];labelWeight[l]=-1-labelWeight[l];}
         int total=nextFirst[tiles];
-        Grow(ref Label,total);Grow(ref size,total);
+        EnsureRegions(total);
         if(firstShift<0)
         {
             (tileFirst,nextFirst)=(nextFirst,tileFirst);
             SectorCount=total;
             return;
         }
-        if(spare.Length<total)spare=new Sector[Math.Max(total,Sectors.Length+Sectors.Length/2)];
-        Grow(ref spareLabel,total);Grow(ref spareSize,total);
         // The tiles before the first shift keep their ids.
         int keep=tileFirst[firstShift-1];
         Array.Copy(Sectors,spare,keep);Array.Copy(Label,spareLabel,keep);Array.Copy(size,spareSize,keep);
@@ -276,39 +323,50 @@ internal sealed partial class LayeredFlowAtlas
                 Array.Fill(Region,-1,z*width+x0,x1-x0);
                 Array.Clear(Local,z*width+x0,x1-x0);
             }
-            int id=tileFirst[t];
+            int id=tileFirst[t],tileStart=floodStart[tileRegions[i]];
             for(int k=tileRegions[i];k<tileRegions[i+1];k++,id++)
             {
                 var s=RentSector();
-                int start=floodStart[k],n=floodStart[k+1]-start;
+                int start=floodStart[k],n=floodStart[k+1]-start,first=t*TileNodes+start-tileStart;
                 long sumX=0,sumZ=0,sumH=0;
                 for(int j=0;j<n;j++)
                 {
                     int node=floodNodes[start+j];
-                    s.Nodes[j]=node;Region[node]=id;Local[node]=j;
+                    nodeSlab[first+j]=node;Region[node]=id;Local[node]=j;
                     sumX+=node%width;sumZ+=node/width;sumH+=Grid.FloorUnit[node];
                 }
-                s.Id=id;s.Count=n;s.SumX=sumX;s.SumZ=sumZ;s.SumH=sumH;
+                s.Id=id;s.First=first;s.Count=n;s.SumX=sumX;s.SumZ=sumZ;s.SumH=sumH;
                 Sectors[id]=s;
                 size[id]=n;Label[id]=-1;
             }
         }
     }
 
+    // The exits of every region of a tile, laid out in region order in the tile's block (the old block saved first, as
+    // a region's new exits may overwrite the next one's old ones).
+    private void TileExits(int t,bool reuse)
+    {
+        int at=t*TilePortals,write=at;
+        if(reuse)Array.Copy(exitSlab,at,oldExits,0,TilePortals);
+        for(int r=tileFirst[t];r<tileFirst[t+1];r++)Exits(r,reuse,at,ref write);
+        Array.Clear(exitSlab,write,at+TilePortals-write);
+        if(reuse)Array.Clear(oldExits);
+    }
+
     // A region's exits, as the old constructor found them: targets in order of discovery over the region's flood
     // order and slot order, the cheapest crossing per node, then each portal integrated over the region. With
     // reuse (a region beside the changed tiles, itself unchanged) a portal to an unchanged tile is kept as it was.
-    private void Exits(int r,bool reuse)
+    private void Exits(int r,bool reuse,int tileAt,ref int write)
     {
         var s=Sectors[r];
-        int m=0,old=reuse?s.ExitCount:0;
-        Grow(ref kept,old);
+        int m=0,old=reuse?s.ExitCount:0,oldAt=s.ExitStart-tileAt;
         Array.Clear(kept,0,old);
         var edges=Grid.Edges;
-        int dearest=0;
+        var nodes=nodeSlab;
+        int dearest=0,first=s.First;
         for(int i=0;i<s.Count;i++)
         {
-            int node=s.Nodes[i];
+            int node=nodes[first+i];
             for(int e=edges[node];e<edges[node+1];e++)
             {
                 ref readonly var edge=ref Links[e];
@@ -325,8 +383,11 @@ internal sealed partial class LayeredFlowAtlas
                     Portal p=null;
                     if(reuse && tileState[TileOf(edge.To)]!=1)
                         for(int k=0;k<old;k++)
-                            if(s.Exits[k].Target==target && s.Exits[k].Run==run){p=s.Exits[k];kept[k]=true;break;}
-                    Grow(ref scan,m+1);Grow(ref scanNew,m+1);
+                        {
+                            var q=oldExits[oldAt+k];
+                            if(q.Target==target && q.Run==run){p=q;kept[k]=true;break;}
+                        }
+                    if(m==scan.Length)throw new InvalidOperationException("A region has more exits than a tile can hold.");
                     scanNew[m]=p==null;
                     scan[m++]=p??RentPortal(target,s,run);
                 }
@@ -337,26 +398,25 @@ internal sealed partial class LayeredFlowAtlas
                 if(crossing<portal.Distance[i]){portal.Distance[i]=crossing;portal.Next[i]=edge.To;}
             }
         }
-        for(int k=0;k<old;k++)if(!kept[k])ReleasePortal(s.Exits[k]);
-        Grow(ref s.Exits,m);
-        Array.Copy(scan,s.Exits,m);
-        if(s.ExitCount>m)Array.Clear(s.Exits,m,s.ExitCount-m);
-        s.ExitCount=m;
-        Grow(ref s.ExitIndex,m);
-        for(int j=0;j<m;j++)s.ExitIndex[j]=s.Exits[j].Index;
+        for(int k=0;k<old;k++)if(!kept[k])ReleasePortal(oldExits[oldAt+k]);
+        if(write+m>tileAt+TilePortals)throw new InvalidOperationException("A tile has more exits than its bound.");
+        Array.Copy(scan,0,exitSlab,write,m);
+        s.ExitStart=write;s.ExitCount=m;
+        for(int j=0;j<m;j++)idSlab[write+j]=scan[j].Index;
+        write+=m;
         int cell=Grid.Units.Cell;
         bool tabled=false;
         for(int j=0;j<m;j++)
         {
             if(!scanNew[j])continue;
-            var portal=s.Exits[j];
+            var portal=scan[j];
             int cheapest=int.MaxValue,lands=0;
             bool ring=dearest<Ring;
             for(int i=0;i<s.Count;i++)
             {
                 int distance=portal.Distance[i];
                 if(distance==int.MaxValue)continue;
-                if(!ring)frontier.Enqueue(s.Nodes[i],distance);
+                if(!ring)frontier.Enqueue(nodes[first+i],distance);
                 cheapest=Math.Min(cheapest,distance);
                 // The landings: where the portal's crossings arrive, each once, in flood order.
                 int land=portal.Next[i],k=0;
@@ -391,7 +451,7 @@ internal sealed partial class LayeredFlowAtlas
         int r=s.Id;
         for(int i=0;i<s.Count;i++)
         {
-            int node=s.Nodes[i],at=i*Slots,e0=edges[node];
+            int node=nodeSlab[s.First+i],at=i*Slots,e0=edges[node];
             for(int k=0;k<Slots;k++)
             {
                 ref readonly var edge=ref Links[e0+k];
@@ -423,7 +483,7 @@ internal sealed partial class LayeredFlowAtlas
                 ringHead[b]=ringNext[entry];pending--;
                 int i=ringNode[entry];
                 if(distance[i]!=at)continue;
-                int node=s.Nodes[i];
+                int node=nodeSlab[s.First+i];
                 for(int k=i*Slots,end=k+Slots;k<end;k++)
                 {
                     int local=tableLocal[k];
@@ -441,35 +501,43 @@ internal sealed partial class LayeredFlowAtlas
     // Each exit's reverse (the first portal back from its target, the same run when there is one), and the entrances:
     // every portal of a neighbour into this region, neighbours in order of this region's first exit to them, each
     // neighbour's portals in its exit order (every raster link is two-way, so the neighbours are the exits' targets).
-    private void Reverses(int r)
+    private void TileReverses(int t)
+    {
+        int at=t*TilePortals,write=at;
+        for(int r=tileFirst[t];r<tileFirst[t+1];r++)Reverses(r,at+TilePortals,ref write);
+        Array.Clear(entranceSlab,write,at+TilePortals-write);
+    }
+
+    private void Reverses(int r,int end,ref int write)
     {
         var s=Sectors[r];
-        int n=0;
+        var exits=exitSlab;
+        int n=0,start=write,first=s.ExitStart;
         for(int j=0;j<s.ExitCount;j++)
         {
-            var p=s.Exits[j];
+            var p=exits[first+j];
             var target=p.Target;
             Portal back=null;
             bool seen=false;
-            for(int k=0;k<j && !seen;k++)seen=s.Exits[k].Target==target;
-            for(int k=0;k<target.ExitCount;k++)
+            for(int k=0;k<j && !seen;k++)seen=exits[first+k].Target==target;
+            for(int k=target.ExitStart,last=k+target.ExitCount;k<last;k++)
             {
-                var q=target.Exits[k];
+                var q=exits[k];
                 if(q.Target!=s)continue;
                 if(back==null || q.Run==p.Run && back.Run!=p.Run)back=q;
                 if(seen)continue;
-                Grow(ref s.Entrances,n+1);
-                s.Entrances[n++]=q;
+                if(start+n==end)throw new InvalidOperationException("A tile has more entrances than its bound.");
+                entranceSlab[start+n++]=q;
             }
             p.Reverse=back;
         }
-        if(s.EntranceCount>n)Array.Clear(s.Entrances,n,s.EntranceCount-n);
-        s.EntranceCount=n;
+        s.EntranceStart=start;s.EntranceCount=n;
+        write+=n;
         // Each exit's relaxations: per entrance, the farthest of its landings from the exit, an upper bound on the way
         // on through the exit for every body the entrance lands.
         for(int j=0;j<s.ExitCount;j++)
         {
-            var p=s.Exits[j];
+            var p=exits[first+j];
             var distance=p.Distance;
             if(RelaxStride<1+2*n)WidenRelax(n);
             var relax=Relax;
@@ -477,7 +545,7 @@ internal sealed partial class LayeredFlowAtlas
             relax[at]=n;
             for(int i=0;i<n;i++)
             {
-                var e=s.Entrances[i];
+                var e=entranceSlab[start+i];
                 int worst=0;
                 for(int k=0;k<e.LandCount;k++)worst=Math.Max(worst,distance[Local[e.Lands[k]]]);
                 relax[at+1+2*i]=e.Index;relax[at+2+2*i]=worst;
@@ -508,7 +576,7 @@ internal sealed partial class LayeredFlowAtlas
                 var s=Sectors[r];
                 for(int j=0;j<s.ExitCount;j++)
                 {
-                    int to=s.Exits[j].Target.Id;
+                    int to=exitSlab[s.ExitStart+j].Target.Id;
                     if(Label[to]<0){Label[to]=l;labelQueue[tail++]=to;}
                 }
             }
@@ -565,8 +633,8 @@ internal sealed partial class LayeredFlowAtlas
                 var s=Sectors[r];
                 for(int j=0;j<s.ExitCount;j++)
                 {
-                    var target=s.Exits[j].Target;
-                    if(tileState[TileOf(target.Nodes[0])]!=0)Union(localParent,localOf[r],localOf[target.Id]);
+                    var target=exitSlab[s.ExitStart+j].Target;
+                    if(tileState[target.First/TileNodes]!=0)Union(localParent,localOf[r],localOf[target.Id]);
                 }
             }
         }
@@ -595,8 +663,8 @@ internal sealed partial class LayeredFlowAtlas
                 int me=labels+localOf[r];
                 for(int j=0;j<s.ExitCount;j++)
                 {
-                    var target=s.Exits[j].Target;
-                    int other=tileState[TileOf(target.Nodes[0])]==1?labels+localOf[target.Id]:Label[target.Id];
+                    var target=exitSlab[s.ExitStart+j].Target;
+                    int other=tileState[target.First/TileNodes]==1?labels+localOf[target.Id]:Label[target.Id];
                     Union(parent,me,other);
                 }
             }
@@ -627,7 +695,7 @@ internal sealed partial class LayeredFlowAtlas
     // taken away: every piece of a split component holds one.
     private bool Frontier(Sector s)
     {
-        for(int j=0;j<s.ExitCount;j++)if(tileState[TileOf(s.Exits[j].Target.Nodes[0])]==1)return true;
+        for(int j=0;j<s.ExitCount;j++)if(tileState[exitSlab[s.ExitStart+j].Target.First/TileNodes]==1)return true;
         return false;
     }
 
@@ -640,21 +708,73 @@ internal sealed partial class LayeredFlowAtlas
 
     internal long Weight(int label)=>labelWeight[label];
 
+    // ---- capacity (X12)
+
+    /// <summary>Live portals of the class.</summary>
+    internal int LivePortals=>PortalIds-portalsPooled;
+    /// <summary>Regions the class holds without allocating: the region arrays and the sectors made.</summary>
+    internal int RegionCapacity=>Math.Min(Sectors.Length,sectorsMade);
+    /// <summary>Portals the class holds without allocating (with weights wide enough for any region).</summary>
+    internal int PortalCapacity=>RelaxStride>=1+2*TilePortals?PortalIds:Math.Min(PortalIds,LivePortals);
+
+    // The per-region arrays hold at least n regions: grown by half (never past MaxRegions), the region data kept.
+    private void EnsureRegions(int n)
+    {
+        if(Sectors.Length>=Math.Max(1,n))return;
+        ResizeRegions(Math.Max(Math.Max(1,n),Math.Min(MaxRegions,Sectors.Length+Sectors.Length/2)));
+    }
+
+    private void ResizeRegions(int capacity)
+    {
+        Array.Resize(ref Sectors,capacity);
+        spare=new Sector[capacity];
+        Array.Resize(ref Label,capacity);Array.Resize(ref size,capacity);Array.Resize(ref labelWeight,capacity);
+        spareLabel=new int[capacity];spareSize=new int[capacity];
+        labelQueue=new int[capacity];Array.Resize(ref touchedLabels,capacity);
+        localOf=new int[capacity];localParent=new int[capacity];rootOfLabel=new int[capacity];
+        // old labels and new regions together
+        parent=new int[2*capacity];labelOf=new int[2*capacity];
+        if(sectorPool.Length<capacity)Array.Resize(ref sectorPool,capacity);
+    }
+
+    /// <summary>
+    /// Fills the pools up to <paramref name="regions"/> regions and <paramref name="portals"/> portals (each clamped
+    /// to its proven bound) and widens the weights for any region, so refreshes below that allocate nothing. Load-time.
+    /// </summary>
+    internal void Reserve(int regions,int portals)
+    {
+        regions=Math.Min(regions,MaxRegions);
+        portals=Math.Min(portals,MaxPortals);
+        if(regions>Sectors.Length)ResizeRegions(regions);
+        while(sectorsMade<regions)
+        {
+            sectorsMade++;
+            sectorPool[sectorsPooled++]=NewSector();
+        }
+        if(RelaxStride<1+2*TilePortals)WidenRelax(TilePortals);
+        if(Relax.Length<portals*RelaxStride)Array.Resize(ref Relax,portals*RelaxStride);
+        if(portalPool.Length<portals)Array.Resize(ref portalPool,portals);
+        while(PortalIds<portals)portalPool[portalsPooled++]=NewPortal(null);
+    }
+
     // ---- pools
+
+    private Sector NewSector()=>new(nodeSlab){Exits=exitSlab,Entrances=entranceSlab,ExitIndex=idSlab,Count=0,Id=-1};
 
     private Sector RentSector()
     {
         if(sectorsPooled>0)return sectorPool[--sectorsPooled];
-        return new Sector(new int[TileNodes]){Exits=new Portal[32],Entrances=new Portal[32],ExitIndex=new int[32]};
+        sectorsMade++;
+        if(sectorPool.Length<sectorsMade)Array.Resize(ref sectorPool,Math.Max(64,Math.Max(sectorsMade,sectorPool.Length*2)));
+        return NewSector();
     }
 
     private void ReleaseSector(Sector s)
     {
-        for(int j=0;j<s.ExitCount;j++)ReleasePortal(s.Exits[j]);
-        Array.Clear(s.Exits,0,s.ExitCount);
-        Array.Clear(s.Entrances,0,s.EntranceCount);
+        for(int j=0;j<s.ExitCount;j++)ReleasePortal(exitSlab[s.ExitStart+j]);
+        Array.Clear(exitSlab,s.ExitStart,s.ExitCount);
+        Array.Clear(entranceSlab,s.EntranceStart,s.EntranceCount);
         s.ExitCount=s.EntranceCount=0;s.Count=0;s.Id=-1;
-        if(sectorsPooled==sectorPool.Length)Array.Resize(ref sectorPool,Math.Max(64,sectorPool.Length*2));
         sectorPool[sectorsPooled++]=s;
     }
 
@@ -668,10 +788,12 @@ internal sealed partial class LayeredFlowAtlas
         return (acrossX?z%Tile:x%Tile)/PortalRun;
     }
 
+    // A new portal takes the next id; the pool's array always has room for every portal made.
     private Portal NewPortal(Sector target)
     {
         var p=new Portal(target,TileNodes){Lands=new int[PortalRun],Index=PortalIds++};
         Grow(ref Relax,PortalIds*RelaxStride);
+        if(portalPool.Length<PortalIds)Array.Resize(ref portalPool,Math.Max(256,Math.Max(PortalIds,portalPool.Length*2)));
         return p;
     }
 
@@ -696,7 +818,6 @@ internal sealed partial class LayeredFlowAtlas
     private void ReleasePortal(Portal p)
     {
         p.Reverse=null;p.Target=p.Source=null;
-        if(portalsPooled==portalPool.Length)Array.Resize(ref portalPool,Math.Max(256,portalPool.Length*2));
         portalPool[portalsPooled++]=p;
     }
 

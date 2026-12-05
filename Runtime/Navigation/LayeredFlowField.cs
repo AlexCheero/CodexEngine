@@ -26,20 +26,28 @@ internal sealed partial class LayeredFlowAtlas
     {
         // The region id: its index in Sectors (a raster refresh renumbers it).
         internal int Id;
-        // Nodes[0..Count) in flood order; a raster atlas's buffers hold a whole tile.
+        // Nodes[First..First+Count) in flood order. Legacy atlases: an array per region (First 0). Raster atlases (X12):
+        // one array per class, 144 slots per tile; First is the tile's block plus the region's offset in its tile, which
+        // also places the region in a field's page slab.
         internal readonly int[] Nodes=nodes;
+        internal int First;
         internal int Count=nodes.Length;
+        // Exits[ExitStart..ExitStart+ExitCount); raster atlases: one array per class, TilePortals slots per tile.
         internal Portal[] Exits;
-        internal int ExitCount;
+        internal int ExitStart,ExitCount;
         // Portals of neighbouring regions that lead here, in the order of this region's own exits back to them,
-        // then those with no way back.
+        // then those with no way back: Entrances[EntranceStart..EntranceStart+EntranceCount), laid out as the exits.
         internal Portal[] Entrances;
-        internal int EntranceCount;
+        internal int EntranceStart,EntranceCount;
         internal Vector3 Center;
         // Raster grids: sums of column x, column z and floor units, for an exact integer centre distance.
         internal long SumX,SumZ,SumH;
-        // Raster grids: the exits' portal ids.
+        // Raster grids: the exits' portal ids, beside the exits (ExitIndex[ExitStart + j] is exit j's).
         internal int[] ExitIndex;
+        internal int Node(int i)=>Nodes[First+i];
+        internal Portal Exit(int j)=>Exits[ExitStart+j];
+        internal Portal Entrance(int i)=>Entrances[EntranceStart+i];
+        internal int ExitId(int j)=>ExitIndex[ExitStart+j];
     }
     // Portals name their regions by object, so renumbering regions only touches the sectors.
     internal sealed class Portal(Sector target,int size)
@@ -213,13 +221,16 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
     private const int Reach=1,Window=(2*Reach+1)*LayeredFlowAtlas.Tile;
     private readonly int[] localNext=new int[atlas.Raster?Window*Window:atlas.Largest],localCost=new int[atlas.Raster?Window*Window:atlas.Largest];
     private int windowX,windowZ,windowW,windowL,goalLabel=-1;
-    private readonly PriorityQueue<int,int> queue=new();
-    // Raster atlases: F per portal id (LayeredFlowAtlas.PortalIds); per region a page of each node's step (PageOf),
-    // filled on first query; the pages come from a pool that grows to the most a build has used.
-    private int[] beyond=[];
-    private byte[][] pages=[];
-    private byte[][] pool=[];
-    private int rented;
+    // The heap: a raster window with a link of LinkRing or more takes it (sized for the window: every span once plus a
+    // push per link); legacy atlases grow it.
+    private readonly PriorityQueue<int,int> queue=new(atlas.Raster && atlas.MaxLinkCost>=LinkRing?WindowEntries:0);
+    // Raster atlases (X12): F per portal id (LayeredFlowAtlas.PortalIds); each node's step (PageOf) in a slab of one
+    // 144-byte block per tile (region r's page at Sectors[r].First), a page filled on first query and marked by the
+    // build's stamp in filled[r]. All sized to the atlas's capacity: a build allocates only after it grew.
+    private int[] beyond=new int[atlas.Raster?atlas.PortalIds:0];
+    private readonly byte[] slab=new byte[atlas.Raster?atlas.TilesX*atlas.TilesZ*LayeredFlowAtlas.Tile*LayeredFlowAtlas.Tile:0];
+    private byte[] filled=new byte[atlas.Raster?atlas.Sectors.Length:0];
+    private int fillStamp;
 
     internal bool Current=>builtVersion==atlas.Grid.Version;
     internal bool ChangesRegion(int goal)=>goal>=0 && (region!=atlas.Region[goal] || !Current || atlas.Raster);
@@ -257,7 +268,7 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
                 var into=atlas.Sectors[sector];
                 for(int i=0;i<into.EntranceCount;i++)
                 {
-                    var incoming=into.Entrances[i];
+                    var incoming=into.Entrance(i);
                     int neighbor=incoming.From;
                     int d=cost+incoming.TransitCost;
                     if(d>=remaining[neighbor])continue;
@@ -273,18 +284,13 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
 
     // ---- raster atlases
 
-    // Pages filled since the last build go; the pool grows to cover what the busiest build used.
+    // Pages filled by the last build go: a new stamp (the marks are cleared once every 255 builds). The arrays grow
+    // only when the atlas's capacity did (a Reserve, or a refresh past it).
     private void ResetPages()
     {
-        if(pages.Length<atlas.SectorCount)pages=new byte[Math.Max(atlas.SectorCount,pages.Length+pages.Length/2)][];
-        else Array.Clear(pages);
-        if(rented>pool.Length)
-        {
-            int old=pool.Length;
-            Array.Resize(ref pool,rented);
-            for(int i=old;i<rented;i++)pool[i]=new byte[LayeredFlowAtlas.Tile*LayeredFlowAtlas.Tile];
-        }
-        rented=0;
+        if(beyond.Length<atlas.PortalIds)beyond=new int[atlas.PortalIds];
+        if(filled.Length<atlas.Sectors.Length)filled=new byte[atlas.Sectors.Length];
+        if(++fillStamp>byte.MaxValue){Array.Clear(filled);fillStamp=1;}
     }
 
     // The exact flow over the tiles within Reach of the goal's tile, over every link of the class inside the window: on
@@ -374,31 +380,45 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
         return (uint)x<(uint)windowW && (uint)z<(uint)windowL?z*Window+x:-1;
     }
 
-    // Per-thread scratch of the bucket rings: bucket heads, and entries (a node or a portal id, and the next entry
-    // in its bucket). Only grows.
+    // A window's ring holds every span once plus one entry per link relaxed (each span settles once).
+    private const int WindowEntries=1+Window*Window*LayeredNavigationGrid.RasterSlots;
+
+    // Per-thread scratch: the window's bucket ring (heads, and entries: a node and the next entry in its bucket); the
+    // portal Dijkstra's ring (heads, and per portal id its neighbours in its bucket) and its seeds. Sized on a
+    // thread's first build for an atlas (the portal arrays to its portal ids, the ring to its weight bound), then
+    // fixed while the atlas's capacity holds.
     private sealed class Scratch
     {
         [ThreadStatic] private static Scratch current;
-        internal int[] Head=new int[LinkRing],Node=new int[4096],Link=new int[4096];
+        internal int[] Head=new int[LinkRing],Node=new int[WindowEntries],Link=new int[WindowEntries];
+        internal int[] Ring=[],After=[],Before=[],SeedId=new int[256],SeedValue=new int[256];
         internal static Scratch Get()=>current??=new();
         internal void Grow(){Array.Resize(ref Node,Node.Length*2);Array.Resize(ref Link,Link.Length*2);}
+        internal void Fit(int portals,int ring)
+        {
+            if(After.Length<portals){After=new int[portals];Before=new int[portals];}
+            if(Ring.Length<ring)Ring=new int[ring];
+        }
+        internal void GrowSeeds(){Array.Resize(ref SeedId,SeedId.Length*2);Array.Resize(ref SeedValue,SeedValue.Length*2);}
     }
 
     // F over every portal of a raster atlas: a plain Dijkstra over the portals with the regions' static weights
     // (LayeredFlowAtlas.Relax), seeded by the local costs of the landings of the window's entrances. A portal's F is
     // at least every landing's base potential, because each weight bounds every landing of its entrance. F is the
-    // least such value, so the order equal values settle in does not matter: it runs on a bucket ring wider than every
-    // seed and weight (Dial's algorithm), over portal ids.
+    // least such value, so the order equal values settle in does not matter. It runs on a bucket ring wider than every
+    // weight (Dial's algorithm) over portal ids, each pending portal once in its bucket's list (moved when its value
+    // falls), so the scratch is one entry per portal id; seeds join when the sweep reaches their value (X12).
     private void BuildPortals()
     {
         int count=atlas.PortalIds;
-        if(beyond.Length<count)beyond=new int[Math.Max(count,beyond.Length+beyond.Length/2)];
         Array.Fill(beyond,int.MaxValue,0,count);
         var sectors=atlas.Sectors;
         var scratch=Scratch.Get();
+        scratch.Fit(count,atlas.WeightRing);
         const int Tile=LayeredFlowAtlas.Tile;
-        int widest=atlas.HeaviestWeight,seeds=0;
-        // Seeds first (the window's entrances, listed in Node), to size the ring.
+        int seeds=0;
+        var seedId=scratch.SeedId;var seedValue=scratch.SeedValue;
+        // Seeds: the window's entrances by their farthest landing's local cost, in ascending order.
         for(int tz=windowZ/Tile;tz*Tile<windowZ+windowL;tz++)
         for(int tx=windowX/Tile;tx*Tile<windowX+windowW;tx++)
         {
@@ -408,50 +428,72 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
                 var into=sectors[r];
                 for(int i=0;i<into.EntranceCount;i++)
                 {
-                    var e=into.Entrances[i];
+                    var e=into.Entrance(i);
                     int worst=0;
                     for(int k=0;k<e.LandCount && worst!=int.MaxValue;k++)worst=Math.Max(worst,localCost[WindowIndex(e.Lands[k])]);
                     if(worst==int.MaxValue)continue;
-                    beyond[e.Index]=worst;widest=Math.Max(widest,worst);
-                    if(seeds==scratch.Node.Length)scratch.Grow();
-                    scratch.Node[seeds++]=e.Index;
+                    if(seeds==seedId.Length){scratch.GrowSeeds();seedId=scratch.SeedId;seedValue=scratch.SeedValue;}
+                    int at=seeds++;
+                    while(at>0 && seedValue[at-1]>worst){seedValue[at]=seedValue[at-1];seedId[at]=seedId[at-1];at--;}
+                    seedValue[at]=worst;seedId[at]=e.Index;
                 }
             }
         }
         int ring=LinkRing;
-        while(ring<=widest)ring*=2;
-        if(scratch.Head.Length<ring)scratch.Head=new int[ring];
-        var head=scratch.Head;
+        while(ring<=atlas.HeaviestWeight)ring*=2;
+        if(scratch.Ring.Length<ring)scratch.Ring=new int[ring];
+        var head=scratch.Ring;var after=scratch.After;var before=scratch.Before;
         Array.Fill(head,-1,0,ring);
-        var item=scratch.Node;var link=scratch.Link;
-        for(int i=0;i<seeds;i++)
-        {
-            int b=beyond[item[i]]&(ring-1);
-            link[i]=head[b];head[b]=i;
-        }
+        int mask=ring-1;
         var relax=atlas.Relax;
         int stride=atlas.RelaxStride;
-        int entries=seeds,pending=seeds;
-        for(int value=0;pending>0;value++)
+        int pending=0,next=0,value=0;
+        while(true)
         {
-            int b=value&(ring-1);
+            if(pending==0)
+            {
+                if(next==seeds)break;
+                value=seedValue[next];
+            }
+            for(;next<seeds && seedValue[next]==value;next++)
+            {
+                int id=seedId[next];
+                if(value<beyond[id])Lower(id,value,ref pending);
+            }
+            int b=value&mask;
             while(head[b]>=0)
             {
-                int entry=head[b];
-                head[b]=link[entry];pending--;
-                int id=item[entry];
-                if(beyond[id]!=value)continue;
+                // Every portal in this bucket has F = value: the pending values lie within a ring of it.
+                int id=head[b],n=after[id];
+                head[b]=n;
+                if(n>=0)before[n]=-1;
+                pending--;
                 int at=id*stride;
                 for(int k=at+1,end=at+1+2*relax[at];k<end;k+=2)
                 {
                     int to=relax[k],d=relax[k+1]+value;
-                    if(d>=beyond[to])continue;
-                    beyond[to]=d;
-                    if(entries==item.Length){scratch.Grow();item=scratch.Node;link=scratch.Link;}
-                    int bucket=d&(ring-1);
-                    item[entries]=to;link[entries]=head[bucket];head[bucket]=entries++;pending++;
+                    if(d<beyond[to])Lower(to,d,ref pending);
                 }
             }
+            value++;
+        }
+
+        // A portal's value falls to d: out of its old bucket (when pending), into d's.
+        void Lower(int id,int d,ref int pending)
+        {
+            int old=beyond[id];
+            if(old!=int.MaxValue)
+            {
+                int p=before[id],n=after[id];
+                if(p>=0)after[p]=n;else head[old&mask]=n;
+                if(n>=0)before[n]=p;
+            }
+            else pending++;
+            beyond[id]=d;
+            int b=d&mask,first=head[b];
+            after[id]=first;before[id]=-1;
+            if(first>=0)before[first]=id;
+            head[b]=id;
         }
     }
 
@@ -464,12 +506,12 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
         x-=windowX;z-=windowZ;
         if((uint)x<(uint)windowW && (uint)z<(uint)windowL)best=localCost[z*Window+x];
         var s=atlas.Sectors[r];
-        var f=beyond;var ids=s.ExitIndex;
-        for(int j=0;j<s.ExitCount;j++)
+        var f=beyond;var ids=s.ExitIndex;var exits=s.Exits;
+        for(int j=0,first=s.ExitStart;j<s.ExitCount;j++)
         {
-            int value=f[ids[j]];
+            int value=f[ids[first+j]];
             if(value==int.MaxValue)continue;
-            int d=s.Exits[j].Distance[at]+value;
+            int d=exits[first+j].Distance[at]+value;
             if(d<best){best=d;exit=j;}
         }
         return best;
@@ -479,22 +521,23 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
     // slot order), Self at the goal, None without a route. A node's potential is its base potential, or on a tile's
     // edge a step across onto a neighbour's base potential when that is less (links into another region always cross
     // a tile edge: a tile's linked spans are one region); the step goes where the least is, ties to the local flow,
-    // then the exits in order, then the slots in order. Filled on first use, exit by exit; a page is a pure function
-    // of the field, so when two jobs fill one at once either copy is the same, and the first published stays.
+    // then the exits in order, then the slots in order. Filled on first use, exit by exit, into the region's block of
+    // the slab, then marked filled (a release after the bytes). A page is a pure function of the field, so when two
+    // jobs fill one at once they write the same bytes. Returns where the page starts in the slab.
     private const byte Self=8,None=255;
 
-    private byte[] PageOf(int r)
+    private int PageOf(int r)
     {
-        var page=Volatile.Read(ref pages[r]);
-        if(page!=null)return page;
-        const int Tile=LayeredFlowAtlas.Tile;
-        int i=Interlocked.Increment(ref rented)-1;
-        page=i<pool.Length?pool[i]:new byte[Tile*Tile];
         var s=atlas.Sectors[r];
+        int page=s.First;
+        if(Volatile.Read(ref filled[r])==fillStamp)return page;
+        const int Tile=LayeredFlowAtlas.Tile;
         int count=s.Count,width=atlas.Grid.Width;
         Span<int> best=stackalloc int[Tile*Tile];
         Span<short> exit=stackalloc short[Tile*Tile];
-        var nodes=s.Nodes;
+        var nodes=s.Nodes.AsSpan(s.First,count);
+        var exits=s.Exits;
+        int first=s.ExitStart;
         // The window's local costs first, then each exit in order: ties keep the earlier.
         for(int k=0;k<count;k++)
         {
@@ -504,9 +547,9 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
         }
         for(int j=0;j<s.ExitCount;j++)
         {
-            int value=beyond[s.ExitIndex[j]];
+            int value=beyond[s.ExitIndex[first+j]];
             if(value==int.MaxValue)continue;
-            var distance=s.Exits[j].Distance;
+            var distance=exits[first+j].Distance;
             for(int k=0;k<count;k++)
             {
                 int d=distance[k]+value;
@@ -517,11 +560,12 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
         {
             int node=nodes[k],cost=best[k],next=-1;
             if(cost!=int.MaxValue)
-                next=exit[k]>=0?s.Exits[exit[k]].Next[k]:localNext[(node/width-windowZ)*Window+node%width-windowX];
+                next=exit[k]>=0?exits[first+exit[k]].Next[k]:localNext[(node/width-windowZ)*Window+node%width-windowX];
             Across(node,r,ref cost,ref next);
-            page[k]=SlotOf(node,next,width);
+            slab[page+k]=SlotOf(node,next,width);
         }
-        return Interlocked.CompareExchange(ref pages[r],page,null)??page;
+        Volatile.Write(ref filled[r],(byte)fillStamp);
+        return page;
     }
 
     // On a tile's edge, a step across onto a neighbour region's base potential when that is less than cost.
@@ -578,7 +622,7 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
         if(atlas.Raster)
         {
             if(atlas.Label[r]!=goalLabel)return -1;
-            int slot=PageOf(r)[atlas.Local[node]];
+            int slot=slab[PageOf(r)+atlas.Local[node]];
             return slot<Self?node+stepX[slot]+stepZ[slot]*atlas.Grid.Width:slot==Self?node:-1;
         }
         if(remaining[r]==int.MaxValue)return -1;

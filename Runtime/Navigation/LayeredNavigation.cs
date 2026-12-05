@@ -130,8 +130,14 @@ public sealed partial class LayeredNavigation
     /// <summary>The goal span of the last rebuild for this class, or a negative value.</summary>
     public int Goal(int profile)=>fields[profile]?.Goal??-2;
     public int RouteCost(int node,int profile)=>fields[profile]?.Cost(node)??int.MaxValue;
-    // Whether RouteCost is finite, without computing it.
-    internal bool Routes(int node,int profile)=>fields[profile]?.Reaches(node)??false;
+    /// <summary>
+    /// Whether the node has a route to the class's goal (<see cref="RouteCost"/> finite, <see cref="Next"/> not -1),
+    /// without computing it: on a raster grid, whether the node's region lies in the goal's connected component. False
+    /// for a class never built, a field built before the grid's last <see cref="LayeredNavigationGrid.Refresh"/>
+    /// (<see cref="Stale"/>), a node the class does not stand on, or a build without a goal. Reads only: 0 B, and safe
+    /// from any number of threads while nobody rebuilds this router or refreshes its grid.
+    /// </summary>
+    public bool Routes(int node,int profile)=>fields[profile]?.Reaches(node)??false;
     /// <summary>The next span toward the goal; the goal returns itself, and -1 means no route.</summary>
     public int Next(int node,int profile)=>fields[profile]?.Next(node)??-1;
 
