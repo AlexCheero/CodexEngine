@@ -211,16 +211,40 @@ namespace CodexECS
     public sealed class ComponentsPool<T> : ComponentStorage
     {
         internal T[][] Segments = Array.Empty<T[]>();
+        private bool _reserved;
 
         internal ComponentsPool(EcsWorld world, int typeId) : base(world, typeId) { }
 
         public override bool IsTag => false;
         public override Type GetComponentType() => typeof(T);
 
+        /// <summary>Whether <see cref="Reserve"/> was called: every slot the world has room for has its value array.</summary>
+        public bool Reserved => _reserved;
+
+        /// <summary>
+        /// Allocates the value array of every slot the world has room for now, and from then on of the room each
+        /// growth of the world adds, so adding this component never allocates. For a component added to entities
+        /// spread over the world after load (a death mark, a status), whose arrays would otherwise be allocated one
+        /// at a time as the first owner lands in each 256 slots. Costs SegmentSize values per 256 slots of room.
+        /// </summary>
+        public void Reserve()
+        {
+            _reserved = true;
+            FillSegments();
+        }
+
+        private void FillSegments()
+        {
+            for (int i = 0; i < Segments.Length; i++)
+                Segments[i] ??= new T[Layout.SegmentSize];
+        }
+
         internal override void Grow(int pages)
         {
             base.Grow(pages);
             Array.Resize(ref Segments, (pages << Layout.PageShift) >> Layout.SegmentShift);
+            if (_reserved)
+                FillSegments();
         }
 
         // The entity must own the component. Unchecked in release, checked in DEBUG.
