@@ -258,6 +258,7 @@ public sealed partial class LayeredNavigation
         {
             if((activeProfileMask&(1<<p))==0)continue;
             var field=fields[p]??=new(atlases[p]);
+            if(Grid.Raster!=null)ReserveAnchors(p);
             if((cachedMask&(1<<p))==0)
             {
                 int goal=GoalNear(target,p,column,support);

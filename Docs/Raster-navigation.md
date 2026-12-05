@@ -164,9 +164,12 @@ only, targets from the integer `Rebuild`.
   integer square root distance to the bend. An anchor is a pure function of the field, the raster's version, the leg
   radius and the node, so the order queries fill the cache in never changes an answer (checked against shuffled and
   reversed orders).
-- **Cache.** Pages of packed `long` (anchor, route length), one page per region of the class's atlas (at most 144 nodes on
-  a raster grid), from the router's own pool. A class's cache starts again after a rebuild that moved its goal, a gate
-  or grid change, a raster stamp (`Version`) or a new leg radius. Filling a node fills its whole descent.
+- **Cache.** One fixed array of packed `long` (anchor, route length) per class, an entry per node of the grid, and a
+  fill mark per region of the class's atlas (X13, see "Capacity"). A class's cache starts again after a rebuild that
+  moved its goal, a gate or grid change, a raster stamp (`Version`) or a new leg radius: a new fill stamp, and a region's
+  old entries are cleared when it takes its first entry under it. Filling a node fills its whole descent, a segment
+  of at most 2,048 nodes at a time from the far end (`LongDescentsFillInSegments`: a 5,368-node serpentine descent
+  filled at once equals one filled from the goal outward).
 - **The start rule.** `Leg` takes a candidate only when the whole capsule from the body to it sweeps clear at the body's
   radius. A piece of a clear capsule is clear, so walking toward the target keeps it valid: the body never gets a
   target, steps, and loses it again. Candidates, in order:
@@ -187,11 +190,12 @@ only, targets from the integer `Rebuild`.
   previous target 758 times over 364 starts (up to 11 in one approach); the start rule never does, and every body
   arrives.
 - **Threads.** Queries fill the router's cache: one job at a time per router, any number of routers in parallel (equal
-  results on 1 and 12 threads, checked). `TryAnchor` only reads, and is safe from other jobs while the owner fills (a
-  page carries the generation it was taken in, so a reader never takes an entry from a page cleared under it). Its answer
+  results on 1 and 12 threads, checked). `TryAnchor` only reads, and is safe from other jobs while the owner fills (the
+  cache's generation rises before every restart or new array and a region's mark is published after its old entries
+  are cleared, so a reader never takes an entry cleared or rewritten under it). Its answer
   depends on what the owner has filled, so a lockstep simulation reads another router's anchors after the owner's fill,
   or uses them only where they cannot change results.
-- **Allocation.** None once warm: the page pool and the descent scratch only grow.
+- **Allocation.** None from any query: the arrays are made with the class's field (see "Capacity").
 - **Measured** (`AnyAngleTests`, shared 12-thread PC):
   - Taut routes on random 40 × 40 rasters, classes of 50 and 150: every leg sweeps clear. Against a visibility-graph
     optimum (points on every convex corner's arc and the exact grid path's turns, exact sweeps), mean 1.011, worst 1.17,
@@ -271,7 +275,8 @@ marks (a game's alloc gate saw 15 of 400 random placements allocate, 160 B to 2.
 - **`Reserve(profile, regions, portals)`** fills a class's pools up to those totals (clamped to the bounds; less than
   the class holds changes nothing) and widens its weights to 28 entrances. `ReserveWorstCase()` reserves every class to
   its bounds: afterwards no sequence of stamps and refreshes allocates, nor do the routers' field builds (`Rebuild`,
-  `LayeredRouteBatch`) or `Next`. Without a reserve nothing changes from before: the tables grow as needed. Load-time:
+  `LayeredRouteBatch`), `Next` or, since X13, the any-angle queries.
+  Without a reserve nothing changes from before: the tables grow as needed. Load-time:
   call it after `FromRaster`, before the routers' first builds (a field made earlier grows once at its next build).
   Past the reserved capacity the tables grow again, allocating, and stay exact; `Capacity(p)` shows how close a class is.
 - **Per-thread scratch.** Each worker's build scratch is sized on its first build for the grid: one link per portal
@@ -309,8 +314,29 @@ marks (a game's alloc gate saw 15 of 400 random placements allocate, 160 B to 2.
   and a `LayeredRouteBatch` on jobs) and queries `Next`, `Routes` and `RouteCost`. 0 B on this thread
   (`GC.GetAllocatedBytesForCurrentThread`) and on jobs (`GC.GetTotalAllocatedBytes(true)`); bare-cell regions reach
   75 % of their bound and portals 55 %; the grid equals a fresh `FromRaster` (tables and routes) at four points.
-- **Not covered:** the any-angle cache (`Anchor`, `Leg`): its page pool grows with the regions its queries touch
-  (query time, not a build), and its page table is sized to the region capacity on first use.
+- **Any-angle caches (X13).** Before X13 a router's anchor cache took a 145-`long` page from a pool for every region its
+  queries touched, at query time, and sized its page table to the region capacity on first use. Now each class's cache
+  is one `long` per node of the grid, one byte per region of the atlas's capacity (the fill marks) and, per router, a
+  descent chain of 2,048 ints, made when the class's field is made (`Rebuild`, `PrepareBuild`; checked again there on
+  every build, so a later `Reserve` grows them once at the next build, not at a query). `Anchor`, `TryAnchor`,
+  `Remaining`, `RemainingFrom`, `Leg` and `FarthestLegEnd` allocate nothing whatever they touch, after any number of
+  refreshes and rebuilds; past the reserved region capacity the marks grow with the atlas. A router of 4 classes,
+  managed heap after a full collection (`RefreshCost`-style rasters, 1 m cells, 8 % in clumps, 50/150/212/250 cm, goal
+  in the middle):
+
+  | | 256² | 512² |
+  |---|---|---|
+  | before X13: after a build / with every anchor filled | 0.56 / 3.08 MB | 1.55 / 11.5 MB |
+  | the same on a worst-case reserved grid | 0.69 / 4.74 MB | 2.51 / 18.4 MB |
+  | X13, after a build (unchanged when every anchor is filled) | 2.57 MB | 9.56 MB |
+  | X13 on a worst-case reserved grid | 2.80 MB | 11.0 MB |
+
+  That is 8 B a node per class built (0.5 MB a class on 256², 2 MB on 512²), less than the old pages once routes
+  cover the map. `ReservedGridAllocatesNothing` also runs, in every step, 40 bodies per router asking for `Leg` (with
+  lane offsets and last step's key), `LegNode`, `RemainingFrom`, `FarthestLegEnd`, `Anchor`, `Remaining` and
+  `TryAnchor` into another router's cache, on this thread or one job per router at once, with leg radii changed now and
+  then: 0 B. A router made after the warm-up answers `Anchor`, `Remaining`, `Leg` and `RemainingFrom` for every node of
+  every class right after its first `Rebuild` with 0 B (before X13: 3.9 MB).
 
 ## Connectivity labels (X8)
 

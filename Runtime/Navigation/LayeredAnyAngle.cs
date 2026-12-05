@@ -4,11 +4,14 @@ namespace CodexEngine.Navigation;
 // body walks. Raster grids only (the legs are capsule sweeps on Grid.Raster). Built on the integer API: targets come
 // from the integer Rebuild.
 //
-// Anchors are a lazy post-pass over the field, remembered per node in pages of packed longs (one page per region of the
-// class's atlas, at most 144 nodes on a raster grid) from the router's own pool. An anchor is a pure function of the
-// field, the raster's version, the leg radius and the node, so the order in which queries fill the cache never changes
-// an answer. The cache starts again after a rebuild that moved a goal, a gate or grid change, a raster change or a new
-// leg radius. Everything here allocates nothing once the pool holds as many pages as the routes need.
+// Anchors are a lazy post-pass over the field, remembered per node as packed longs in one fixed array per class (an
+// entry per node of the grid), valid per region of the class's atlas while the region's mark equals the cache's fill
+// stamp (X13). An anchor is a pure function of the field, the raster's version, the leg radius and the node, so the
+// order in which queries fill the cache never changes an answer. The cache starts again after a rebuild that moved a
+// goal, a gate or grid change, a raster change or a new leg radius: a new stamp, and a region's old entries are cleared
+// when it takes its first entry under the new one. The arrays are made with the class's field (sized to the grid's
+// nodes and the atlas's region capacity, LayeredNavigationGrid.Reserve), so no query allocates, whatever it touches;
+// they grow only when the atlas grew past its capacity.
 //
 // Threads: one job at a time may query a router (queries fill its cache); any number of routers may run in parallel.
 // TryAnchor only reads, so other jobs may call it while the owner's job fills; it answers false for a node not filled
@@ -27,12 +30,13 @@ public sealed partial class LayeredNavigation
 
     private sealed class AnchorCache
     {
-        internal long[][] Pages=[];
-        internal int[] Used=[];
-        internal int UsedCount,Stamp=-1,Epoch=-1,RasterVersion,GridVersion,Radius=-1,Regions=-1;
+        // Entries[node] (Pack, 0 = not filled) counts while Marks[the node's region] equals FillStamp (1-255).
+        internal long[] Entries=[];
+        internal byte[] Marks=[];
+        internal int FillStamp,Stamp=-1,Epoch=-1,RasterVersion,GridVersion,Radius=-1;
         internal LayeredFlowAtlas Atlas;
-        // Raised before every reset; a page carries the generation it was taken in (slot PageSize), so a reader on
-        // another thread never takes an entry from a page that was cleared or reused under it.
+        // Raised before every reset or new array, so a reader on another thread (TryAnchor) never takes an entry that
+        // was cleared or written under it.
         internal int Generation;
     }
 
@@ -41,8 +45,8 @@ public sealed partial class LayeredNavigation
     // fieldStamp[p] rises whenever profile p's field is built; routeEpoch whenever gates or the grid change.
     private readonly int[] fieldStamp;
     private int routeEpoch;
-    private long[][] pagePool=[];
-    private int pooled,pageSize;
+    // A descent is filled at most this many nodes at a time (see Fill): the chain never grows.
+    private const int Segment=2048;
     private int[] chain=[];
 
     // ---- configuration
@@ -95,15 +99,13 @@ public sealed partial class LayeredNavigation
         if(cache==null)return false;
         int generation=Volatile.Read(ref cache.Generation);
         if(CacheStale(cache,profile))return false;
-        var atlas=cache.Atlas;
-        int region=atlas.Region[node];
+        int region=cache.Atlas.Region[node];
         if(region<0)return false;
-        var pages=Volatile.Read(ref cache.Pages);
-        if(region>=pages.Length)return false;
-        var page=Volatile.Read(ref pages[region]);
-        if(page==null)return false;
-        long value=Volatile.Read(ref page[atlas.Local[node]]);
-        if(value==0 || Volatile.Read(ref page[^1])!=generation || Volatile.Read(ref cache.Generation)!=generation)return false;
+        var marks=Volatile.Read(ref cache.Marks);
+        var entries=Volatile.Read(ref cache.Entries);
+        if(region>=marks.Length || node>=entries.Length || Volatile.Read(ref marks[region])!=Volatile.Read(ref cache.FillStamp))return false;
+        long value=Volatile.Read(ref entries[node]);
+        if(value==0 || Volatile.Read(ref cache.Generation)!=generation)return false;
         anchor=(int)(value>>32)-2;
         return true;
     }
@@ -324,84 +326,64 @@ public sealed partial class LayeredNavigation
         cache.Stamp!=fieldStamp[profile] || cache.Epoch!=routeEpoch || cache.RasterVersion!=Grid.Raster.Version || cache.GridVersion!=Grid.Version
         || cache.Radius!=LegRadius(profile) || cache.Atlas!=atlases[profile];
 
-    // The class's cache, started again when out of date. Runs on the router's own job.
+    // The class's cache, started again when out of date: a new fill stamp (the marks are cleared once every 255
+    // starts), nothing else. Runs on the router's own job.
     private AnchorCache Fresh(int profile)
     {
         if(Grid.Raster==null)RasterOf();
-        anchorCaches??=new AnchorCache[Grid.ProfileCount];
-        var cache=anchorCaches[profile];
-        if(cache==null)Volatile.Write(ref anchorCaches[profile],cache=new AnchorCache());
+        var cache=ReserveAnchors(profile);
         if(!CacheStale(cache,profile))return cache;
         Volatile.Write(ref cache.Generation,cache.Generation+1);
-        int size=0;
-        foreach(var atlas in atlases)if(atlas!=null)size=Math.Max(size,atlas.Largest);
-        if(size!=pageSize){pageSize=size;pooled=0;DropAll();}
-        else Release(cache);
-        var current=atlases[profile];
-        if(cache.Pages.Length<current.Sectors.Length)
-        {
-            Volatile.Write(ref cache.Pages,new long[current.Sectors.Length][]);
-            cache.Used=new int[current.Sectors.Length];cache.UsedCount=0;
-        }
-        cache.Atlas=current;cache.Stamp=fieldStamp[profile];cache.Epoch=routeEpoch;
+        int stamp=cache.FillStamp+1;
+        if(stamp>byte.MaxValue){Array.Clear(cache.Marks);stamp=1;}
+        Volatile.Write(ref cache.FillStamp,stamp);
+        cache.Atlas=atlases[profile];cache.Stamp=fieldStamp[profile];cache.Epoch=routeEpoch;
         cache.RasterVersion=Grid.Raster.Version;cache.GridVersion=Grid.Version;cache.Radius=LegRadius(profile);
         return cache;
     }
 
-    // A new page size (another grid): every class drops its pages and starts again. Load-time.
-    private void DropAll()
+    // The class's cache with room for every node of the grid and every region the atlas can hold, made when its field
+    // is (on the thread that prepares builds, LayeredNavigation.Rebuild and PrepareBuild) and only past that when the
+    // atlas grew beyond its capacity or the grid was swapped. New arrays start the cache again.
+    private AnchorCache ReserveAnchors(int profile)
     {
-        foreach(var c in anchorCaches)
+        anchorCaches??=new AnchorCache[Grid.ProfileCount];
+        var cache=anchorCaches[profile];
+        if(cache==null)Volatile.Write(ref anchorCaches[profile],cache=new AnchorCache());
+        int regions=atlases[profile].Sectors.Length;
+        if(cache.Entries.Length<Grid.NodeCount || cache.Marks.Length<regions)
         {
-            if(c==null)continue;
-            Volatile.Write(ref c.Generation,c.Generation+1);
-            for(int i=0;i<c.UsedCount;i++)Volatile.Write(ref c.Pages[c.Used[i]],null);
-            c.UsedCount=0;c.Stamp=-1;
+            Volatile.Write(ref cache.Generation,cache.Generation+1);
+            cache.Stamp=-1;
+            if(cache.Entries.Length<Grid.NodeCount)Volatile.Write(ref cache.Entries,new long[Grid.NodeCount]);
+            if(cache.Marks.Length<regions)Volatile.Write(ref cache.Marks,new byte[regions]);
         }
+        if(chain.Length<Segment)chain=new int[Segment];
+        return cache;
     }
 
-    private void Release(AnchorCache cache)
-    {
-        for(int i=0;i<cache.UsedCount;i++)
-        {
-            int region=cache.Used[i];
-            var page=cache.Pages[region];
-            Volatile.Write(ref cache.Pages[region],null);
-            Volatile.Write(ref page[^1],-1);
-            Array.Clear(page,0,pageSize);
-            if(pooled==pagePool.Length)Array.Resize(ref pagePool,Math.Max(16,pagePool.Length*2));
-            pagePool[pooled++]=page;
-        }
-        cache.UsedCount=0;
-    }
-
-    private long[] PageOf(AnchorCache cache,int region)
-    {
-        var page=cache.Pages[region];
-        if(page!=null)return page;
-        page=pooled>0?pagePool[--pooled]:new long[pageSize+1];
-        page[^1]=cache.Generation;
-        Volatile.Write(ref cache.Pages[region],page);
-        cache.Used[cache.UsedCount++]=region;
-        return page;
-    }
-
-    private long Read(AnchorCache cache,int node)
+    private static long Read(AnchorCache cache,int node)
     {
         int region=cache.Atlas.Region[node];
-        if(region<0)return 0;
-        var page=cache.Pages[region];
-        return page==null?0:page[cache.Atlas.Local[node]];
+        return region>=0 && cache.Marks[region]==cache.FillStamp?cache.Entries[node]:0;
     }
 
     // An entry: (anchor + 2) << 32 | onward, 0 = not filled. Nodes off the class's regions are never stored.
     private static long Pack(int anchor,int onward)=>((long)(anchor+2)<<32)|(uint)onward;
 
-    private void Write(AnchorCache cache,int node,long value)
+    private static void Write(AnchorCache cache,int node,long value)
     {
         int region=cache.Atlas.Region[node];
         if(region<0)return;
-        Volatile.Write(ref PageOf(cache,region)[cache.Atlas.Local[node]],value);
+        if(cache.Marks[region]!=cache.FillStamp)
+        {
+            // The region's first entry since the cache started again: its old entries go, then the mark (a release
+            // after the clears), so a reader that sees the mark sees no entry of an earlier fill.
+            var s=cache.Atlas.Sectors[region];
+            for(int k=0;k<s.Count;k++)cache.Entries[s.Node(k)]=0;
+            Volatile.Write(ref cache.Marks[region],(byte)cache.FillStamp);
+        }
+        Volatile.Write(ref cache.Entries[node],value);
     }
 
     // The node's entry, filling its descent first (the old any-angle post-pass, iteratively). Every filled node's whole
@@ -409,7 +391,15 @@ public sealed partial class LayeredNavigation
     private long Fill(AnchorCache cache,int node,int profile)
     {
         long known=Read(cache,node);
-        if(known!=0)return known;
+        return known!=0?known:FillDescent(cache,node,profile,Grid.NodeCount);
+    }
+
+    // The chain holds at most Segment nodes of the descent: when it goes on past them, the rest is filled first (a
+    // recursion as deep as the descent's length over Segment) and the segment walked again. Every entry is the same
+    // as from one chain over the whole descent. budget: the steps left before a descent counts as endless (a field's
+    // never is: it always arrives).
+    private long FillDescent(AnchorCache cache,int node,int profile,int budget)
+    {
         int count=0,n=node;
         long terminal;
         while(true)
@@ -417,9 +407,14 @@ public sealed partial class LayeredNavigation
             terminal=Read(cache,n);
             if(terminal!=0)break;
             int next=Next(n,profile);
-            if(next<0 || count>=Grid.NodeCount){terminal=Pack(-1,int.MaxValue);Write(cache,n,terminal);break;}
+            if(next<0 || count>=budget){terminal=Pack(-1,int.MaxValue);Write(cache,n,terminal);break;}
             if(next==n){terminal=Pack(n,0);Write(cache,n,terminal);break;}
-            if(count==chain.Length)Array.Resize(ref chain,Math.Max(64,chain.Length*2));
+            if(count==Segment)
+            {
+                terminal=FillDescent(cache,n,profile,budget-Segment);
+                for(int i=0,at=node;i<count;i++){chain[i]=at;at=Next(at,profile);}
+                break;
+            }
             chain[count++]=n;
             n=next;
         }

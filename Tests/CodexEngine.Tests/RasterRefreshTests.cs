@@ -621,11 +621,52 @@ static class RasterRefreshTests
 
         const int Routers = 4;
         var navs = new LayeredNavigation[Routers];
-        for (int i = 0; i < Routers; i++) navs[i] = new LayeredNavigation(grid);
+        for (int i = 0; i < Routers; i++) { navs[i] = new LayeredNavigation(grid); navs[i].SetLegRadius(0, -1); } // (its radius table: load-time)
         var batch = new LayeredRouteBatch(8);
         var peakRegions = new int[radii.Length];
         var peakPortals = new int[radii.Length];
         long sum = 0;
+        // Any-angle queries (X13): per router and step, bodies at random points (chosen on this thread), each asking
+        // for its leg (with a lane offset and the key of last step), anchors, remaining lengths, the farthest leg end,
+        // and TryAnchor into the next router's cache. On jobs: one job per router, all at once.
+        const int Bodies = 40;
+        var bodies = new NavPoint[Routers * Bodies];
+        var keeps = new int[Routers * Bodies];
+        var answers = new long[Routers];
+        Array.Fill(keeps, -1);
+        void Query(int i)
+        {
+            var nav = navs[i];
+            var next = navs[(i + 1) % Routers];
+            long s = 0;
+            for (int b = 0; b < Bodies; b++)
+            {
+                int k = i * Bodies + b, p = b & 3;
+                var from = bodies[k];
+                var beside = b % 3 == 0 ? new NavPoint(60 - b * 3, 0, b * 2 - 40) : default;
+                keeps[k] = nav.Leg(from, p, radii[p] / 2 + 10, 900 + b * 40, keeps[k], out var end, beside);
+                int node = nav.LegNode(from, p);
+                s += keeps[k] + end.X + end.Z + nav.RemainingFrom(from, node, p);
+                s += nav.FarthestLegEnd(from, node, p, radii[p] / 2, 4, out var far) ? far.X : 1;
+                int at = grid.Cell(from.X, from.Z);
+                s += nav.Anchor(at, p) + nav.Remaining(at, p) + (next.TryAnchor(at, p, out int other) ? other : 3);
+            }
+            answers[i] = s;
+        }
+        Action<int, int> queryRange = (a, b) => { for (int i = a; i < b; i++) Query(i); };
+        void Queries(bool jobs)
+        {
+            for (int k = 0; k < bodies.Length; k++)
+            {
+                var c = grid.CenterOf(Rand(grid.NodeCount));
+                bodies[k] = new NavPoint(c.X - 45 + Rand(91), c.Y, c.Z - 45 + Rand(91));
+                if (Rand(8) == 0) keeps[k] = -1;
+            }
+            // now and then a new leg radius: the class's cache starts again
+            if (Rand(5) == 0) navs[Rand(Routers)].SetLegRadius(Rand(4), Rand(3) == 0 ? -1 : 20 + Rand(200));
+            if (jobs) workers.Run(Routers, 1, queryRange); else queryRange(0, Routers);
+            for (int i = 0; i < Routers; i++) sum += answers[i];
+        }
         void Step(int step, bool jobs)
         {
             Change();
@@ -643,6 +684,7 @@ static class RasterRefreshTests
                 var nav = navs[q % Routers];
                 sum += nav.Next(node, p) + (nav.Routes(node, p) ? 1 : 0) + (nav.RouteCost(node, p) & 7);
             }
+            Queries(jobs);
             for (int p = 0; p < radii.Length; p++)
             {
                 var c = grid.Capacity(p);
@@ -654,6 +696,20 @@ static class RasterRefreshTests
         // Warm: the routers' fields, every worker's build scratch, every code path.
         for (int step = 0; step < 80; step++) Step(step, step % 4 != 0);
         Array.Clear(ops);
+        // A router whose fields were just made: its very first any-angle queries, from every node, allocate nothing.
+        {
+            var newcomer = new LayeredNavigation(grid);
+            newcomer.Rebuild(grid.CenterOf(Rand(grid.NodeCount)), 0b1111);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int p = 0; p < radii.Length; p++)
+                for (int node = 0; node < grid.NodeCount; node++)
+                {
+                    var c = grid.CenterOf(node);
+                    sum += newcomer.Anchor(node, p) + newcomer.Remaining(node, p) + newcomer.Leg(c, p, 40, 1500, -1, out _) + newcomer.RemainingFrom(c, node, p);
+                }
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check.That(bytes == 0, $"{bytes} B for the first any-angle queries of a new router, every node of every class");
+        }
         const int Steps = 600;
         long serialBytes = 0, jobBytes = 0;
         int allocatingSteps = 0, checks = 0;
@@ -684,6 +740,33 @@ static class RasterRefreshTests
         Console.WriteLine($"     {serialBytes} B on one thread, {jobBytes} B on jobs; {allocatingSteps} steps allocated{(first != null ? ", first " + first : "")}");
         Check.That(serialBytes == 0 && jobBytes == 0 && sum != 0, $"0 B per step once reserved ({serialBytes} B one thread, {jobBytes} B jobs, {allocatingSteps} steps; first {first})");
         Check.That(ops[5] > 20 && ops[6] > 20, "the worst cases ran");
+    }
+
+    // X13: a descent longer than the anchor cache's chain segment (2,048 nodes) is filled a segment at a time, far end
+    // first; every entry equals one filled in another order.
+    [Test]
+    public static void LongDescentsFillInSegments()
+    {
+        const int side = 150;
+        var t = new byte[side * side];
+        for (int row = 3; row < side - 1; row += 4)
+            for (int x = 0; x < side; x++) t[row * side + x] = (byte)(((row / 4) % 2 == 0 ? x < side - 4 : x >= 4) ? 1 : 0);
+        var grid = LayeredNavigationGrid.FromRaster(new NavigationRaster(side, side, 100, 0, 0, t), [], [50, 150], 100);
+        var far = new LayeredNavigation(grid);
+        var near = new LayeredNavigation(grid);
+        var goal = grid.CenterOf(side + 1);
+        far.Rebuild(goal, 0b11); near.Rebuild(goal, 0b11);
+        int start = grid.NodeCount - 1, length = 0;
+        for (int n = start; far.Next(n, 0) != n; n = far.Next(n, 0)) length++;
+        Check.That(length > 2 * 2048, $"a serpentine descent of {length} nodes");
+        for (int p = 0; p < 2; p++)
+        {
+            far.Anchor(start, p);                                            // the whole descent at once
+            for (int n = 0; n < grid.NodeCount; n++) near.Anchor(n, p);      // from the goal outward
+            for (int n = 0; n < grid.NodeCount; n++)
+                Check.That(far.Anchor(n, p) == near.Anchor(n, p) && far.Remaining(n, p) == near.Remaining(n, p), $"class {p} node {n}: the same in any order");
+        }
+        Console.WriteLine($"     a descent of {length} nodes; remaining from its start {far.Remaining(start, 0)}");
     }
 
     [Test]
