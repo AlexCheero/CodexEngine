@@ -279,6 +279,65 @@ public sealed partial class LayeredNavigation
         return found;
     }
 
+    /// <summary>
+    /// A leg from <see cref="Leg"/> (its key and end) taken wide at the bend it ends at, for a body that keeps its place
+    /// across a group: the end moves outward from the turn, along the bisector of the way in (from the body) and the way
+    /// out (to the next leg's end), by <paramref name="spreadCcw"/> at a counter-clockwise turn in (X, Z) and by
+    /// <paramref name="spreadCw"/> at a clockwise one. The distance is halved until the body sweeps clear to the point and
+    /// the point sweeps clear on to the next leg's end, both at <paramref name="bodyRadius"/>; below a quarter cell the
+    /// end stays. The end stays at the goal, at a turn under 30 degrees, and with a spread of 0. A body
+    /// within <paramref name="reach"/> of its point (where <see cref="Leg"/> would take the next leg had it been at the
+    /// bend) takes the next leg, spread the same way, when it sweeps clear to it, else walks to the bend itself so it does
+    /// not stand at its point. A body nearer the bend than its spread counts as at its point. At most two legs on. Returns the key
+    /// of the leg taken (to pass back to <see cref="Leg"/> as its keep); <paramref name="end"/> is the point to walk to.
+    /// Reads the field and the raster only; nothing allocated.
+    /// </summary>
+    public int SpreadLeg(NavPoint from,int profile,int bodyRadius,int reach,int key,ref NavPoint end,int spreadCcw,int spreadCw)
+    {
+        if(key<0 || (spreadCcw<=0 && spreadCw<=0))return key;
+        var cache=Fresh(profile);
+        int radius=StartRadius(from,bodyRadius);
+        for(int step=0;step<3;step++)
+        {
+            int node=key>>1;
+            if(node>=Grid.NodeCount)return key;
+            int after=(int)(Fill(cache,node,profile)>>32)-2;
+            if(after<0 || after==node)return key;   // the goal's leg
+            var next=Bend(after,profile);
+            var wide=Widen(from,end,next,radius,spreadCcw,spreadCw);
+            // A body nearer the bend than its spread is already at the corner (pushed in, or the bend came up close).
+            bool atCorner=Distance(from,end)<=Distance(end,wide);
+            if(step==2 || (!atCorner && Distance(from,wide)>reach)){end=wide;return key;}
+            // Close to its point but the next leg's end is out of sight: on to the bend itself, round the corner.
+            if(!Sweep(from,next,radius))return key;
+            // Close to its point: on to the next leg, as Leg moves on within reach of a bend.
+            key=after*2;end=next;
+        }
+        return key;
+    }
+
+    // The bend moved outward from the turn by the spread of the turn's direction, halved until both sweeps are clear.
+    private NavPoint Widen(NavPoint from,NavPoint bend,NavPoint next,int radius,int spreadCcw,int spreadCw)
+    {
+        long ix=(long)bend.X-from.X,iz=(long)bend.Z-from.Z,ox=(long)next.X-bend.X,oz=(long)next.Z-bend.Z;
+        long il=(long)NavMath.Isqrt((ulong)(ix*ix+iz*iz)),ol=(long)NavMath.Isqrt((ulong)(ox*ox+oz*oz));
+        if(il==0 || ol==0)return bend;
+        long ux=ix*1024/il,uz=iz*1024/il,vx=ox*1024/ol,vz=oz*1024/ol;
+        long cross=ux*vz-uz*vx;
+        // Only a corner: a turn under 30 degrees (the many small bends round a curved obstacle) is taken as it is, else a group would
+        // swerve out at each of them.
+        if(Math.Abs(cross)<1024L*1024/2 && ux*vx+uz*vz>0)return bend;
+        int spread=cross>0?spreadCcw:spreadCw;
+        long bx=ux-vx,bz=uz-vz,bl=(long)NavMath.Isqrt((ulong)(bx*bx+bz*bz));
+        if(spread<=0 || bl==0)return bend;
+        for(long d=spread;d*4>=Grid.Units.Cell;d/=2)
+        {
+            var p=new NavPoint((int)(bend.X+bx*d/bl),bend.Y,(int)(bend.Z+bz*d/bl));
+            if(Sweep(from,p,radius) && Sweep(p,next,radius))return p;
+        }
+        return bend;
+    }
+
     // A body whose disc already overlaps blocked ground (pressed against a wall, or a unit off by rounding) sweeps at the
     // largest radius its start is clear at, so it never comes closer than it already is; -1 when even its centre is not.
     private int StartRadius(NavPoint from,int radius)

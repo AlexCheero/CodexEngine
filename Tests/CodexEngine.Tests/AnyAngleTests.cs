@@ -396,12 +396,69 @@ static class AnyAngleTests
             int node = nav.LegNode(points[i], p);
             int keep = nav.Leg(points[i], p, 40, 300, i > 0 ? (int)results[at - 1] : -1, out var end, (i & 3) == 0 ? new NavPoint(60, 0, -30) : default);
             results[at++] = keep;
-            results[at++] = ((long)end.X << 32) ^ (uint)end.Z;
+            var wide = end;
+            nav.SpreadLeg(points[i], p, 40, 300, keep, ref wide, (i & 1) * 600, (i & 2) * 300);
+            results[at++] = ((long)end.X << 32) ^ (uint)end.Z ^ ((long)wide.X << 16) ^ wide.Z;
             results[at++] = ((long)nav.Anchor(node, p) << 32) ^ (uint)nav.Remaining(node, p);
             results[at++] = nav.RemainingFrom(points[i], node, p);
             bool far = nav.FarthestLegEnd(points[i], node, p, 40, 3, out var f);
             results[at++] = far ? ((long)f.X << 32) ^ (uint)f.Z : -1;
         }
+    }
+
+    [Test]
+    public static void SpreadLegTakesABendWide()
+    {
+        // A block of cells x 10..24, z 10..24 on 40 x 40; from the north-west to the south-east the route turns clockwise
+        // round the block's corner at (2500, 2500).
+        const int w = 40;
+        var t = new byte[w * w];
+        for (int z = 10; z < 25; z++) for (int x = 10; x < 25; x++) t[z * w + x] = 1;
+        var r = new NavigationRaster(w, w, Cell, 0, 0, t);
+        var grid = GridOf(r, 50);
+        var nav = new LayeredNavigation(grid);
+        var target = new NavPoint(3550, 0, 550);
+        nav.Rebuild(target, 1);
+        var from = new NavPoint(550, 0, 3050);
+        int key = nav.Leg(from, 0, 40, 300, -1, out var bend);
+        Check.That(key >= 0 && bend.X >= 2500 && bend.Z >= 2500 && Length(bend, new NavPoint(2500, 0, 2500)) < 200, $"the leg ends at the corner ({bend.X}, {bend.Z})");
+        var corner = new NavPoint(2500, 0, 2500);
+
+        var end = bend;
+        Check.That(nav.SpreadLeg(from, 0, 40, 300, key, ref end, 0, 0) == key && end.X == bend.X && end.Z == bend.Z, "no spread: the leg as it was");
+        end = bend;
+        Check.That(nav.SpreadLeg(from, 0, 40, 300, key, ref end, 800, 0) == key && end.X == bend.X && end.Z == bend.Z, "a counter-clockwise spread leaves a clockwise turn alone");
+
+        end = bend;
+        int wideKey = nav.SpreadLeg(from, 0, 40, 300, key, ref end, 0, 800);
+        double out1 = Length(end, corner) - Length(bend, corner);
+        Check.That(wideKey == key && out1 > 400 && Length(end, bend) <= 801, $"a clockwise spread of 800 moves the end out from the corner by {out1:0} ({end.X}, {end.Z})");
+        Check.That(end.X > bend.X && end.Z > bend.Z, "outward: north-east of the corner");
+        Check.That(r.ClearSweep(from.X, from.Z, end.X, end.Z, 40), "the body sweeps clear to it");
+
+        // A wall north-east of the corner: the spread is halved until both sweeps are clear.
+        r.Stamp(9, 27, 27, 3, 3, [1, 1, 1, 1, 1, 1, 1, 1, 1]);
+        var walled = new LayeredNavigation(grid);
+        walled.Rebuild(target, 1);
+        int k2 = walled.Leg(from, 0, 40, 300, -1, out var b2);
+        var e2 = b2;
+        walled.SpreadLeg(from, 0, 40, 300, k2, ref e2, 0, 2000);
+        int anchorAfter = walled.Anchor(k2 >> 1, 0);
+        var onward = walled.Bend(anchorAfter, 0);
+        Check.That(r.ClearSweep(from.X, from.Z, e2.X, e2.Z, 40) && r.ClearSweep(e2.X, e2.Z, onward.X, onward.Z, 40),
+            $"clipped by the wall: ({e2.X}, {e2.Z}) sweeps clear both ways");
+        Check.That(Length(e2, b2) < 2000, "shorter than asked");
+        r.Unstamp(9, 27, 27, 3, 3, [1, 1, 1, 1, 1, 1, 1, 1, 1]);
+
+        // Standing at its point (farther from the bend than reach), the body takes the next leg: here the goal's.
+        nav.Rebuild(target, 1);
+        int k3 = nav.Leg(from, 0, 40, 300, -1, out var b3);
+        var far = b3;
+        nav.SpreadLeg(from, 0, 40, 300, k3, ref far, 0, 1000);
+        int stand = nav.Leg(far, 0, 40, 300, -1, out var b4);
+        var e4 = b4;
+        int moved = nav.SpreadLeg(far, 0, 40, 300, stand, ref e4, 0, 1000);
+        Check.That(Length(e4, target) < 100, $"at its point the body walks on to the goal ({e4.X}, {e4.Z}), key {stand} -> {moved}");
     }
 
     [Test]
