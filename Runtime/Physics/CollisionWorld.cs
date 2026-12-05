@@ -12,8 +12,9 @@ namespace CodexEngine.Runtime;
 /// <summary>A transform for one physics attachment or group of attachments. Gameplay ownership stays in ECS.</summary>
 public sealed class CollisionNode : IDisposable
 {
-    private readonly List<CollisionNode> children = new();
-    private readonly List<Collider> colliders = new();
+    // Made on first use: most nodes hold one collider and no children.
+    private List<CollisionNode> children;
+    private List<Collider> colliders;
     private CollisionNode parent;
     private Vector3 offset;
     private Quaternion orientation = Quaternion.identity;
@@ -31,7 +32,15 @@ public sealed class CollisionNode : IDisposable
         offset = parent == null ? at : Quaternion.Inverse(parent.rotation) * (at - parent.position);
         orientation = parent == null ? q : Quaternion.Inverse(parent.rotation) * q;
     }
-    internal void Attach(Collider collider) => colliders.Add(collider);
+    internal void Attach(Collider collider) => (colliders ??= new(1)).Add(collider);
+    /// <summary>Whether the node holds only the collider and nothing hangs from it or holds it: a moving body's own node, as made.</summary>
+    internal bool HoldsOnly(Collider collider) => parent == null && (children == null || children.Count == 0) && colliders is [var only] && only == collider;
+    /// <summary>A released moving body's node made as new for the next body: active, unparented, posed, its collider kept.</summary>
+    internal void Reuse(int layer, Vector3 at, Quaternion q)
+    {
+        disposed = false; activeSelf = true; this.layer = layer;
+        offset = at; orientation = q;
+    }
     public Vector3 localPosition { get => offset; set { offset = value; Synchronize(); } }
     public Vector3 position
     {
@@ -56,7 +65,7 @@ public sealed class CollisionNode : IDisposable
         Quaternion q = rotation;
         parent?.children.Remove(this);
         parent = target;
-        parent?.children.Add(this);
+        if (parent != null) (parent.children ??= new()).Add(this);
         if (worldPositionStays) SetPositionAndRotation(at,q); else Synchronize();
     }
     public bool IsChildOf(CollisionNode other)
@@ -67,8 +76,8 @@ public sealed class CollisionNode : IDisposable
     public void SetActive(bool active) { if (activeSelf == active) return; activeSelf = active; Synchronize(); }
     private void Synchronize()
     {
-        foreach (Collider collider in colliders) collider.Synchronize();
-        foreach (CollisionNode child in children) child.Synchronize();
+        if (colliders != null) foreach (Collider collider in colliders) collider.Synchronize();
+        if (children != null) foreach (CollisionNode child in children) child.Synchronize();
     }
     public Collider AddBox(Vector3 size, bool trigger = false)
     {
@@ -101,15 +110,15 @@ public sealed class CollisionNode : IDisposable
     internal Collider Add(Shape shape, bool trigger)
     {
         var collider = new Collider(world, this, shape, trigger);
-        colliders.Add(collider);
+        Attach(collider);
         return collider;
     }
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
-        while (children.Count > 0) children[^1].Dispose();
-        foreach (Collider c in colliders) c.Dispose();
+        while (children?.Count > 0) children[^1].Dispose();
+        if (colliders != null) foreach (Collider c in colliders) c.Dispose();
         parent?.children.Remove(this);
         parent = null;
     }
@@ -118,7 +127,12 @@ public sealed class CollisionNode : IDisposable
 public sealed class Collider : IDisposable
 {
     private readonly CollisionWorld world;
-    internal readonly uint Id;
+    // A moving body's collider is reused for a later body once removed (CollisionWorld.TrackMovingBody), with a new id and Life.
+    internal uint Id;
+    /// <summary>How many bodies this collider has stood for: a RigidBody made for an earlier one is stale.</summary>
+    internal int Life;
+    /// <summary>The group the body was made in, while it counts as a member (BodyCollisionGroup.Members).</summary>
+    internal BodyCollisionGroup Group;
     public readonly CollisionNode transform;
     /// <summary>Authored surface identifier, or -1 on a runtime attachment.</summary>
     public int Surface { get; internal set; } = -1;
@@ -147,11 +161,19 @@ public sealed class Collider : IDisposable
         world.Register(this);
     }
     // The object layer the body was made in.
-    private readonly ushort layer;
+    private ushort layer;
     internal ushort Layer => layer;
     /// <summary>Whether the collider is a moving body (dynamic or kinematic) rather than part of the static world.</summary>
     public bool Dynamic { get; }
     internal int DynamicSlot=-1;
+    /// <summary>The collider and its node made as new for another moving body (CollisionWorld.TrackMovingBody).</summary>
+    internal void Reuse(uint bodyId, ushort bodyLayer, Vector3 at, Quaternion q)
+    {
+        Id = bodyId; layer = bodyLayer; Life++; Surface = -1; DynamicSlot = -1;
+        transform.Reuse(bodyLayer, at, q);
+        world.TouchLayer(layer);
+        world.Register(this);
+    }
     public void SetCapsule(float height,float radius)
     {
         using Shape shape = CollisionWorld.Capsule(height,radius);
@@ -260,7 +282,10 @@ public partial class CollisionWorld : IDisposable
                 dynamicColliders[collider.DynamicSlot]=tail;
                 tail.DynamicSlot=collider.DynamicSlot;
                 dynamicColliders.RemoveAt(last);
+                collider.DynamicSlot=-1;
+                if(collider.transform.HoldsOnly(collider))releasedBodies.Add(collider);
             }
+            if(collider.Group is {} group){collider.Group=null;LeaveGroup(group);}
         }
         if (Bodies.IsAdded(id)) Bodies.RemoveBody(id);
         Bodies.DestroyBody(id);

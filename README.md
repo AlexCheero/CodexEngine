@@ -86,6 +86,8 @@ Work that one entity does to another in a fixed order cannot move into batches, 
 
 `PhysicsStepSystem` and `BodySampleSystem` are the collision world as pipeline systems. A game adds a `PhysicsStepRequest` to an entity, lists both systems, and reads each entity's `BodySample` afterwards. They need the world's `CollisionWorld` service.
 
+Making and removing moving bodies allocates nothing once warm: the collision world reuses a removed body's collider and node, a removed joint and a disposed `BodyCollisionGroup` (once its last body has gone) for later ones, after the next solver step, so anything still holding them within the step sees them as they were. A `RigidBody` copy kept past its body's removal is stale: its `Collider` reads null and what it does goes nowhere. Drop references to colliders, joints and groups you have disposed; they may stand for something else later. Query probe shapes are cached per thread by kind and size (128 sets of 4), so a few hundred sizes stay made.
+
 ## Codex Editor
 
 Run `Edit.cmd` on Windows to open the standalone Godot .NET authoring project. The launcher installs the pinned upstream Godot .NET distribution and builds the editor scripts. The Codex editor customization lives under `Godot/addons/codex_engine` and includes the Entity Presets dock, the component inspector, and the content baking tools.

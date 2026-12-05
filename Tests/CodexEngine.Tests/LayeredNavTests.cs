@@ -107,6 +107,74 @@ static class LayeredNavTests
     }
 
     [Test]
+    public static void NodeBudget()
+    {
+        var nav = Shared.Nav();
+        var corners = new Vector3[64];
+        var links = new NavCornerLink[64];
+        Vector3 from = new(2, 0, 2), to = new(55, 0, 36);
+        var whole = nav.FindPath(from, to, corners, links, out int n, out int spent, NavLinkKinds.All, 0);
+        Check.That(whole == PathStatus.Complete && spent > 200, $"unbudgeted: {whole}, {spent} spans expanded");
+        // a tenth of what it needs: part of the way, toward the goal, and no more spans than the budget (a node over at most)
+        int budget = spent / 10;
+        var part = nav.FindPath(from, to, corners, links, out int pn, out int partSpent, NavLinkKinds.All, budget);
+        Check.That(part == PathStatus.Partial && pn >= 1 && partSpent <= budget + 1, $"budget {budget}: {part}, {pn} corners, {partSpent} expanded");
+        Check.That(Vector3.Distance(corners[pn - 1], to) < Vector3.Distance(from, to), "the partial route ends nearer the goal than it started");
+        var last = corners[pn - 1];
+        var again = nav.FindPath(from, to, corners, links, out int an, out int againSpent, NavLinkKinds.All, budget);
+        Check.That(again == part && an == pn && againSpent == partSpent && corners[an - 1] == last, "the same budget gives the same route");
+        // planned on from the partial route's end with the whole budget: the goal
+        var on = nav.FindPath(last, to, corners, links, out int on1, out _, NavLinkKinds.All, spent);
+        Check.That(on == PathStatus.Complete && corners[on1 - 1].X == 55, $"planned on from the end: {on}");
+    }
+
+    [Test]
+    public static void SearchOverCallsGivesTheSameRoute()
+    {
+        var nav = Shared.Nav(maxWindow: 48);
+        var search = new ChunkedLayeredNav.RouteSearch();
+        (Vector3 From, Vector3 To)[] queries =
+        [
+            (new(2, 0, 2), new(55, 0, 36)),        // long: coarse, then legs
+            (new(15, 0, 15), new(27, 6, 11)),       // up the ladder
+            (new(4, 0, 20), new(30, -6, 32)),       // down the manhole
+            (new(35, 0, 8), new(44, 0, 8)),         // through the door
+            (new(19.5f, 0, 3), new(19.5f, 0, 9)),   // round the wall
+        ];
+        var a = new Vector3[64]; var al = new NavCornerLink[64];
+        var b = new Vector3[64]; var bl = new NavCornerLink[64];
+        foreach (var (from, to) in queries)
+        {
+            var whole = nav.FindPath(from, to, a, al, out int n);
+            int calls = 0;
+            nav.BeginPath(search, from, to);
+            while (true)
+            {
+                int budget = 37;
+                calls++;
+                if (nav.ContinuePath(search, ref budget)) break;
+                Check.That(budget <= 0, "a call stops only when its budget is spent");
+            }
+            var spread = nav.EndPath(search, b, bl, out int m);
+            Check.That(spread == whole && m == n, $"{from} -> {to}: {whole} {n} corners at once, {spread} {m} over {calls} calls");
+            for (int i = 0; i < n; i++) Check.That(a[i] == b[i] && al[i] == bl[i], $"corner {i} the same");
+            Check.That(calls > 1, $"{from} -> {to} took more than one call ({calls})");
+        }
+        // the navigation changed between two calls: started over, the same route in the end
+        var (f, t) = queries[1];
+        var once = nav.FindPath(f, t, a, al, out int count);
+        nav.BeginPath(search, f, t);
+        int first = 20;
+        nav.ContinuePath(search, ref first);
+        int door = nav.AddLink(new NavLink(NavLinkKind.Door, new(5.1f, 0, 5.1f), new(6.3f, 0, 5.1f), 2));
+        nav.RemoveLink(door);
+        int left = int.MaxValue;
+        Check.That(nav.ContinuePath(search, ref left) && search.StartedOver == 1, "started over after a change");
+        var again = nav.EndPath(search, b, bl, out int c2);
+        Check.That(again == once && c2 == count && b[c2 - 1] == a[count - 1], "the same route after starting over");
+    }
+
+    [Test]
     public static void UpALadderOntoARoof()
     {
         var nav = Shared.Nav();
@@ -182,6 +250,57 @@ static class LayeredNavTests
             Check.That(corners.All(c => c.Y < 1), $"no patch, no route up: {status}");
             nav.RemoveLink(stairs);
         }
+    }
+
+    [Test]
+    public static void PatchStairsKeptAndAddedAgain()
+    {
+        var nav = Shared.Nav();
+        // two floors (10 m and 13 m) of a 6 x 10 patch, a flight along z on x 0..1 rising 0.5 m a column from z 2 to z 7,
+        // a wall between the flight and the rest (x 2) on both floors but at z 0..1 and z 8..9 (the landings)
+        var patch = nav.RentPatch(6, 10, new Vector2(44, 20));
+        for (int z = 0; z < 10; z++)
+            for (int x = 0; x < 6; x++)
+            {
+                bool flight = x < 2 && z >= 2 && z <= 7, wall = z >= 2 && z <= 7;
+                byte open = (byte)(x == 1 && wall ? 0xFF & ~(1 << 0) & ~(1 << 1) & ~(1 << 7) : x == 2 && wall ? 0xFF & ~(1 << 4) & ~(1 << 3) & ~(1 << 5) : 0xFF);
+                if (flight) patch.AddSpan(x, z, 10 + (z - 1) * .5f, NavSpanFlags.Indoor | NavSpanFlags.Stairs, open);
+                else
+                {
+                    if (!(x < 2 && z >= 8)) patch.AddSpan(x, z, 10, NavSpanFlags.Indoor, open);
+                    if (!(x < 2 && z < 2)) patch.AddSpan(x, z, 13, NavSpanFlags.Indoor, open);
+                }
+            }
+        // sealed on another thread, as a game's opening job would
+        System.Threading.Tasks.Task.Run(() => nav.SealPatch(patch)).Wait();
+        Check.That(patch.Sealed, "sealed off the world's thread");
+        int id = nav.AddPatch(patch);
+        int door = nav.AddLink(new NavLink(NavLinkKind.Door, new(43.5f, 0, 20.3f), new(44.9f, 10, 20.3f), 2, 505));
+        for (int round = 0; round < 2; round++)
+        {
+            var (status, corners, links) = Route(nav, new(36, 0, 25), new(47.3f, 13, 20.3f));
+            Check.That(status == PathStatus.Complete, $"up the stairs (round {round}): {status}");
+            Check.That(IndexOf(links, NavLinkKind.Door) >= 0, "in by the door");
+            Check.Near(corners[^1].Y, 13, .01f, "on the upper floor");
+            Check.That(corners.Any(c => c.Y > 10.4f && c.Y < 12.6f), "a corner on the flight");
+            nav.RemovePatch(id, keep: true);
+            Check.That(!nav.LinkResolved(door) && patch.Sealed && patch.Id == 0, "kept out of the world, sealed");
+            int pooled = nav.PooledPatches;
+            id = nav.AddPatch(patch);
+            Check.That(nav.LinkResolved(door) && nav.PooledPatches == pooled, "added again from the caller's hands");
+        }
+        // walls of a step only: no stairs flag, no way up
+        var flat = nav.RentPatch(2, 4, new Vector2(50, 20));
+        for (int z = 0; z < 4; z++) for (int x = 0; x < 2; x++) flat.AddSpan(x, z, 10 + z * .5f, NavSpanFlags.Indoor);
+        int fid = nav.AddPatch(flat);
+        int up = nav.AddLink(new NavLink(NavLinkKind.Door, new(49.5f, 0, 20.3f), new(50.3f, 10, 20.3f), 2, 506));
+        var (st2, c2, _) = Route(nav, new(48, 0, 21), new(50.3f, 11.5f, 22.1f));
+        Check.That(st2 != PathStatus.Complete || c2[^1].Y < 10.6f, $"0.5 m rises are no walk without stairs: {st2}");
+        nav.RemoveLink(up); nav.RemovePatch(fid);
+        nav.RemoveLink(door);
+        nav.RemovePatch(id, keep: true);
+        nav.ReturnPatch(patch);
+        Check.That(nav.PatchCount == 0, "no patch left");
     }
 
     [Test]
@@ -286,6 +405,13 @@ static class LayeredNavTests
                 Check.That(back.SameAs(c), $"chunk {c.X},{c.Z} reads back the same");
                 loadedNav.Add(back);
             }
+            // a pooled chunk read again with another chunk's file reuses its arrays and holds that chunk exactly
+            var reused = LayeredNavChunk.Load(Path.Combine(dir, $"{Shared.Chunks[0].X}_{Shared.Chunks[0].Z}.nav"), null);
+            foreach (var c in Shared.Chunks)
+            {
+                var into = LayeredNavChunk.Load(Path.Combine(dir, $"{c.X}_{c.Z}.nav"), reused);
+                Check.That(ReferenceEquals(into, reused) && into.SameAs(c), $"chunk {c.X},{c.Z} reads back the same into a reused chunk");
+            }
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
         foreach (var (from, to) in new (Vector3, Vector3)[] { (new(2, 0, 2), new(55, 0, 36)), (new(15, 0, 15), new(27, 6, 11)), (new(5, 0, 25), new(40, -6, 32)) })
@@ -294,6 +420,36 @@ static class LayeredNavTests
             var b = Route(loadedNav, from, to);
             Check.That(a.Status == b.Status && a.Corners.AsSpan().SequenceEqual(b.Corners) && a.Links.AsSpan().SequenceEqual(b.Links), $"same route {from} -> {to}");
         }
+    }
+
+    [Test]
+    public static void CutShutsAnOpening()
+    {
+        // one chunk of ground split by a wall along z 10..10.3 with a 1.8 m gap at x 9..10.8 (a door's opening)
+        using var world = new R.CollisionWorld();
+        Box(world, 0, -1, 0, 19.2f, 0, 19.2f);
+        Box(world, 0, 0, 10, 9, 3, 10.3f);
+        Box(world, 10.8f, 0, 10, 19.2f, 3, 10.3f);
+        world.OptimizeBroadPhase();
+        var settings = Small();
+        using var builder = new LayeredNavChunkBuilder(world, settings);
+        using var workers = new R.RangeWorkers(Environment.ProcessorCount);
+        var chunk = builder.Build(0, 0, [], workers);
+        Vector3 a = new(9.9f, 0, 5), b = new(9.9f, 0, 15);
+        var open = new ChunkedLayeredNav(settings);
+        open.Add(chunk);
+        var through = Route(open, a, b);
+        Check.That(through.Status == PathStatus.Complete && through.Corners.All(c => MathF.Abs(c.X - 9.9f) < 1), $"through the opening: {through.Status}, {string.Join(" ", through.Corners)}");
+        open.Remove(0, 0);
+        // the door shut: its box (in a frame turned a quarter, to check the transform) cut off the walk
+        var turn = Matrix4x4.CreateRotationY(MathF.PI / 2) * Matrix4x4.CreateTranslation(9.9f, 0, 10.15f);
+        int cut = chunk.Cut(turn, new(-.45f, -.6f, -.9f), new(.45f, 2.5f, .9f));
+        Check.That(cut > 0, $"spans cut: {cut}");
+        var shut = new ChunkedLayeredNav(settings);
+        shut.Add(chunk);
+        var (status, corners, _) = Route(shut, a, b);
+        Check.That(status != PathStatus.Complete && !shut.Walkable(a, b), $"no way through once cut: {status}, {corners.Length} corners");
+        Check.That(Route(shut, a, new(2, 0, 5)).Status == PathStatus.Complete, "the rest of the ground still walked");
     }
 
     [Test]

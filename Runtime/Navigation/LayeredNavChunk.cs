@@ -388,53 +388,153 @@ public sealed class LayeredNavChunk : NavSpanGrid
         }
     }
 
-    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> and works out its steps' landing spans.</summary>
-    public static LayeredNavChunk Load(Stream stream)
+    /// <summary>Reads a chunk file into <paramref name="into"/> (a chunk no world holds any more, whose arrays are reused
+    /// where they are large enough), or into a new chunk when it is null. Streaming loads chunk after chunk this way:
+    /// once a few chunks are pooled, a load allocates only the small coarse graph and link arrays and the stream objects.</summary>
+    public static LayeredNavChunk Load(string path, LayeredNavChunk into)
     {
-        using var zip = new GZipStream(stream, CompressionMode.Decompress, true);
-        using var r = new BinaryReader(new BufferedStream(zip, 1 << 16), System.Text.Encoding.UTF8, false);
-        if (r.ReadUInt32() != Magic) throw new InvalidDataException("Not a layered navigation chunk. Rebake it.");
-        if (r.ReadInt32() != Version) throw new InvalidDataException("Layered navigation chunk of another version. Rebake it.");
-        var c = new LayeredNavChunk();
-        int x = r.ReadInt32(), z = r.ReadInt32(), columns = r.ReadInt32();
-        float step = r.ReadSingle();
-        var origin = new Vector2(r.ReadSingle(), r.ReadSingle());
-        int reach = r.ReadInt32(), drop = r.ReadInt32(), spans = r.ReadInt32();
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+        return Load(file, into);
+    }
+
+    [ThreadStatic] static byte[] readBuffer;
+
+    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> into <paramref name="into"/> (reusing its arrays; null:
+    /// a new chunk) and works out its steps' landing spans. The file is inflated into a buffer kept per thread.</summary>
+    public static LayeredNavChunk Load(Stream stream, LayeredNavChunk into)
+    {
+        var buffer = readBuffer ??= new byte[1 << 20];
+        int length = 0;
+        using (var zip = new GZipStream(stream, CompressionMode.Decompress, true))
+            while (true)
+            {
+                if (length == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
+                int n = zip.Read(buffer, length, buffer.Length - length);
+                if (n == 0) break;
+                length += n;
+            }
+        readBuffer = buffer;
+        var r = new SpanReader(buffer.AsSpan(0, length));
+        if (r.U32() != Magic) throw new InvalidDataException("Not a layered navigation chunk. Rebake it.");
+        if (r.I32() != Version) throw new InvalidDataException("Layered navigation chunk of another version. Rebake it.");
+        var c = into ?? new LayeredNavChunk();
+        int x = r.I32(), z = r.I32(), columns = r.I32();
+        float step = r.F32();
+        var origin = new Vector2(r.F32(), r.F32());
+        int reach = r.I32(), drop = r.I32(), spans = r.I32();
         c.Init(x, z, columns, step, origin, reach, drop);
-        var counts = r.ReadBytes(columns * columns);
-        c.Layout(counts);
+        c.Layout(r.Bytes(columns * columns));
         if (c.SpanCount != spans) throw new InvalidDataException("Layered navigation chunk: span counts do not add up.");
         c.Allocate(spans);
         short previous = 0;
-        for (int i = 0; i < spans; i++) { previous = (short)(previous + r.ReadInt16()); c.Height[i] = previous; }
-        r.BaseStream.ReadExactly(c.SpanFlags, 0, spans);
-        for (int i = 0; i < spans; i++) c.Steps[i] = r.ReadUInt16();
-        for (int i = 0; i < spans; i++) c.Region[i] = r.ReadUInt16();
-        int coarse = r.ReadInt32();
-        c.CoarseKeys = new ulong[coarse]; c.CoarseHeight = new short[coarse]; c.CoarseRegion = new ushort[coarse];
-        c.CoarseEdgeStart = new int[coarse + 1];
-        for (int i = 0; i < coarse; i++) c.CoarseKeys[i] = r.ReadUInt64();
-        for (int i = 0; i < coarse; i++) c.CoarseHeight[i] = r.ReadInt16();
-        for (int i = 0; i < coarse; i++) c.CoarseRegion[i] = r.ReadUInt16();
-        for (int i = 0; i <= coarse; i++) c.CoarseEdgeStart[i] = r.ReadInt32();
+        for (int i = 0; i < spans; i++) { previous = (short)(previous + r.I16()); c.Height[i] = previous; }
+        r.Bytes(spans).CopyTo(c.SpanFlags);
+        for (int i = 0; i < spans; i++) c.Steps[i] = r.U16();
+        for (int i = 0; i < spans; i++) c.Region[i] = r.U16();
+        int coarse = r.I32();
+        if (c.CoarseKeys.Length != coarse)
+        {
+            c.CoarseKeys = new ulong[coarse]; c.CoarseHeight = new short[coarse]; c.CoarseRegion = new ushort[coarse];
+            c.CoarseEdgeStart = new int[coarse + 1];
+        }
+        for (int i = 0; i < coarse; i++) c.CoarseKeys[i] = r.U64();
+        for (int i = 0; i < coarse; i++) c.CoarseHeight[i] = r.I16();
+        for (int i = 0; i < coarse; i++) c.CoarseRegion[i] = r.U16();
+        for (int i = 0; i <= coarse; i++) c.CoarseEdgeStart[i] = r.I32();
         int edges = c.CoarseEdgeStart[coarse];
-        c.CoarseTo = new int[edges]; c.CoarseCost = new int[edges];
-        for (int i = 0; i < edges; i++) c.CoarseTo[i] = r.ReadInt32();
-        for (int i = 0; i < edges; i++) c.CoarseCost[i] = r.ReadInt32();
-        c.BakedLinks = new NavLink[r.ReadInt32()];
-        for (int i = 0; i < c.BakedLinks.Length; i++)
+        if (c.CoarseTo.Length != edges) { c.CoarseTo = new int[edges]; c.CoarseCost = new int[edges]; }
+        for (int i = 0; i < edges; i++) c.CoarseTo[i] = r.I32();
+        for (int i = 0; i < edges; i++) c.CoarseCost[i] = r.I32();
+        int linkCount = r.I32();
+        if (c.BakedLinks.Length != linkCount) c.BakedLinks = new NavLink[linkCount];
+        for (int i = 0; i < linkCount; i++)
         {
             ref var l = ref c.BakedLinks[i];
-            l.Kind = (NavLinkKind)r.ReadByte(); l.OneWay = r.ReadBoolean();
-            l.A = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            l.B = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            l.Cost = r.ReadSingle(); l.Payload = r.ReadInt32();
+            l.Kind = (NavLinkKind)r.U8(); l.OneWay = r.U8() != 0;
+            l.A = new Vector3(r.F32(), r.F32(), r.F32());
+            l.B = new Vector3(r.F32(), r.F32(), r.F32());
+            l.Cost = r.F32(); l.Payload = r.I32();
         }
         c.DeriveTargets();
         return c;
     }
 
+    /// <summary>Little-endian reads over the inflated file.</summary>
+    ref struct SpanReader(ReadOnlySpan<byte> data)
+    {
+        readonly ReadOnlySpan<byte> data = data;
+        int at;
+        ReadOnlySpan<byte> Take(int n)
+        {
+            if (at + n > data.Length) throw new InvalidDataException("Layered navigation chunk: the file ends early.");
+            var s = data.Slice(at, n); at += n; return s;
+        }
+        public ReadOnlySpan<byte> Bytes(int n) => Take(n);
+        public byte U8() => Take(1)[0];
+        public short I16() => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(Take(2));
+        public ushort U16() => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Take(2));
+        public int I32() => System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        public uint U32() => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        public ulong U64() => System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+        public float F32() => System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(Take(4));
+    }
+
+    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> and works out its steps' landing spans.</summary>
+    public static LayeredNavChunk Load(Stream stream) => Load(stream, null);
+
     /// <summary>Whether two chunks hold the same data (the coarse graph and links included).</summary>
+    /// <summary>
+    /// Takes the spans in a box off the walk (an opening the bake saw open that is shut in play, a door's blocker): every
+    /// span whose column centre, a little over its floor, lies in the box [<paramref name="min"/>, <paramref name="max"/>]
+    /// of the frame <paramref name="toWorld"/> loses its steps, and the chunk's spans stepping onto it lose those steps.
+    /// Steps into it from a neighbouring chunk stay (the span is a dead end). For a chunk not added to a
+    /// <see cref="ChunkedLayeredNav"/> yet (after <see cref="Load(Stream, LayeredNavChunk)"/>, on the loader's thread);
+    /// the coarse graph is left as baked. Allocation-free. Returns the spans cut.
+    /// </summary>
+    public int Cut(Matrix4x4 toWorld, Vector3 min, Vector3 max)
+    {
+        if (!Matrix4x4.Invert(toWorld, out var toBox)) return 0;
+        float x0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, z1 = float.MinValue;
+        for (int k = 0; k < 8; k++)
+        {
+            var c = Vector3.Transform(new Vector3((k & 1) != 0 ? max.X : min.X, (k & 2) != 0 ? max.Y : min.Y, (k & 4) != 0 ? max.Z : min.Z), toWorld);
+            x0 = MathF.Min(x0, c.X); x1 = MathF.Max(x1, c.X); z0 = MathF.Min(z0, c.Z); z1 = MathF.Max(z1, c.Z);
+        }
+        int cx0 = Math.Max(0, (int)MathF.Floor((x0 - Min.X) / Step)), cx1 = Math.Min(Width - 1, (int)MathF.Floor((x1 - Min.X) / Step));
+        int cz0 = Math.Max(0, (int)MathF.Floor((z0 - Min.Y) / Step)), cz1 = Math.Min(Length - 1, (int)MathF.Floor((z1 - Min.Y) / Step));
+        int cut = 0;
+        for (int z = cz0; z <= cz1; z++)
+            for (int x = cx0; x <= cx1; x++)
+                for (int s = First(x, z), e = End(x, z); s < e; s++)
+                {
+                    var at = Vector3.Transform(new Vector3(Min.X + (x + .5f) * Step, Floor(s) + .1f, Min.Y + (z + .5f) * Step), toBox);
+                    if (at.X < min.X || at.X > max.X || at.Y < min.Y || at.Y > max.Y || at.Z < min.Z || at.Z > max.Z) continue;
+                    if (Steps[s] == 0) continue;
+                    Steps[s] = 0; Targets[s] = 0xFFFFFFFF;
+                    cut++;
+                    // the neighbours' steps landing on it
+                    for (int d = 0; d < 8; d++)
+                    {
+                        int nx = x + Dx[d], nz = z + Dz[d];
+                        if ((uint)nx >= (uint)Width || (uint)nz >= (uint)Length) continue;
+                        int back = Opposite(d);
+                        for (int n = First(nx, nz), ne = End(nx, nz); n < ne; n++)
+                            if (Target(Targets[n], back) == s - First(x, z))
+                            {
+                                Steps[n] &= (ushort)~(3 << (back * 2));
+                                Targets[n] = SetTarget(Targets[n], back, NoTarget);
+                            }
+                    }
+                }
+        return cut;
+    }
+
+    static int Opposite(int d)
+    {
+        for (int k = 0; k < 8; k++) if (Dx[k] == -Dx[d] && Dz[k] == -Dz[d]) return k;
+        return d;
+    }
+
     public bool SameAs(LayeredNavChunk o)
     {
         if (o.X != X || o.Z != Z || o.Width != Width || o.Step != Step || o.SpanCount != SpanCount || o.ReachCm != ReachCm || o.DropCm != DropCm) return false;
@@ -496,16 +596,21 @@ public sealed class NavPatch : NavSpanGrid
 
     internal NavPatch() { }
 
+    /// <summary>Its spans are laid out and joined (<see cref="ChunkedLayeredNav.SealPatch"/>, or the world's
+    /// <see cref="ChunkedLayeredNav.AddPatch"/>): no more <see cref="AddSpan"/> until it is rented again.</summary>
+    public bool Sealed { get; private set; }
+
     internal void Reset(int width, int length, Vector2 min, float step)
     {
         if (width <= 0 || length <= 0 || width > 65535 || length > 65535) throw new ArgumentOutOfRangeException(nameof(width));
-        Width = width; Length = length; Min = min; Step = step; pending = 0; SpanCount = 0; Id = 0; Anchor = NavKey.None;
+        Width = width; Length = length; Min = min; Step = step; pending = 0; SpanCount = 0; Id = 0; Anchor = NavKey.None; Sealed = false;
     }
 
     /// <summary>A floor at column (x, z) at height <paramref name="floor"/> (metres). <paramref name="open"/> has a bit per
     /// direction of <see cref="FlowDirections"/> a body may leave it by (clear the bits across a wall).</summary>
     public void AddSpan(int x, int z, float floor, NavSpanFlags flags, byte open = 0xFF)
     {
+        if (Sealed) throw new InvalidOperationException("The patch is sealed.");
         if ((uint)x >= (uint)Width || (uint)z >= (uint)Length) throw new ArgumentOutOfRangeException(nameof(x));
         if (pending == order.Length)
         {
@@ -520,10 +625,13 @@ public sealed class NavPatch : NavSpanGrid
         pending++;
     }
 
-    /// <summary>Lays the spans out and joins them: a walk where floors are within <paramref name="stepCm"/> and both ends'
-    /// open bits allow it; a diagonal only where both sides are walked to the same span.</summary>
-    internal void Seal(int stepCm)
+    /// <summary>Lays the spans out and joins them: a walk where floors are within <paramref name="stepCm"/> (within
+    /// <paramref name="stairCm"/> where either span is <see cref="NavSpanFlags.Stairs"/>: a flight's columns rise more than a
+    /// step each) and both ends' open bits allow it; a diagonal only where both sides are walked to the same span.</summary>
+    internal void Seal(int stepCm, int stairCm)
     {
+        if (Sealed) return;
+        stairCm = Math.Max(stairCm, stepCm);
         Array.Sort(order, pendingIndex, 0, pending);
         int columns = Width * Length;
         if (counts.Length < columns) counts = new byte[columns];
@@ -535,7 +643,7 @@ public sealed class NavPatch : NavSpanGrid
         }
         Layout(counts);
         Allocate(SpanCount);
-        ReachCm = stepCm; DropCm = 0;
+        ReachCm = stairCm; DropCm = 0;
         // the spans in sorted order, skipping a column's extra ones
         int s = 0, lastCol = -1, inCol = 0;
         var open = parent.Length >= SpanCount ? parent : (parent = new int[Math.Max(SpanCount, 64)]);
@@ -562,7 +670,10 @@ public sealed class NavPatch : NavSpanGrid
                         {
                             int nx = x + Dx[d], nz = z + Dz[d];
                             if ((uint)nx >= (uint)Width || (uint)nz >= (uint)Length || (open[a] & (1 << d)) == 0) continue;
-                            int nf = First(nx, nz), t = ResolveWalk(Height[a], Height.AsSpan(nf, End(nx, nz) - nf), stepCm);
+                            int nf = First(nx, nz), n = End(nx, nz) - nf, t = ResolveWalk(Height[a], Height.AsSpan(nf, n), stairCm);
+                            // (a rise over a step only onto or off stairs; else the nearest within a step)
+                            if (t >= 0 && Math.Abs(Height[nf + t] - Height[a]) > stepCm && ((SpanFlags[a] | SpanFlags[nf + t]) & (byte)NavSpanFlags.Stairs) == 0)
+                                t = ResolveWalk(Height[a], Height.AsSpan(nf, n), stepCm);
                             if (t < 0 || (open[nf + t] & (1 << ((d + 4) & 7))) == 0) continue;
                             if (pass == 1)
                             {
@@ -574,6 +685,7 @@ public sealed class NavPatch : NavSpanGrid
                         }
                     }
         LabelRegions(parent.Length >= SpanCount ? parent : (parent = new int[SpanCount]));
+        Sealed = true;
     }
 
     /// <summary>Whether span a (column x, z) walks to <paramref name="target"/> diagonally (direction d) along both sides.</summary>
