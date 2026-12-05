@@ -388,51 +388,99 @@ public sealed class LayeredNavChunk : NavSpanGrid
         }
     }
 
-    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> and works out its steps' landing spans.</summary>
-    public static LayeredNavChunk Load(Stream stream)
+    /// <summary>Reads a chunk file into <paramref name="into"/> (a chunk no world holds any more, whose arrays are reused
+    /// where they are large enough), or into a new chunk when it is null. Streaming loads chunk after chunk this way:
+    /// once a few chunks are pooled, a load allocates only the small coarse graph and link arrays and the stream objects.</summary>
+    public static LayeredNavChunk Load(string path, LayeredNavChunk into)
     {
-        using var zip = new GZipStream(stream, CompressionMode.Decompress, true);
-        using var r = new BinaryReader(new BufferedStream(zip, 1 << 16), System.Text.Encoding.UTF8, false);
-        if (r.ReadUInt32() != Magic) throw new InvalidDataException("Not a layered navigation chunk. Rebake it.");
-        if (r.ReadInt32() != Version) throw new InvalidDataException("Layered navigation chunk of another version. Rebake it.");
-        var c = new LayeredNavChunk();
-        int x = r.ReadInt32(), z = r.ReadInt32(), columns = r.ReadInt32();
-        float step = r.ReadSingle();
-        var origin = new Vector2(r.ReadSingle(), r.ReadSingle());
-        int reach = r.ReadInt32(), drop = r.ReadInt32(), spans = r.ReadInt32();
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+        return Load(file, into);
+    }
+
+    [ThreadStatic] static byte[] readBuffer;
+
+    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> into <paramref name="into"/> (reusing its arrays; null:
+    /// a new chunk) and works out its steps' landing spans. The file is inflated into a buffer kept per thread.</summary>
+    public static LayeredNavChunk Load(Stream stream, LayeredNavChunk into)
+    {
+        var buffer = readBuffer ??= new byte[1 << 20];
+        int length = 0;
+        using (var zip = new GZipStream(stream, CompressionMode.Decompress, true))
+            while (true)
+            {
+                if (length == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
+                int n = zip.Read(buffer, length, buffer.Length - length);
+                if (n == 0) break;
+                length += n;
+            }
+        readBuffer = buffer;
+        var r = new SpanReader(buffer.AsSpan(0, length));
+        if (r.U32() != Magic) throw new InvalidDataException("Not a layered navigation chunk. Rebake it.");
+        if (r.I32() != Version) throw new InvalidDataException("Layered navigation chunk of another version. Rebake it.");
+        var c = into ?? new LayeredNavChunk();
+        int x = r.I32(), z = r.I32(), columns = r.I32();
+        float step = r.F32();
+        var origin = new Vector2(r.F32(), r.F32());
+        int reach = r.I32(), drop = r.I32(), spans = r.I32();
         c.Init(x, z, columns, step, origin, reach, drop);
-        var counts = r.ReadBytes(columns * columns);
-        c.Layout(counts);
+        c.Layout(r.Bytes(columns * columns));
         if (c.SpanCount != spans) throw new InvalidDataException("Layered navigation chunk: span counts do not add up.");
         c.Allocate(spans);
         short previous = 0;
-        for (int i = 0; i < spans; i++) { previous = (short)(previous + r.ReadInt16()); c.Height[i] = previous; }
-        r.BaseStream.ReadExactly(c.SpanFlags, 0, spans);
-        for (int i = 0; i < spans; i++) c.Steps[i] = r.ReadUInt16();
-        for (int i = 0; i < spans; i++) c.Region[i] = r.ReadUInt16();
-        int coarse = r.ReadInt32();
-        c.CoarseKeys = new ulong[coarse]; c.CoarseHeight = new short[coarse]; c.CoarseRegion = new ushort[coarse];
-        c.CoarseEdgeStart = new int[coarse + 1];
-        for (int i = 0; i < coarse; i++) c.CoarseKeys[i] = r.ReadUInt64();
-        for (int i = 0; i < coarse; i++) c.CoarseHeight[i] = r.ReadInt16();
-        for (int i = 0; i < coarse; i++) c.CoarseRegion[i] = r.ReadUInt16();
-        for (int i = 0; i <= coarse; i++) c.CoarseEdgeStart[i] = r.ReadInt32();
+        for (int i = 0; i < spans; i++) { previous = (short)(previous + r.I16()); c.Height[i] = previous; }
+        r.Bytes(spans).CopyTo(c.SpanFlags);
+        for (int i = 0; i < spans; i++) c.Steps[i] = r.U16();
+        for (int i = 0; i < spans; i++) c.Region[i] = r.U16();
+        int coarse = r.I32();
+        if (c.CoarseKeys.Length != coarse)
+        {
+            c.CoarseKeys = new ulong[coarse]; c.CoarseHeight = new short[coarse]; c.CoarseRegion = new ushort[coarse];
+            c.CoarseEdgeStart = new int[coarse + 1];
+        }
+        for (int i = 0; i < coarse; i++) c.CoarseKeys[i] = r.U64();
+        for (int i = 0; i < coarse; i++) c.CoarseHeight[i] = r.I16();
+        for (int i = 0; i < coarse; i++) c.CoarseRegion[i] = r.U16();
+        for (int i = 0; i <= coarse; i++) c.CoarseEdgeStart[i] = r.I32();
         int edges = c.CoarseEdgeStart[coarse];
-        c.CoarseTo = new int[edges]; c.CoarseCost = new int[edges];
-        for (int i = 0; i < edges; i++) c.CoarseTo[i] = r.ReadInt32();
-        for (int i = 0; i < edges; i++) c.CoarseCost[i] = r.ReadInt32();
-        c.BakedLinks = new NavLink[r.ReadInt32()];
-        for (int i = 0; i < c.BakedLinks.Length; i++)
+        if (c.CoarseTo.Length != edges) { c.CoarseTo = new int[edges]; c.CoarseCost = new int[edges]; }
+        for (int i = 0; i < edges; i++) c.CoarseTo[i] = r.I32();
+        for (int i = 0; i < edges; i++) c.CoarseCost[i] = r.I32();
+        int linkCount = r.I32();
+        if (c.BakedLinks.Length != linkCount) c.BakedLinks = new NavLink[linkCount];
+        for (int i = 0; i < linkCount; i++)
         {
             ref var l = ref c.BakedLinks[i];
-            l.Kind = (NavLinkKind)r.ReadByte(); l.OneWay = r.ReadBoolean();
-            l.A = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            l.B = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            l.Cost = r.ReadSingle(); l.Payload = r.ReadInt32();
+            l.Kind = (NavLinkKind)r.U8(); l.OneWay = r.U8() != 0;
+            l.A = new Vector3(r.F32(), r.F32(), r.F32());
+            l.B = new Vector3(r.F32(), r.F32(), r.F32());
+            l.Cost = r.F32(); l.Payload = r.I32();
         }
         c.DeriveTargets();
         return c;
     }
+
+    /// <summary>Little-endian reads over the inflated file.</summary>
+    ref struct SpanReader(ReadOnlySpan<byte> data)
+    {
+        readonly ReadOnlySpan<byte> data = data;
+        int at;
+        ReadOnlySpan<byte> Take(int n)
+        {
+            if (at + n > data.Length) throw new InvalidDataException("Layered navigation chunk: the file ends early.");
+            var s = data.Slice(at, n); at += n; return s;
+        }
+        public ReadOnlySpan<byte> Bytes(int n) => Take(n);
+        public byte U8() => Take(1)[0];
+        public short I16() => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(Take(2));
+        public ushort U16() => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Take(2));
+        public int I32() => System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        public uint U32() => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        public ulong U64() => System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+        public float F32() => System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(Take(4));
+    }
+
+    /// <summary>Reads a chunk written by <see cref="Save(Stream)"/> and works out its steps' landing spans.</summary>
+    public static LayeredNavChunk Load(Stream stream) => Load(stream, null);
 
     /// <summary>Whether two chunks hold the same data (the coarse graph and links included).</summary>
     public bool SameAs(LayeredNavChunk o)

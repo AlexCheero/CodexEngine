@@ -36,6 +36,11 @@ public sealed class LayeredNavChunkSettings
     /// <summary>Sets each column's span flags; without it a span under the sky is <see cref="NavSpanFlags.Surface"/> (the
     /// lowest) or <see cref="NavSpanFlags.Roof"/>, and one under a ceiling <see cref="NavSpanFlags.Indoor"/>.</summary>
     public NavColumnFlags Flags;
+    /// <summary>A diagonal walk needs both of its sides (the two straight legs round the corner) walked to the same span
+    /// first, then its own sweep. False tests the diagonal's sweep alone: a passage under two columns wide that runs at an
+    /// angle to the lattice (a sewer's walkway at 45 degrees) is then a chain of diagonal walks instead of no walk at all;
+    /// it costs a sweep more where a side is blocked.</summary>
+    public bool DiagonalsNeedSides = true;
     /// <summary>Longest stretch of a border (columns) one coarse crossing stands for.</summary>
     public int MaxCrossing = 64;
 }
@@ -253,7 +258,7 @@ public sealed class LayeredNavChunkBuilder : IDisposable
                         if (t < 0) continue;
                         int b = Start[c2] + t;
                         int dX = NavSpanGrid.Dx[d] > 0 ? 0 : 4, dZ = NavSpanGrid.Dz[d] > 0 ? 2 : 6;
-                        if (!Leg(c, a, dX, dZ, b) || !Leg(c, a, dZ, dX, b)) continue;
+                        if (owner.settings.DiagonalsNeedSides && (!Leg(c, a, dX, dZ, b) || !Leg(c, a, dZ, dX, b))) continue;
                         if (Walk(a, c, b, c2) == NavStep.Walk) bits |= (ushort)((int)NavStep.Walk << (d * 2));
                     }
                 }

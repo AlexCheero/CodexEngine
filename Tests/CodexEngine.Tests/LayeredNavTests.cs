@@ -286,6 +286,13 @@ static class LayeredNavTests
                 Check.That(back.SameAs(c), $"chunk {c.X},{c.Z} reads back the same");
                 loadedNav.Add(back);
             }
+            // a pooled chunk read again with another chunk's file reuses its arrays and holds that chunk exactly
+            var reused = LayeredNavChunk.Load(Path.Combine(dir, $"{Shared.Chunks[0].X}_{Shared.Chunks[0].Z}.nav"), null);
+            foreach (var c in Shared.Chunks)
+            {
+                var into = LayeredNavChunk.Load(Path.Combine(dir, $"{c.X}_{c.Z}.nav"), reused);
+                Check.That(ReferenceEquals(into, reused) && into.SameAs(c), $"chunk {c.X},{c.Z} reads back the same into a reused chunk");
+            }
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
         foreach (var (from, to) in new (Vector3, Vector3)[] { (new(2, 0, 2), new(55, 0, 36)), (new(15, 0, 15), new(27, 6, 11)), (new(5, 0, 25), new(40, -6, 32)) })

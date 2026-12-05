@@ -446,6 +446,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
         var s = scratch.Rent();
         try
         {
+            s.Forget();
             ulong key = s.Locate(p, 0);
             floor = 0; flags = 0;
             if (key == NavKey.None || !GridOf(key, out var grid, out int span)) return false;
@@ -610,6 +611,9 @@ public sealed class ChunkedLayeredNav : IPathfinder
 
         public Search(ChunkedLayeredNav nav) { this.nav = nav; }
 
+        /// <summary>Drops the chunk looked up last: between queries it may have been removed (and its storage reused).</summary>
+        public void Forget() { cached = null; cachedX = cachedZ = int.MinValue; }
+
         LayeredNavChunk Chunk(int gx, int gz)
         {
             int C = nav.Columns, cx = FloorDiv(gx, C), cz = FloorDiv(gz, C);
@@ -703,6 +707,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
 
         public PathStatus Find(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> markers, out int count, uint allowedKinds)
         {
+            Forget();
             count = 0; Expanded = 0; routeCount = 0; allowed = allowedKinds;
             ulong start = Locate(from, nav.SnapCells);
             if (start == NavKey.None) return PathStatus.None;
@@ -1167,6 +1172,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
 
         public bool Walkable(Vector3 from, Vector3 to)
         {
+            Forget();
             ulong a = Locate(from, 0);
             if (a == NavKey.None) return false;
             if (!Start(a, out var c)) return false;

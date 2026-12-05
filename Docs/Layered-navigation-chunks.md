@@ -22,13 +22,18 @@ Routes over streets, roofs, storeys and sewers in a world that streams by cells.
   link end, with the walking cost between every pair of nodes of the chunk (a Dijkstra from each, at bake time).
 - Files: `chunk.Save(path)` / `LayeredNavChunk.Load(path)`, gzip, magic `CLC1`. Heights are stored as differences
   from the span before, which compresses well.
+- Streaming: `LayeredNavChunk.Load(path, into)` reads into a chunk no world holds any more (removed, kept in a pool),
+  reusing its span and column arrays where they are large enough; the file is inflated into a buffer kept per thread.
+  Searches forget the chunk they looked up last at the start of each query, so a removed chunk's storage can be reused
+  between queries.
 
 ## Baking
 
 1. Load the cell's collision into a `CollisionWorld` (and the ring of columns round it: a chunk bakes one column of each
    neighbour so its border steps match theirs), then `OptimizeBroadPhase()`.
 2. `var builder = new LayeredNavChunkBuilder(world, settings)`; settings: `Columns`, `Step`, `Origin`, `Body`
-   (height, radius, step), `Bottom`, `Top`, `WalkLayers`, `MantleHeight`, `DropHeight`, `Watertight` (closed colliders:
+   (height, radius, step), `Bottom`, `Top`, `WalkLayers`, `MantleHeight`, `DropHeight`, `DiagonalsNeedSides` (default true: a diagonal walk needs both straight legs round the corner walked too; false tests
+   the diagonal's own sweep alone, so a passage under two columns wide at an angle to the lattice still joins), `Watertight` (closed colliders:
    a floor inside one is solid), `Flags` (a `NavColumnFlags` callback that sets each column's span flags from its
    centre; without it a span under the sky is `Surface` when lowest, else `Roof`, and one under a ceiling `Indoor`).
 3. `builder.Build(x, z, links, workers)` with the chunk's baked links (both ends inside it) and a `RangeWorkers`. Each
