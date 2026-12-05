@@ -483,6 +483,58 @@ public sealed class LayeredNavChunk : NavSpanGrid
     public static LayeredNavChunk Load(Stream stream) => Load(stream, null);
 
     /// <summary>Whether two chunks hold the same data (the coarse graph and links included).</summary>
+    /// <summary>
+    /// Takes the spans in a box off the walk (an opening the bake saw open that is shut in play, a door's blocker): every
+    /// span whose column centre, a little over its floor, lies in the box [<paramref name="min"/>, <paramref name="max"/>]
+    /// of the frame <paramref name="toWorld"/> loses its steps, and the chunk's spans stepping onto it lose those steps.
+    /// Steps into it from a neighbouring chunk stay (the span is a dead end). For a chunk not added to a
+    /// <see cref="ChunkedLayeredNav"/> yet (after <see cref="Load(Stream, LayeredNavChunk)"/>, on the loader's thread);
+    /// the coarse graph is left as baked. Allocation-free. Returns the spans cut.
+    /// </summary>
+    public int Cut(Matrix4x4 toWorld, Vector3 min, Vector3 max)
+    {
+        if (!Matrix4x4.Invert(toWorld, out var toBox)) return 0;
+        float x0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, z1 = float.MinValue;
+        for (int k = 0; k < 8; k++)
+        {
+            var c = Vector3.Transform(new Vector3((k & 1) != 0 ? max.X : min.X, (k & 2) != 0 ? max.Y : min.Y, (k & 4) != 0 ? max.Z : min.Z), toWorld);
+            x0 = MathF.Min(x0, c.X); x1 = MathF.Max(x1, c.X); z0 = MathF.Min(z0, c.Z); z1 = MathF.Max(z1, c.Z);
+        }
+        int cx0 = Math.Max(0, (int)MathF.Floor((x0 - Min.X) / Step)), cx1 = Math.Min(Width - 1, (int)MathF.Floor((x1 - Min.X) / Step));
+        int cz0 = Math.Max(0, (int)MathF.Floor((z0 - Min.Y) / Step)), cz1 = Math.Min(Length - 1, (int)MathF.Floor((z1 - Min.Y) / Step));
+        int cut = 0;
+        for (int z = cz0; z <= cz1; z++)
+            for (int x = cx0; x <= cx1; x++)
+                for (int s = First(x, z), e = End(x, z); s < e; s++)
+                {
+                    var at = Vector3.Transform(new Vector3(Min.X + (x + .5f) * Step, Floor(s) + .1f, Min.Y + (z + .5f) * Step), toBox);
+                    if (at.X < min.X || at.X > max.X || at.Y < min.Y || at.Y > max.Y || at.Z < min.Z || at.Z > max.Z) continue;
+                    if (Steps[s] == 0) continue;
+                    Steps[s] = 0; Targets[s] = 0xFFFFFFFF;
+                    cut++;
+                    // the neighbours' steps landing on it
+                    for (int d = 0; d < 8; d++)
+                    {
+                        int nx = x + Dx[d], nz = z + Dz[d];
+                        if ((uint)nx >= (uint)Width || (uint)nz >= (uint)Length) continue;
+                        int back = Opposite(d);
+                        for (int n = First(nx, nz), ne = End(nx, nz); n < ne; n++)
+                            if (Target(Targets[n], back) == s - First(x, z))
+                            {
+                                Steps[n] &= (ushort)~(3 << (back * 2));
+                                Targets[n] = SetTarget(Targets[n], back, NoTarget);
+                            }
+                    }
+                }
+        return cut;
+    }
+
+    static int Opposite(int d)
+    {
+        for (int k = 0; k < 8; k++) if (Dx[k] == -Dx[d] && Dz[k] == -Dz[d]) return k;
+        return d;
+    }
+
     public bool SameAs(LayeredNavChunk o)
     {
         if (o.X != X || o.Z != Z || o.Width != Width || o.Step != Step || o.SpanCount != SpanCount || o.ReachCm != ReachCm || o.DropCm != DropCm) return false;

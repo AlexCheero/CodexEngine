@@ -329,6 +329,8 @@ public sealed class ChunkedLayeredNav : IPathfinder
     }
 
     public ref readonly NavLink Link(int id) => ref links[id];
+    /// <summary>Whether a link is there and enabled (routes may take it); a disabled or removed one is not.</summary>
+    public bool LinkEnabled(int id) => (uint)id < (uint)Volatile.Read(ref linkHigh) && linkState[id] == Enabled;
     /// <summary>Whether both ends of a link stand on loaded spans.</summary>
     public bool LinkResolved(int id) => (uint)id < (uint)linkHigh && linkState[id] != Free && ends[2 * id] != NavKey.None && ends[2 * id + 1] != NavKey.None;
 
@@ -506,17 +508,93 @@ public sealed class ChunkedLayeredNav : IPathfinder
     /// taking a link, the first corner is the start itself. <paramref name="allowed"/> masks the link kinds (and grid
     /// vaults and drops) the body may take (<see cref="NavLinkKinds"/>).
     /// </summary>
-    public PathStatus FindPath(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> links, out int count, uint allowed = NavLinkKinds.All)
+    public PathStatus FindPath(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> links, out int count, uint allowed = NavLinkKinds.All) =>
+        FindPath(from, to, corners, links, out count, out _, allowed, 0);
+
+    /// <summary>
+    /// <see cref="FindPath(Vector3, Vector3, Span{Vector3}, Span{NavCornerLink}, out int, uint)"/> with a node budget:
+    /// the search (fine legs and the coarse graph together) expands at most <paramref name="budget"/> spans (0: the
+    /// finder's own limits only); past it the route so far comes back as <see cref="PathStatus.Partial"/>, ending at the
+    /// expanded span nearest the goal, to be planned on from there. <paramref name="expanded"/> is what this query expanded
+    /// (for a caller spreading queries over ticks by a node budget). Deterministic: the same budget gives the same route.
+    /// </summary>
+    public PathStatus FindPath(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> links, out int count, out int expanded, uint allowed, int budget)
     {
         var s = scratch.Rent();
         try
         {
-            var status = s.Find(from, to, corners, links, out count, allowed);
+            var status = s.Find(from, to, corners, links, out count, allowed, budget);
+            expanded = s.Expanded;
             Volatile.Write(ref lastExpanded, s.Expanded);
             return status;
         }
         finally { scratch.Return(s); }
     }
+
+    /// <summary>
+    /// A route search spread over calls, for a caller with a budget per frame or tick (a game's queue of NPC routes): start it
+    /// with <see cref="BeginPath"/>, go on with <see cref="ContinuePath"/> a few thousand spans at a time until it says it is
+    /// over, then take the route with <see cref="EndPath"/>. It does the same work in the same order as
+    /// <see cref="FindPath(Vector3, Vector3, Span{Vector3}, Span{NavCornerLink}, out int, uint)"/> and gives the same route,
+    /// whatever the budgets. The navigation changing between two calls (a chunk, patch or link added or removed:
+    /// <see cref="Revision"/>) starts it over from its ends. The caller owns it and reuses it; its scratch is made on its first
+    /// use (allocation-free after). One thread at a time per search; any number of searches at once.
+    /// </summary>
+    public sealed class RouteSearch
+    {
+        internal Search Scratch;
+        internal Vector3 From, To;
+        internal uint Allowed;
+        internal int Revision, Restarts;
+        /// <summary>Whether a search is begun and not yet ended.</summary>
+        public bool Running { get; internal set; }
+        /// <summary>Whether it is over (its route ready for <see cref="EndPath"/>).</summary>
+        public bool Over { get; internal set; }
+        /// <summary>Spans expanded since it was begun (or last started over).</summary>
+        public int Expanded => Scratch?.Expanded ?? 0;
+        /// <summary>Times it started over because the navigation changed.</summary>
+        public int StartedOver => Restarts;
+    }
+
+    /// <summary>Begins a route search from <paramref name="from"/> to <paramref name="to"/> (nothing expanded yet).</summary>
+    public void BeginPath(RouteSearch search, Vector3 from, Vector3 to, uint allowed = NavLinkKinds.All)
+    {
+        search.Scratch ??= new Search(this);
+        search.From = from; search.To = to; search.Allowed = allowed; search.Restarts = 0;
+        search.Revision = Revision;
+        search.Scratch.Begin(from, to, allowed, 0);
+        search.Running = true; search.Over = false;
+    }
+
+    /// <summary>Goes on with a search, expanding about <paramref name="budget"/> spans at most (what it spent is taken off;
+    /// a long route's coarse search is spent at once and may overdraw it). True when it is over.</summary>
+    public bool ContinuePath(RouteSearch search, ref int budget)
+    {
+        if (!search.Running) return true;
+        if (search.Over) return true;
+        if (search.Revision != Revision)
+        {
+            // (the navigation changed under it: its nodes may name spans that are gone)
+            search.Revision = Revision; search.Restarts++;
+            search.Scratch.Begin(search.From, search.To, search.Allowed, 0);
+        }
+        search.Over = search.Scratch.Step(ref budget);
+        Volatile.Write(ref lastExpanded, search.Scratch.Expanded);
+        return search.Over;
+    }
+
+    /// <summary>The route of a search that is over (as <see cref="FindPath(Vector3, Vector3, Span{Vector3}, Span{NavCornerLink}, out int, uint)"/>
+    /// gives it); the search may be begun again.</summary>
+    public PathStatus EndPath(RouteSearch search, Span<Vector3> corners, Span<NavCornerLink> links, out int count)
+    {
+        count = 0;
+        if (!search.Running || !search.Over) return PathStatus.None;
+        search.Running = false;
+        return search.Scratch.End(corners, links, out count);
+    }
+
+    /// <summary>Drops a search not yet ended.</summary>
+    public void CancelPath(RouteSearch search) { search.Running = false; search.Over = false; }
 
     public bool Walkable(Vector3 from, Vector3 to)
     {
@@ -626,7 +704,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
         public int PatchId, X, Z, Span;
     }
 
-    sealed class Search
+    internal sealed class Search
     {
         const ulong VirtualStart = NavKey.None - 1, VirtualGoal = NavKey.None - 2;
         readonly ChunkedLayeredNav nav;
@@ -644,6 +722,9 @@ public sealed class ChunkedLayeredNav : IPathfinder
         float goalX, goalZ;
         ulong goalKey;
         uint allowed;
+        // the query's node budget (int.MaxValue: none) and whether it ran out
+        int limit = int.MaxValue;
+        bool exhausted;
         public int Expanded;
 
         public Search(ChunkedLayeredNav nav) { this.nav = nav; }
@@ -742,45 +823,180 @@ public sealed class ChunkedLayeredNav : IPathfinder
             return MathF.Abs(ax - bx) / nav.Step < span && MathF.Abs(az - bz) / nav.Step < span;
         }
 
-        public PathStatus Find(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> markers, out int count, uint allowedKinds)
+        /// <summary>A fine search's budget: the finder's per-leg limit, cut to what is left of the query's.</summary>
+        int Leg() => Math.Max(0, Math.Min(nav.MaxExpanded, limit - Expanded));
+
+        public PathStatus Find(Vector3 from, Vector3 to, Span<Vector3> corners, Span<NavCornerLink> markers, out int count, uint allowedKinds, int budget = 0)
+        {
+            Begin(from, to, allowedKinds, budget);
+            int steps = int.MaxValue;
+            while (!Step(ref steps)) steps = int.MaxValue;
+            return End(corners, markers, out count);
+        }
+
+        // ---- the search as steps (FindPath at once, or RouteSearch over calls): the same work in the same order
+
+        const byte Done = 0, Window = 1, LongStart = 2, AnchorLeg = 3, NextLeg = 4, LegRun = 5, FallbackRun = 6;
+        // the query: kind (no goal span, fits one window, long), its phase, its ends, whether reached
+        const byte NoGoal = 0, OneWindow = 1, LongWay = 2;
+        byte kind, phase;
+        bool reachedGoal, none;
+        ulong qStart, qGoal;
+        Vector3 qFrom, qTo;
+        // a long route's legs: where the last ended, the waypoint it goes to, spans spent on legs
+        ulong legCurrent, legTarget;
+        int legNext, legTo, legSpent, legBefore;
+        // a fine search in progress: its best node so far and heuristic, spans expanded, budget, whether it reached its goal
+        int fBest, fBestH, fExpanded, fBudget;
+        bool fReached;
+
+        /// <summary>Starts a query: the ends located, the first phase set up (nothing expanded yet).</summary>
+        public void Begin(Vector3 from, Vector3 to, uint allowedKinds, int budget)
         {
             Forget();
-            count = 0; Expanded = 0; routeCount = 0; allowed = allowedKinds;
-            ulong start = Locate(from, nav.SnapCells);
-            if (start == NavKey.None) return PathStatus.None;
-            ulong goal = Locate(to, nav.SnapCells);
-            bool reached;
-            if (goal == NavKey.None)
+            Expanded = 0; routeCount = 0; waypointCount = 0; allowed = allowedKinds;
+            limit = budget > 0 ? budget : int.MaxValue; exhausted = false; reachedGoal = false; none = false;
+            qFrom = from; qTo = to;
+            qStart = Locate(from, nav.SnapCells);
+            if (qStart == NavKey.None) { none = true; phase = Done; return; }
+            qGoal = Locate(to, nav.SnapCells);
+            if (qGoal == NavKey.None)
             {
                 // no span there: walk toward it as far as the window goes
-                Box(start, start);
+                kind = NoGoal;
+                Box(qStart, qStart);
                 int gx = Col(to.X, nav.Origin.X), gz = Col(to.Z, nav.Origin.Y);
                 boxX0 = Math.Min(boxX0, gx); boxX1 = Math.Max(boxX1, gx); boxZ0 = Math.Min(boxZ0, gz); boxZ1 = Math.Max(boxZ1, gz);
-                ClampBox(start);
-                Fine(start, NavKey.None, to.X, to.Z, nav.MaxExpanded);
-                reached = false;
+                ClampBox(qStart);
+                FineBegin(qStart, NavKey.None, to.X, to.Z, Leg());
+                phase = Window;
             }
-            else if (Fits(start, goal))
+            else if (Fits(qStart, qGoal))
             {
-                Box(start, goal);
-                Position(goal, out float gx, out float gz);
-                reached = Fine(start, goal, gx, gz, nav.MaxExpanded);
-                if (!reached && Long(start, goal)) reached = true;
+                kind = OneWindow;
+                Box(qStart, qGoal);
+                Position(qGoal, out float gx, out float gz);
+                FineBegin(qStart, qGoal, gx, gz, Leg());
+                phase = Window;
             }
-            else
+            else { kind = LongWay; phase = LongStart; }
+        }
+
+        /// <summary>Goes on with the query, expanding at most about <paramref name="steps"/> spans (taken off it; a coarse
+        /// search is one step and may overdraw it); true when the query is over.</summary>
+        public bool Step(ref int steps)
+        {
+            Forget();
+            while (true)
             {
-                reached = Long(start, goal);
-                if (!reached && routeCount == 0)
+                switch (phase)
                 {
-                    // no coarse route: as far toward the goal as the window goes
-                    Box(start, goal);
-                    Position(goal, out float gx, out float gz);
-                    Fine(start, goal, gx, gz, nav.MaxExpanded);
+                    case Done: return true;
+                    case Window:
+                    {
+                        if (!FineRun(ref steps)) return false;
+                        bool reached = fReached;
+                        FineEnd();
+                        if (kind == NoGoal) { phase = Done; break; }
+                        if (reached) { reachedGoal = true; phase = Done; break; }
+                        // (out of budget: the route so far, not a long search over it again)
+                        phase = exhausted ? Done : LongStart;
+                        break;
+                    }
+                    case LongStart:
+                    {
+                        if (steps <= 0) return false;
+                        // A long route: the coarse graph's waypoints, then the fine search leg by leg. Replaces the route.
+                        ulong s0 = qStart, g0 = qGoal;
+                        if (NavKey.IsPatch(s0)) s0 = nav.Patch(NavKey.PatchId(s0))?.Anchor ?? NavKey.None;
+                        if (NavKey.IsPatch(g0)) g0 = nav.Patch(NavKey.PatchId(g0))?.Anchor ?? NavKey.None;
+                        int before = Expanded;
+                        if (s0 == NavKey.None || g0 == NavKey.None || !Coarse(s0, g0)) { LongFailed(); break; }
+                        steps -= Expanded - before;
+                        // waypoints: the anchors and the goal itself
+                        if (g0 != qGoal) AddWaypoint(qGoal);
+                        routeCount = 0;
+                        legCurrent = qStart; legNext = 0; legSpent = 0;
+                        if (s0 != qStart)
+                        {
+                            Box(qStart, s0);
+                            Position(s0, out float ax, out float az);
+                            FineBegin(qStart, s0, ax, az, Leg());
+                            legTarget = s0;
+                            phase = AnchorLeg;
+                        }
+                        else phase = NextLeg;
+                        break;
+                    }
+                    case AnchorLeg:
+                    {
+                        if (!FineRun(ref steps)) return false;
+                        bool ok = fReached;
+                        FineEnd();
+                        if (!ok) { LongFailed(); break; }
+                        legCurrent = legTarget;
+                        phase = NextLeg;
+                        break;
+                    }
+                    case NextLeg:
+                    {
+                        if (legNext >= waypointCount) { reachedGoal = true; phase = Done; break; }
+                        if (steps <= 0) return false;
+                        int j = legNext;
+                        while (j + 1 < waypointCount && Fits(legCurrent, waypoints[j + 1])) j++;
+                        legTarget = waypoints[j]; legTo = j;
+                        Box(legCurrent, legTarget);
+                        Position(legTarget, out float tx, out float tz);
+                        legBefore = Expanded;
+                        FineBegin(legCurrent, legTarget, tx, tz, Leg());
+                        phase = LegRun;
+                        break;
+                    }
+                    case LegRun:
+                    {
+                        if (!FineRun(ref steps)) return false;
+                        bool ok = fReached;
+                        FineEnd();
+                        legSpent += Expanded - legBefore;
+                        if (!ok) { LongFailed(); break; }
+                        legCurrent = legTarget; legNext = legTo + 1;
+                        if (legSpent > nav.MaxRouteExpanded && legNext < waypointCount) { LongFailed(); break; }
+                        phase = NextLeg;
+                        break;
+                    }
+                    case FallbackRun:
+                    {
+                        if (!FineRun(ref steps)) return false;
+                        FineEnd();
+                        phase = Done;
+                        break;
+                    }
                 }
             }
-            if (routeCount == 0) return PathStatus.None;
-            var status = reached ? PathStatus.Complete : PathStatus.Partial;
-            Emit(from, to, reached, corners, markers, ref count);
+        }
+
+        /// <summary>A long route that did not get there: one that fits a window keeps what it has; a long one with nothing
+        /// routed goes as far toward the goal as the window goes.</summary>
+        void LongFailed()
+        {
+            if (kind == LongWay && routeCount == 0)
+            {
+                Box(qStart, qGoal);
+                Position(qGoal, out float gx, out float gz);
+                FineBegin(qStart, qGoal, gx, gz, Leg());
+                phase = FallbackRun;
+                return;
+            }
+            phase = Done;
+        }
+
+        /// <summary>The query's route as corners and markers (call once <see cref="Step"/> says it is over).</summary>
+        public PathStatus End(Span<Vector3> corners, Span<NavCornerLink> markers, out int count)
+        {
+            count = 0;
+            if (none || routeCount == 0) return PathStatus.None;
+            var status = reachedGoal ? PathStatus.Complete : PathStatus.Partial;
+            Emit(qFrom, qTo, reachedGoal, corners, markers, ref count);
             return status;
         }
 
@@ -790,42 +1006,6 @@ public sealed class ChunkedLayeredNav : IPathfinder
             int sx = Col(ax, nav.Origin.X), sz = Col(az, nav.Origin.Y), max = Math.Max(16, nav.MaxWindow);
             boxX0 = Math.Max(boxX0, sx - max / 2); boxX1 = Math.Min(boxX1, sx + max / 2);
             boxZ0 = Math.Max(boxZ0, sz - max / 2); boxZ1 = Math.Min(boxZ1, sz + max / 2);
-        }
-
-        /// <summary>A long route: the coarse graph's waypoints, then the fine search leg by leg. Replaces the route.</summary>
-        bool Long(ulong start, ulong goal)
-        {
-            ulong s = start, g = goal;
-            if (NavKey.IsPatch(s)) s = nav.Patch(NavKey.PatchId(s))?.Anchor ?? NavKey.None;
-            if (NavKey.IsPatch(g)) g = nav.Patch(NavKey.PatchId(g))?.Anchor ?? NavKey.None;
-            if (s == NavKey.None || g == NavKey.None || !Coarse(s, g)) return false;
-            // waypoints: the anchors and the goal itself
-            if (g != goal) AddWaypoint(goal);
-            routeCount = 0;
-            ulong current = start;
-            int i = 0, spent = 0;
-            if (s != start)
-            {
-                Box(start, s);
-                Position(s, out float ax, out float az);
-                if (!Fine(start, s, ax, az, nav.MaxExpanded)) return false;
-                current = s;
-            }
-            while (i < waypointCount)
-            {
-                int j = i;
-                while (j + 1 < waypointCount && Fits(current, waypoints[j + 1])) j++;
-                ulong target = waypoints[j];
-                Box(current, target);
-                Position(target, out float tx, out float tz);
-                int before = Expanded;
-                bool ok = Fine(current, target, tx, tz, nav.MaxExpanded);
-                spent += Expanded - before;
-                if (!ok) return false;
-                current = target; i = j + 1;
-                if (spent > nav.MaxRouteExpanded && i < waypointCount) return false;
-            }
-            return true;
         }
 
         void AddWaypoint(ulong key)
@@ -856,7 +1036,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
                 set.Closed[slot] = 1;
                 ulong key = set.Key[slot];
                 if (key == VirtualGoal) { found = slot; break; }
-                if (++expanded > nav.MaxCoarseExpanded) break;
+                if (++expanded > nav.MaxCoarseExpanded || Expanded + expanded > limit) { exhausted |= Expanded + expanded > limit; break; }
                 if (key == VirtualStart)
                 {
                     for (int i = 0; i < sChunk.CoarseKeys.Length; i++)
@@ -947,9 +1127,10 @@ public sealed class ChunkedLayeredNav : IPathfinder
             set.Push(s, ng + NavCosts.Estimate(gx - x, gz - z, nav.Step));
         }
 
-        /// <summary>A* from <paramref name="start"/> toward <paramref name="goal"/> (or, with none, toward the point) within the
-        /// box; appends the route (to the goal, or to the expanded node nearest it) and says whether it reached the goal.</summary>
-        bool Fine(ulong start, ulong goal, float gx, float gz, int budget)
+        /// <summary>Sets up A* from <paramref name="start"/> toward <paramref name="goal"/> (or, with none, toward the point)
+        /// within the box, expanding at most <paramref name="budget"/> spans (<see cref="FineRun"/>, then <see cref="FineEnd"/>
+        /// appends the route: to the goal, or to the expanded node nearest it).</summary>
+        void FineBegin(ulong start, ulong goal, float gx, float gz, int budget)
         {
             var set = fine;
             set.Begin();
@@ -957,24 +1138,40 @@ public sealed class ChunkedLayeredNav : IPathfinder
             int root = set.Get(start, out _);
             set.G[root] = 0; set.Parent[root] = -1; set.Link[root] = -1; set.Via[root] = 0;
             Position(start, out float sx, out float sz);
-            int bestH = NavCosts.Estimate(gx - sx, gz - sz, nav.Step), best = root;
-            set.Push(root, bestH);
-            bool reached = false;
-            int expanded = 0;
-            while (set.Pop(out int slot))
+            fBestH = NavCosts.Estimate(gx - sx, gz - sz, nav.Step); fBest = root;
+            set.Push(root, fBestH);
+            fReached = false; fExpanded = 0; fBudget = budget;
+        }
+
+        /// <summary>Expands up to <paramref name="steps"/> spans of the fine search (taken off it); true when it is over (the
+        /// goal reached, the budget spent or nothing left to expand).</summary>
+        bool FineRun(ref int steps)
+        {
+            var set = fine;
+            while (true)
             {
+                if (steps <= 0) return false;
+                if (!set.Pop(out int slot)) return true;
                 if (set.Closed[slot] != 0) continue;
                 set.Closed[slot] = 1;
                 ulong key = set.Key[slot];
-                if (key == goal) { best = slot; reached = true; break; }
-                if (++expanded > budget) break;
+                if (key == goalKey) { fBest = slot; fReached = true; return true; }
+                if (++fExpanded > fBudget) { exhausted |= Expanded + fExpanded > limit - 1; return true; }
+                steps--;
                 Position(key, out float x, out float z);
-                int h = NavCosts.Estimate(gx - x, gz - z, nav.Step);
-                if (h < bestH || h == bestH && set.G[slot] < set.G[best]) { bestH = h; best = slot; }
+                int h = NavCosts.Estimate(goalX - x, goalZ - z, nav.Step);
+                if (h < fBestH || h == fBestH && set.G[slot] < set.G[fBest]) { fBestH = h; fBest = slot; }
                 Expand(slot, key);
             }
-            Expanded += expanded;
-            // the route, appended (a leg after the first starts where the last ended)
+        }
+
+        /// <summary>Appends the fine search's route (a leg after the first starts where the last ended).</summary>
+        void FineEnd()
+        {
+            var set = fine;
+            // (the original counted the span that broke the budget too)
+            Expanded += Math.Min(fExpanded, fBudget + 1);
+            int best = fBest;
             int n = 0;
             for (int at = best; at >= 0; at = set.Parent[at]) n++;
             int skip = routeCount > 0 ? 1 : 0;
@@ -990,7 +1187,6 @@ public sealed class ChunkedLayeredNav : IPathfinder
                 routeKey[k] = set.Key[at]; routeLink[k] = set.Link[at]; routeVia[k] = set.Via[at];
             }
             routeCount = end;
-            return reached;
         }
 
         void Expand(int slot, ulong key)

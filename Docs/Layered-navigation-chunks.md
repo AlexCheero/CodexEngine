@@ -60,6 +60,21 @@ PathStatus s = nav.FindPath(from, to, corners, links, out int count, NavLinkKind
   next (`Link` id, `Kind`, `Payload`), a grid vault (`Jump`) or drop (`Drop`, both with `Link` -1), or `None`. Where the
   route starts by taking a link, the first corner is the start itself. `allowed` masks link kinds, vaults and drops.
 - It is also an `IPathfinder` (corners only), so `GridPathfinder` callers switch by changing the service.
+- A node budget: `FindPath(from, to, corners, links, out count, out expanded, allowed, budget)` stops after `budget`
+  spans in all (0: none but the limits above) with a `Partial` route to the expanded span nearest the goal; `expanded`
+  is the spans it took.
+- A search spread over calls (a per-tick route queue): `var search = new ChunkedLayeredNav.RouteSearch();`
+  `nav.BeginPath(search, from, to, allowed)`, then each tick `nav.ContinuePath(search, ref budget)` (expands at most
+  `budget` spans, lowers it by what it took; true once the search is over), then `nav.EndPath(search, corners, links,
+  out count)` for the result, the same corners and links as one `FindPath` call; `CancelPath(search)` drops a search
+  half done. A search whose navigation changed between calls (`Revision`: a chunk, patch or link added, removed or
+  switched) starts over by itself (counted in `StartedOver`). `Running`, `Over`, `Expanded` say where it
+  is. One `RouteSearch` holds its scratch from the pool until it ends; it allocates nothing once warm.
+- `LayeredNavChunk.Cut(toWorld, min, max)` takes the spans in a box (a frame and its local bounds) off the walk before the
+  chunk is added: an opening the bake saw open that is shut in play (a door). Spans whose column centre, a little over
+  the floor, lies in the box lose their steps, and the chunk's spans stepping onto them lose those steps (steps in from
+  a neighbouring chunk stay: a dead end). The coarse graph stays as baked. Allocation-free; returns the spans cut.
+- `LinkEnabled(id)`: whether a link is there and on (a route waiting on a building's summary link replans once it goes off).
 - The search: A* over spans in a window round the start and the goal (`MaxWindow`, `Margin`) with a budget
   (`MaxExpanded`); past either the result is `Partial`, ending at the expanded span nearest the goal. A goal beyond the
   window, or not reached within it, is planned on the coarse graph first (`MaxCoarseExpanded`), then walked leg by leg
