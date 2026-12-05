@@ -230,6 +230,41 @@ public sealed partial class LayeredNavigation
             if(key>=0 && margin>0)target=Rejoin(from,Bend(node,profile),target,bodyRadius,margin);
         }
         bool swept=true;
+        if(key<0 && bodyRadius>=0)
+        {
+            // Nothing down the descent sweeps clear, not even the next node: a body a few units off its node's line grazes the
+            // corner where the descent passes a wall. It walks back onto the line from its node's centre to the next node, ahead
+            // of its foot, rather than back to the centre it has passed (which turned it round on every tick there).
+            int next=Next(node,profile);
+            if(next>=0 && next!=node)
+            {
+                var own=Bend(node,profile);var ahead=Bend(next,profile);
+                var p=Rejoin(from,own,ahead,bodyRadius,0); // the next node itself when the line or the walk is not clear
+                if((p.X!=ahead.X || p.Z!=ahead.Z) && Sweep(from,p,bodyRadius+margin)){key=node*2;target=p;}
+                else if(Sweep(own,ahead,bodyRadius))
+                {
+                    // Too close to the corner for the 45-degree walk with the margin: onto the line a quarter cell, then an
+                    // eighth, ahead of its foot (a target nearer than that yields no step) with the margin, then an eighth
+                    // ahead at the plain radius (steep, so a rounded step keeps its sideways share), then straight across
+                    // onto the foot when that is an eighth of a cell away.
+                    long lx=(long)ahead.X-own.X,lz=(long)ahead.Z-own.Z,len2=lx*lx+lz*lz;
+                    long dot=((long)from.X-own.X)*lx+((long)from.Z-own.Z)*lz;
+                    if(len2>0 && dot>0 && dot<len2)
+                    {
+                        long len=(long)NavMath.Isqrt((ulong)len2),at=dot/len,eighth=Math.Max(1,Grid.Units.Cell/8);
+                        for(int m=margin;m>=0 && key<0;m=m>0?0:-1) // with the margin first (a rounded step keeps its sideways share)
+                            for(long a=m>0?Math.Max(Grid.Units.Cell/4,eighth):eighth;a>=eighth && key<0;a/=2)
+                            {
+                                long along=Math.Min(len,at+a);
+                                var p2=new NavPoint((int)(own.X+lx*along/len),from.Y,(int)(own.Z+lz*along/len));
+                                if(Sweep(from,p2,bodyRadius+m)){key=node*2;target=p2;}
+                            }
+                        var foot=new NavPoint((int)(own.X+lx*dot/len2),from.Y,(int)(own.Z+lz*dot/len2));
+                        if(key<0 && Distance(from,foot)*8>=Grid.Units.Cell && Sweep(from,foot,bodyRadius)){key=node*2;target=foot;}
+                    }
+                }
+            }
+        }
         if(key<0)
         {
             key=node*2;target=Bend(node,profile);

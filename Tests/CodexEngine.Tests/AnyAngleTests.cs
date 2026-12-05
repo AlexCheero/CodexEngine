@@ -476,6 +476,35 @@ static class AnyAngleTests
     }
 
     [Test]
+    public static void LegDoesNotTurnBackAtAGrazedCorner()
+    {
+        // The grazing-corner raster above: one blocked cell [8700, 8800] x [-2100, -2000], the route south down x = 8650.
+        // A body just past its node's centre and a few units off the line grazes the corner on every way down the descent,
+        // the next node included. It used to fall back to its own node's centre behind it (north), turning round on every
+        // tick; it now walks back onto the line ahead of it, so no leg from beside the corner points north.
+        const int w = 40, l = 80;
+        var t = new byte[w * l];
+        t[59 * w + 27] = 1;
+        var r = new NavigationRaster(w, l, Cell, 6000, -8000, t);
+        var goal = new NavPoint(8374, 0, -7151);
+        foreach (int margin in new[] { 0, 2 })
+        {
+            var nav = new LayeredNavigation(GridOf(r, 48)) { LegSweepMargin = margin };
+            nav.Rebuild(goal, 1);
+            int tried = 0, back = 0;
+            for (int x = 8640; x <= 8660; x++)
+                for (int z = -2040; z <= -1950; z++)
+                {
+                    if (!r.DiscClear(x, z, 48)) continue;
+                    tried++;
+                    int key = nav.Leg(new NavPoint(x, 0, z), 0, 48, 300, -1, out var end);
+                    if (key < 0 || end.Z > z) back++;
+                }
+            Check.That(tried > 500 && back == 0, $"margin {margin}: {back} of {tried} starts beside the corner get a leg back north");
+        }
+    }
+
+    [Test]
     public static void ChokeFindsTheDoorAhead()
     {
         // A wall down x 2000..2100 with doors: one cell at z 2000..2100, five cells at z 3000..3500. The goal lies beyond it.
