@@ -173,13 +173,77 @@ public sealed class PhysicsConstraint : IDisposable
     private uint first, second;
     private bool disposed;
 
+    /// <summary>The joint as a swing-twist one (made by CollisionWorld.CreateSwingTwistJoint), else default.</summary>
+    private SwingTwistConstraint swingTwist;
+    private bool isSwingTwist;
+    private bool driven;
+
     internal PhysicsConstraint(CollisionWorld world) => this.world = world;
-    internal PhysicsConstraint Reuse(TwoBodyConstraint joint, uint firstBody, uint secondBody)
+    internal PhysicsConstraint Reuse(TwoBodyConstraint joint, uint firstBody, uint secondBody, bool isSwingTwist = false)
     {
-        Joint = joint; first = firstBody; second = secondBody; disposed = false;
+        Joint = joint; first = firstBody; second = secondBody; disposed = false; driven = false;
+        this.isSwingTwist = isSwingTwist;
+        swingTwist = isSwingTwist ? ((Constraint)joint).AsSwingTwistConstraint() : default;
         return this;
     }
     internal bool Connects(uint id) => id == first || id == second;
+
+    /// <summary>Whether the joint's motors are on (<see cref="Drive"/>).</summary>
+    public bool Driven => driven;
+
+    /// <summary>The spring written into a joint's motor settings (the motor's own is handed out as a copy): one per thread,
+    /// kept for the process.</summary>
+    [ThreadStatic] private static SpringSettings motorSpring;
+    [ThreadStatic] private static bool motorSpringMade;
+
+    /// <summary>
+    /// A swing-twist joint's motors (an active ragdoll's muscles): a spring of <paramref name="frequency"/> Hz with
+    /// <paramref name="damping"/> (1: critical) toward the target orientation (<see cref="DriveTo"/>), its torque at most
+    /// <paramref name="maxTorque"/> N·m about each axis. The spring is the solver's, so it is as stiff for a light forearm
+    /// as for a heavy trunk. A frequency of 0 switches the motors off (the joint only limits again). Wakes both bodies.
+    /// Nothing on another kind of joint.
+    /// </summary>
+    public void Drive(float frequency, float damping, float maxTorque)
+    {
+        if (disposed || !isSwingTwist) return;
+        if (frequency <= 0)
+        {
+            if (!driven) return;
+            swingTwist.SetSwingMotorState(MotorState.Off);
+            swingTwist.SetTwistMotorState(MotorState.Off);
+            driven = false;
+            return;
+        }
+        Set(swingTwist.GetSwingMotorSettings(), frequency, damping, maxTorque);
+        Set(swingTwist.GetTwistMotorSettings(), frequency, damping, maxTorque);
+        if (!driven)
+        {
+            swingTwist.SetSwingMotorState(MotorState.Position);
+            swingTwist.SetTwistMotorState(MotorState.Position);
+            driven = true;
+        }
+        world.Bodies.ActivateBody(first);
+        world.Bodies.ActivateBody(second);
+    }
+
+    static void Set(MotorSettings motor, float frequency, float damping, float maxTorque)
+    {
+        if (!motorSpringMade) { motorSpring = SpringSettings.Create(SpringMode.FrequencyAndDamping, frequency, damping); motorSpringMade = true; }
+        motorSpring.SetFrequency(frequency);
+        motorSpring.SetDamping(damping);
+        motor.SetSpringSettings(motorSpring);
+        motor.SetTorqueLimit(maxTorque);
+    }
+
+    /// <summary>
+    /// The orientation a driven swing-twist joint pulls toward: the second body's rotation relative to the first's
+    /// (R2 = R1 * <paramref name="relative"/>, both world rotations), clamped by the solver to the joint's limits.
+    /// </summary>
+    public void DriveTo(Quaternion relative)
+    {
+        if (disposed || !isSwingTwist) return;
+        swingTwist.SetTargetOrientationBS(CollisionWorld.Native(relative));
+    }
     public void Dispose()
     {
         if (disposed) return;
@@ -361,7 +425,7 @@ public partial class CollisionWorld
         PhysicsConstraint result;
         if (spareJoints.Count > 0) { result = spareJoints[^1]; spareJoints.RemoveAt(spareJoints.Count - 1); }
         else result = new PhysicsConstraint(this);
-        result.Reuse(joint, first.Id, second.Id);
+        result.Reuse(joint, first.Id, second.Id, true);
         system.AddConstraint(joint);
         constraints.Add(result);
         return result;

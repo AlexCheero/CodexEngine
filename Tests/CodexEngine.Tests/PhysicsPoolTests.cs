@@ -1,3 +1,4 @@
+using N = System.Numerics;
 using R = CodexEngine.Runtime;
 
 namespace CodexEngine.Tests;
@@ -61,5 +62,36 @@ static class PhysicsPoolTests
         // The reused group collides every pair again: the two overlapping balls, no longer jointed, push apart.
         for (int i = 0; i < 30; i++) world.Step(1 / 60f);
         Check.That(c.Collider.transform.position.x < -.01f || d.Collider.transform.position.x > .81f, "a reused group's pairs collide again");
+    }
+
+    /// <summary>A driven swing-twist joint turns its second body to the target relative to the first (against gravity);
+    /// switched off it only limits again, and a joint made from a reused object starts undriven.</summary>
+    [Test]
+    public static void SwingTwistMotorsReachTheirTarget()
+    {
+        using var world = new R.CollisionWorld(new R.CollisionLayerPair(1, 1));
+        var group = world.CreateBodyCollisionGroup(2);
+        group.DisablePair(0, 1);
+        var a = Ball(world, 0, group, 0);
+        var b = Ball(world, .8f, group, 1);
+        a.SetKinematic(true);
+        var joint = world.CreateSwingTwistJoint(a, b, new R.Vector3(.4f, 5, 0), new R.Vector3(1, 0, 0), new R.Vector3(0, 1, 0), -60, 60, 60, 60);
+        Check.That(!joint.Driven, "a new joint is not driven");
+        var target = N.Quaternion.CreateFromAxisAngle(N.Vector3.UnitY, MathF.PI / 4);
+        joint.Drive(8, 1, 1000);
+        joint.DriveTo(R.Quaternion.FromNumerics(target));
+        for (int i = 0; i < 120; i++) world.Step(1 / 60f);
+        var turned = b.Collider.transform.rotation;
+        float angle = 2 * MathF.Acos(Math.Clamp(MathF.Abs(N.Quaternion.Dot(new N.Quaternion(turned.x, turned.y, turned.z, turned.w), target)), 0, 1));
+        Check.That(joint.Driven, "the joint is driven");
+        Check.Near(angle * 180 / MathF.PI, 0, 4, "the driven body reaches the target orientation (degrees off)");
+        joint.Drive(0, 1, 0);
+        Check.That(!joint.Driven, "a frequency of 0 switches the motors off");
+        joint.Dispose();
+        b.Dispose();
+        world.Step(1 / 60f);
+        var c = Ball(world, .8f, group, 1);
+        var again = world.CreateSwingTwistJoint(a, c, new R.Vector3(.4f, 5, 0), new R.Vector3(1, 0, 0), new R.Vector3(0, 1, 0), -60, 60, 60, 60);
+        Check.That(again == joint && !again.Driven, "the reused joint object starts undriven");
     }
 }
