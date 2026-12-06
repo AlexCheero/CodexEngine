@@ -128,6 +128,16 @@ public partial class GraphicalUiElement : IRenderableIpso, IVisible, INotifyProp
     public static float GlobalFontScale = 1;
 
     private DirtyState? currentDirtyState;
+    // The record a cleared dirty state leaves, reused by the next MakeDirty: hiding an element and showing it again
+    // (a HUD line, a panel's rows) otherwise makes a new one each time (GTA-Like, ORIGIN.md).
+    private DirtyState? spareDirtyState;
+
+    private void DropDirtyState()
+    {
+        if (currentDirtyState == null) return;
+        spareDirtyState = currentDirtyState;
+        currentDirtyState = null;
+    }
     private ParentUpdateType EffectiveDirtyStateParentUpdateType
     {
         get

@@ -266,7 +266,7 @@ public partial class GraphicalUiElement
             // Only a layout that does everything that was skipped while this was suspended or hidden clears the
             // record. A shallower or narrower one (a parent measuring this element, or the Visible setter) leaves
             // the rest recorded, such as the children of a stack that was asked to lay them out while hidden (#6307).
-            currentDirtyState = null;
+            DropDirtyState();
         }
 
 

@@ -48,7 +48,10 @@ public partial class GraphicalUiElement
         RecordGlobalDeferral();
         if (currentDirtyState == null)
         {
-            currentDirtyState = new DirtyState();
+            currentDirtyState = spareDirtyState ?? new DirtyState();
+            spareDirtyState = null;
+            currentDirtyState.ParentUpdateType = default;
+            currentDirtyState.ChildrenUpdateDepth = 0;
 
             currentDirtyState.XOrY = xOrY;
         }
@@ -106,7 +109,7 @@ public partial class GraphicalUiElement
     /// </summary>
     public void ClearDirtyLayoutState()
     {
-        currentDirtyState = null;
+        DropDirtyState();
         isFontDirty = false;
         resumeDescendantsOnResume = false;
     }
