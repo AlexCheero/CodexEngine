@@ -11,7 +11,9 @@ thread: GPU uploads, adding bodies; returns a cost), `Deactivate` and `Discard` 
 wanted). Call `Update(focus, velocity)` or `Update(ReadOnlySpan<StreamingFocus>)` once a frame or tick: it queues missing
 cells nearest first (counting from the focus and from where its velocity takes it in `Lookahead` seconds; finer levels
 first at equal distance), activates finished cells within `ActivationBudget`, deactivates cells past their unload radius
-and cancels loads no longer wanted. `Active` lists the active cells, `IsReady(position)` tells whether the finest cell under a
+and cancels loads no longer wanted. A focus with a `Reach` (`new StreamingFocus(p, v) { Reach = 200 }`) wants only that
+much round it (each level's load radius cut to it, the unload radius in proportion): a secondary point of interest, such as
+where a player looks through a scope. `Active` lists the active cells, `IsReady(position)` tells whether the finest cell under a
 point is in (hold a body still until it is), `Preload` blocks for a loading screen, `Stats` counts what is loading.
 
 Hierarchical levels of detail: with a coarse level whose cells are whole multiples (up to 8) of the next finer level's,

@@ -60,7 +60,17 @@ public sealed class StreamingSettings
 }
 
 /// <summary>A point the world streams around: a player, or a server's view of one. Velocity is per second.</summary>
-public readonly record struct StreamingFocus(Vector3 Position, Vector3 Velocity);
+public readonly record struct StreamingFocus(Vector3 Position, Vector3 Velocity)
+{
+    /// <summary>A smaller ring for this focus (metres): each level's load radius is cut to it, its unload radius in the
+    /// same proportion. 0 (the default) keeps the levels' own radii. For a secondary point of interest, such as where a
+    /// player looks through a scope, that needs only a little of the world round it.</summary>
+    public float Reach { get; init; }
+
+    /// <summary>The load and unload radii of <paramref name="ring"/> for this focus.</summary>
+    public (float Load, float Unload) Radii(in StreamingLevel ring) =>
+        Reach > 0 && Reach < ring.LoadRadius ? (Reach, Reach * ring.UnloadRadius / ring.LoadRadius) : (ring.LoadRadius, ring.UnloadRadius);
+}
 
 /// <summary>Counters for an overlay or a log line.</summary>
 public readonly record struct StreamingStats(int Active, int Loaded, int Loading, int Queued, int Failed,
@@ -225,7 +235,8 @@ public sealed class WorldStreamer<T> : IDisposable
         for (int level = 0; level < settings.Levels.Length; level++)
         {
             var ring = settings.Levels[level];
-            float reach = ring.UnloadRadius;
+            var (load, unload) = f.Radii(in ring);
+            float reach = unload;
             var lo = CellAt(Vector3.Min(focus, ahead) - new Vector3(reach), level);
             var hi = CellAt(Vector3.Max(focus, ahead) + new Vector3(reach), level);
             for (int z = lo.Z; z <= hi.Z; z++)
@@ -236,7 +247,7 @@ public sealed class WorldStreamer<T> : IDisposable
                     float far = FarDistance(key, focus);
                     bool exists = cells.TryGetValue(key, out var cell);
                     // A cell already in stays until it passes the unload radius; a new one needs the load radius.
-                    float limit = exists ? ring.UnloadRadius : ring.LoadRadius;
+                    float limit = exists ? unload : load;
                     // Within the inner radius a finer level covers the whole cell, so this level can go.
                     bool covered = ring.InnerRadius > 0 && far < (exists ? ring.InnerRadius * .8f : ring.InnerRadius);
                     if (d > limit || covered) continue;

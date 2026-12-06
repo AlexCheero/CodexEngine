@@ -52,3 +52,16 @@ stalls; between plans, steer at the next corner and skip it once `Walkable` says
 - `Utility.Noise(seed, counter)`: deterministic noise in [-1, 1), so agents of one kind do not decide in step.
 
 A worked user: GTA-Like's `NpcBrainSystem.Combat.cs` (ten fight tactics, facts `GunReady`, `Sight`, `Hidden`).
+
+## GOAP (`Runtime/AI/Goap.cs`, namespace `CodexEngine.AI`)
+
+- `GoapAction`: an unmanaged action over fact bits (`ulong`): `Requires`, `Forbids`, `Adds`, `Removes`, `Cost` (at least 1).
+  Fill a table of them (an array kept and reused) with the costs of the moment before each plan.
+- `GoapPlanner(maxNodes)`: `Plan(actions, state, want, unwanted, plan, out length, out cost)` is A* over fact sets, forwards
+  from `state`, estimate half the unsatisfied bits. It writes the first steps into `plan` (as many as fit), returns false
+  when the goal cannot be reached within `maxNodes`; a goal already met is a plan of length 0. Allocation-free after
+  construction, deterministic (ties to the older node); one planner per thread. `LastNodes`, `LastExpanded` for checks.
+- Ported from FpsDeathmatch's bot planner (`Brains/GoapBrain.cs`, which keeps its own copy with delegates and lists).
+- Plan at a low rate (a squad's plan every 0.5-1 s), and let the plan bias a utility AI rather than replace it:
+  GTA-Like's `NpcBrainSystem.Squad.cs` plans for a squad of fighters (suppress, flank, surround, grenade, bound, search,
+  assault, retreat) and hands each member a role that weights its own utility scores.
