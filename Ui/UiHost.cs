@@ -255,17 +255,46 @@ public sealed class UiHost : IDisposable
         Service.Uninitialize();
     }
 
-    /// <summary>Gum's cursor, made to see no buttons and no wheel while the UI's input is off.</summary>
+    /// <summary>
+    /// Gum's cursor, made to see no buttons and no wheel while the UI's input is off. A button already held when the input
+    /// comes on reads as up until it is let go: the press belonged to the game (a click that opened a menu), so it is not a
+    /// push, and its release no click, on the UI that just came up.
+    /// </summary>
     sealed class DeafCursor : Cursor
     {
-        public bool Deaf;
+        bool deaf;
+        bool heldLeft, heldRight, heldMiddle;
         public MouseState? Synthetic;
         int x, y;
         public DeafCursor(GameWindow window) : base(window) { }
+
+        public bool Deaf
+        {
+            get => deaf;
+            set
+            {
+                if (value == deaf) return;
+                deaf = value;
+                if (deaf) return;
+                var now = Synthetic ?? base.GetMouseState();
+                heldLeft = now.LeftButton == ButtonState.Pressed;
+                heldRight = now.RightButton == ButtonState.Pressed;
+                heldMiddle = now.MiddleButton == ButtonState.Pressed;
+            }
+        }
+
         protected override MouseState GetMouseState()
         {
-            if (!Deaf) { var state = Synthetic ?? base.GetMouseState(); x = state.X; y = state.Y; return state; }
-            return new MouseState(x, y, 0, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released);
+            if (deaf) return new MouseState(x, y, 0, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released);
+            var state = Synthetic ?? base.GetMouseState();
+            x = state.X; y = state.Y;
+            if (!(heldLeft | heldRight | heldMiddle)) return state;
+            heldLeft &= state.LeftButton == ButtonState.Pressed;
+            heldRight &= state.RightButton == ButtonState.Pressed;
+            heldMiddle &= state.MiddleButton == ButtonState.Pressed;
+            return new MouseState(state.X, state.Y, state.ScrollWheelValue,
+                heldLeft ? ButtonState.Released : state.LeftButton, heldMiddle ? ButtonState.Released : state.MiddleButton,
+                heldRight ? ButtonState.Released : state.RightButton, state.XButton1, state.XButton2);
         }
     }
 
@@ -283,10 +312,55 @@ public sealed class UiHost : IDisposable
         }
     }
 
-    sealed class DeafKeys : KeyboardStateProcessor
+    /// <summary>
+    /// The keys Gum sees: none while deaf; once the input comes on, a key already held then (the one that opened the screen:
+    /// Enter on a menu line, Esc) is neither down nor pushed until it is let go, or it would press the focused button at once.
+    /// </summary>
+    public sealed class DeafKeys : KeyboardStateProcessor
     {
-        public bool Deaf;
+        bool deaf;
         public KeyboardState? Synthetic;
-        protected override KeyboardState GetKeyboardState() => Deaf ? default : Synthetic ?? XnaKeyboard.GetState();
+        /// <summary>Per key: 0 live, 1 held since the input came on, 2 let go this frame.</summary>
+        readonly byte[] stale = new byte[256];
+        bool anyStale;
+
+        public bool Deaf
+        {
+            get => deaf;
+            set
+            {
+                if (value == deaf) return;
+                deaf = value;
+                anyStale = false;
+                Array.Clear(stale);
+                if (deaf) return;
+                var now = Read();
+                for (int k = 0; k < stale.Length; k++)
+                    if (now.IsKeyDown((Keys)k)) { stale[k] = 1; anyStale = true; }
+            }
+        }
+
+        KeyboardState Read() => Synthetic ?? XnaKeyboard.GetState();
+
+        protected override KeyboardState GetKeyboardState() => deaf ? default : Read();
+
+        public override void Update()
+        {
+            base.Update();
+            if (!anyStale) return;
+            // (a stale key stays masked the frame it reads up, so its release is not reported either; free the frame after)
+            anyStale = false;
+            for (int k = 0; k < stale.Length; k++)
+            {
+                if (stale[k] == 2) stale[k] = 0;
+                else if (stale[k] == 1 && !base.IsKeyDown((Keys)k)) stale[k] = 2;
+                anyStale |= stale[k] != 0;
+            }
+        }
+
+        bool Stale(Keys key) => anyStale && (uint)key < (uint)stale.Length && stale[(int)key] != 0;
+        public override bool IsKeyDown(Keys key) => !Stale(key) && base.IsKeyDown(key);
+        public override bool KeyPushed(Keys key) => !Stale(key) && base.KeyPushed(key);
+        public override bool KeyReleased(Keys key) => !Stale(key) && base.KeyReleased(key);
     }
 }
