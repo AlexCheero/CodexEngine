@@ -61,9 +61,7 @@ public static class TexturePreparation
         string cached = null;
         if (cacheDirectory != null && use == TextureUse.Colour)
         {
-            var info = new FileInfo(path);
-            cached = Path.Combine(cacheDirectory,
-                $"{info.Name.Replace('.', '-')}-{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}-{Version}.btex");
+            cached = CachePath(path, cacheDirectory);
             if (File.Exists(cached))
             {
                 // A file another process is still writing, or one cut short, is simply prepared again.
@@ -80,6 +78,65 @@ public static class TexturePreparation
             try { Write(cached, texture); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
+        return texture;
+    }
+
+    /// <summary>
+    /// <see cref="Prepare"/> and <see cref="PreparedTexture.Create"/> in one step, for the thread that owns the device: a compressed
+    /// image found in <paramref name="cacheDirectory"/> is uploaded level by level from scratch rented from the shared array pool, and
+    /// the levels larger than <paramref name="maxSize"/> are skipped unread, so loading a texture mid-game leaves no level arrays for
+    /// the collector. Otherwise it is prepared and created as before (and written to the cache).
+    /// </summary>
+    public static Texture2D Load(GraphicsDevice gpu, string path, TextureUse use, string cacheDirectory, int maxSize = int.MaxValue)
+    {
+        if (cacheDirectory != null && use == TextureUse.Colour)
+        {
+            string cached = CachePath(path, cacheDirectory);
+            if (File.Exists(cached))
+            {
+                try { return Upload(gpu, cached, maxSize); }
+                catch (Exception e) when (e is IOException or InvalidDataException) { }
+            }
+        }
+        return Prepare(path, use, cacheDirectory).Create(gpu, maxSize);
+    }
+
+    static string CachePath(string path, string cacheDirectory)
+    {
+        var info = new FileInfo(path);
+        return Path.Combine(cacheDirectory, $"{info.Name.Replace('.', '-')}-{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}-{Version}.btex");
+    }
+
+    // Read and Create of a cached .btex without the level arrays: the same levels uploaded, through pooled scratch.
+    static Texture2D Upload(GraphicsDevice gpu, string path, int maxSize)
+    {
+        // No stream buffer: each level is read whole, straight into the scratch.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
+        using var r = new BinaryReader(stream);
+        int width = r.ReadInt32(), height = r.ReadInt32();
+        if (r.ReadInt32() != 7) throw new InvalidDataException("Not a BC7 texture: " + path);
+        int count = r.ReadInt32();
+        if (count != BitOperations.Log2((uint)Math.Max(width, height)) + 1) throw new InvalidDataException("Incomplete texture: " + path);
+        int first = 0;
+        while (first < count - 1 && Math.Max(width, height) >> first > maxSize) first++;
+        var texture = new Texture2D(gpu, Math.Max(1, width >> first), Math.Max(1, height >> first), count - first > 1, SurfaceFormat.Bc7EXT);
+        var pool = System.Buffers.ArrayPool<byte>.Shared;
+        byte[] scratch = null;
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int length = r.ReadInt32();
+                if (length < 0) throw new InvalidDataException("Incomplete texture: " + path);
+                if (i < first) { stream.Seek(length, SeekOrigin.Current); continue; }
+                if (scratch == null || scratch.Length < length) { if (scratch != null) pool.Return(scratch); scratch = pool.Rent(Math.Max(1, length)); }
+                try { stream.ReadExactly(scratch, 0, length); }
+                catch (EndOfStreamException) { throw new InvalidDataException("Incomplete texture: " + path); }
+                texture.SetData(i - first, null, scratch, 0, length);
+            }
+        }
+        catch { texture.Dispose(); throw; }
+        finally { if (scratch != null) pool.Return(scratch); }
         return texture;
     }
 
