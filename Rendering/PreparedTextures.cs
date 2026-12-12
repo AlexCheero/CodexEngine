@@ -161,6 +161,22 @@ public static class TexturePreparation
         return new PreparedTexture { Width = width, Height = height, Format = compress ? SurfaceFormat.Bc7EXT : SurfaceFormat.Color, Levels = levels };
     }
 
+    /// <summary>
+    /// The same levels stored as BC7: for an uncompressed RGBA8 chain (a <see cref="TextureUse.Data"/> map, whose levels were
+    /// averaged as stored values) with power-of-two sides of at least 4. A quarter of the memory; mode 5 and 6 blocks fit
+    /// smooth data such as normals and masks closely. Anything else comes back unchanged.
+    /// </summary>
+    public static PreparedTexture Compress(PreparedTexture texture)
+    {
+        if (texture.Format != SurfaceFormat.Color || texture.Width < 4 || texture.Height < 4 ||
+            !BitOperations.IsPow2(texture.Width) || !BitOperations.IsPow2(texture.Height))
+            return texture;
+        var levels = new byte[texture.Levels.Length][];
+        for (int i = 0; i < levels.Length; i++)
+            levels[i] = Bc7.Encode(texture.Levels[i], Math.Max(1, texture.Width >> i), Math.Max(1, texture.Height >> i));
+        return new PreparedTexture { Width = texture.Width, Height = texture.Height, Format = SurfaceFormat.Bc7EXT, Levels = levels };
+    }
+
     static readonly float[] DisplayToLinear = Table(c => c <= .04045f ? c / 12.92f : MathF.Pow((c + .055f) / 1.055f, 2.4f));
     static readonly float[] Unit = Table(c => c);
     static float[] Table(Func<float, float> f) { var t = new float[256]; for (int i = 0; i < 256; i++) t[i] = f(i / 255f); return t; }

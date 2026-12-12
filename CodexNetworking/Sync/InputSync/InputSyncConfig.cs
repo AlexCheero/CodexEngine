@@ -27,7 +27,10 @@ namespace CodexNetworking.Sync.InputSync
         /// <summary>State hashes are exchanged for every tick that is a multiple of this.</summary>
         public int HashInterval = 30;
 
-        /// <summary>Snapshots kept; power of two, at least MaxRollbackTicks + HashInterval + a margin.</summary>
+        /// <summary>
+        /// Snapshots kept; power of two, at least MaxRollbackTicks + HashInterval + a margin. A one-peer session without
+        /// rollback (nothing to resimulate, no hash to compare) may use 0: no snapshots, and hashing reads the live world.
+        /// </summary>
         public int HistoryCapacity = 128;
 
         /// <summary>Per-peer input ring; power of two, larger than the history.</summary>
@@ -85,8 +88,9 @@ namespace CodexNetworking.Sync.InputSync
                 throw new ArgumentOutOfRangeException(nameof(RedundantInputs));
             if (HashInterval < 1)
                 throw new ArgumentOutOfRangeException(nameof(HashInterval));
-            if (!IsPowerOfTwo(HistoryCapacity) || HistoryCapacity < MaxRollbackTicks + HashInterval + 2)
-                throw new ArgumentOutOfRangeException(nameof(HistoryCapacity), "power of two covering rollback and hash intervals");
+            if (HistoryCapacity == 0 ? PeerCount > 1 || MaxRollbackTicks > 0
+                : !IsPowerOfTwo(HistoryCapacity) || HistoryCapacity < MaxRollbackTicks + HashInterval + 2)
+                throw new ArgumentOutOfRangeException(nameof(HistoryCapacity), "power of two covering rollback and hash intervals (0 only for one peer without rollback)");
             if (!IsPowerOfTwo(InputBufferCapacity) || InputBufferCapacity <= HistoryCapacity)
                 throw new ArgumentOutOfRangeException(nameof(InputBufferCapacity), "power of two larger than HistoryCapacity");
             if (PeerTimeout <= 0)

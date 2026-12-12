@@ -717,11 +717,12 @@ internal sealed partial class LayeredFlowAtlas
     /// <summary>Portals the class holds without allocating (with weights wide enough for any region).</summary>
     internal int PortalCapacity=>RelaxStride>=1+2*TilePortals?PortalIds:Math.Min(PortalIds,LivePortals);
 
-    // The per-region arrays hold at least n regions: grown by half (never past MaxRegions), the region data kept.
+    // The per-region arrays hold at least n regions: doubled (never past MaxRegions), the region data kept. Doubling, as the
+    // portal tables grow, keeps the arrays a grid that is not reserved leaves behind below what it keeps.
     private void EnsureRegions(int n)
     {
         if(Sectors.Length>=Math.Max(1,n))return;
-        ResizeRegions(Math.Max(Math.Max(1,n),Math.Min(MaxRegions,Sectors.Length+Sectors.Length/2)));
+        ResizeRegions(Math.Max(Math.Max(1,n),Math.Min(MaxRegions,Sectors.Length*2)));
     }
 
     private void ResizeRegions(int capacity)

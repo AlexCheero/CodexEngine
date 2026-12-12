@@ -285,10 +285,11 @@ internal sealed class LayeredFlowField(LayeredFlowAtlas atlas)
     // ---- raster atlases
 
     // Pages filled by the last build go: a new stamp (the marks are cleared once every 255 builds). The arrays grow
-    // only when the atlas's capacity did (a Reserve, or a refresh past it).
+    // only when the atlas's capacity did (a Reserve, or a refresh past it). Portal ids rise one portal at a time past the
+    // capacity, so beyond doubles at least (as the atlas's own tables do): a grid that is not reserved does not leave an array behind per portal.
     private void ResetPages()
     {
-        if(beyond.Length<atlas.PortalIds)beyond=new int[atlas.PortalIds];
+        if(beyond.Length<atlas.PortalIds)beyond=new int[Math.Max(atlas.PortalIds,beyond.Length*2)];
         if(filled.Length<atlas.Sectors.Length)filled=new byte[atlas.Sectors.Length];
         if(++fillStamp>byte.MaxValue){Array.Clear(filled);fillStamp=1;}
     }
