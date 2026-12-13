@@ -213,10 +213,18 @@ public sealed partial class LayeredNavigation
         return count;
     }
 
-    // The target every class of the mask answers for (Target, Bend) once its field is built.
+    // The target every class of the mask answers for (Target, Bend) once its field is built. A target that moved within the
+    // goal span leaves the field as it is (no build), but the goal's Bend moved with it, and the anchors and remaining
+    // lengths cached under the old Bend would answer by the order of earlier queries: the class's field stamp rises so its
+    // anchor cache starts again.
     internal void CommitTargets(NavPoint target,int activeProfileMask)
     {
-        for(int p=0;p<fields.Length;p++)if((activeProfileMask&(1<<p))!=0)targets[p]=target;
+        for(int p=0;p<fields.Length;p++)
+        {
+            if((activeProfileMask&(1<<p))==0 || targets[p]==target)continue;
+            targets[p]=target;
+            fieldStamp[p]++;
+        }
     }
 
     // The class listed i-th by the last PrepareBuild.
