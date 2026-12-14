@@ -359,6 +359,10 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             completedSerial = Math.Max(completedSerial, f.Serial);
         }
         Recycle(f);
+        // Each chunk belongs to one frame: a chunk left half used by the frame before stays in that frame's list only, so
+        // writing on into it here would let that frame's fence free it (and the next frame reuse it) while this frame's
+        // draws still read it. Seen as skinned bodies stretched for a frame where many draws ran (a shootout).
+        lock (sync) activeChunk = null;
         device.ResetCommandPool(f.Pool, VkCommandPoolResetFlags.None);
         f.Upload.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
         f.Main.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
