@@ -61,6 +61,13 @@ An effect is one `.slang` file. Directives at its top name techniques and passes
   the game's `World.cfx` in its own project); `LightCulling.cfx` is embedded in `CodexEngine.Rendering.dll`.
 - Compute passes: `//!   pass Name compute=Entry`, run with `EffectPass.Dispatch(x, y, z)`; storage buffers are
   `StorageBuffer` objects bound with `GraphicsDevice.SetStorageBuffer(binding, buffer)`.
+  A vertex buffer binds as a storage buffer too (`SetStorageBuffer(binding, VertexBuffer)`): every vertex buffer is
+  made with storage use, so a compute pass reads instances the CPU wrote or writes instances draws take as a stream.
+- Indirect draws: `GraphicsDevice.DrawIndexedInstancedIndirect(type, arguments, byteOffset, drawCount, stride)` reads
+  `VkDrawIndexedIndirectCommand`s (20 bytes) from a `StorageBuffer` made with `indirect: true`, which a compute pass may
+  write (`Dispatch` ends with a full barrier, which covers the indirect read). Several draws per call use multiDrawIndirect
+  when the device has it (else one call each); `DrawIndexedInstancedIndirectCount` reads the draw count from a buffer
+  (drawIndirectCount, `GraphicsExtensions.SupportsIndirectCount`).
 
 ### Ported from FX
 
@@ -80,6 +87,26 @@ texture moved to a slot of its own (16–21) or to the vertex slots.
 - `LocalLights.inc.slang` reads the lists and the table from the storage buffers instead of a float texture.
 - The game's `SceneRenderer` draws the opaque world into a depth prepass (the depth techniques, no colour) and then
   the lit pass with `LessEqual` and no depth write (`SceneRenderer.DepthPrepass`, on by default).
+
+## GPU instance culling
+
+- `Rendering/GpuInstanceCulling.cs` + `Rendering/Shaders/InstanceCulling.slang` (embedded): the CPU uploads every instance
+  once and describes groups (a model-space sphere and a run of instances), up to 8 views (view-projections: the camera,
+  shadow cascades) and per group and view one indirect draw per surface. `Cull` dispatches Reset (the draws back to the
+  CPU's template, no instances) and Cull (one thread per instance: sphere against each view's six planes, survivors copied
+  into the view's run of the group in `Output` and counted into the group's draws with atomics). Draws bind `Output` at
+  `OutputOffset(group, view)` and draw indirectly at `ArgumentOffset(draw)`. An instance may carry a world sphere of its
+  own (`SetInstanceBounds`; infinite: never culled). Storage bindings 5 to 11, unbound after the dispatches. The order of
+  survivors within a draw follows the GPU threads. Up to `MaxInstances` (4,194,240) per cull.
+- Occlusion (`SetOcclusion`, groups added with `occluded`): in view 0 an instance's sphere is also tested against a
+  `Rendering/DepthPyramid` (+ `Shaders/DepthPyramid.slang`, embedded): a Hi-Z pyramid of an earlier picture's eye depth (a texture
+  with the depth along the view axis in alpha, as `ScreenSpaceAmbientOcclusion.Surfaces`; depth is not reversed, so each texel keeps
+  the farthest), half size down to 1x1 in one storage buffer, one dispatch per level, built before the frame's first render pass.
+  The sphere's eye-space box is projected with the pyramid's view and projection; the level whose texels are as wide as that
+  rectangle gives at most 2x2 texels, and the instance is hidden when its nearest eye depth lies beyond their farthest (with a
+  margin for half-float depth). Spheres reaching to the eye's plane or past the picture's edges, and infinite ones, are kept.
+  With last frame's pyramid what comes out from behind a moving occluder shows one frame late. Storage binding 12 (and texture
+  slot 0 while building), unbound after.
 
 ## Left out or changed
 

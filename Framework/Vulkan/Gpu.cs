@@ -203,6 +203,14 @@ internal static unsafe class Gpu
         int startIndex, int primitiveCount, int instanceCount, IntPtr indices, IndexElementSize size) =>
         Device(device).DrawIndexed(type, baseVertex, startIndex, primitiveCount, indices, size, instanceCount);
 
+    public static void DrawIndexedIndirect(IntPtr device, PrimitiveType type, IntPtr indices, IndexElementSize size, GpuBuffer arguments,
+        int offset, int drawCount, int stride) =>
+        Device(device).DrawIndexedIndirect(type, indices, size, arguments, offset, drawCount, stride);
+
+    public static void DrawIndexedIndirectCount(IntPtr device, PrimitiveType type, IntPtr indices, IndexElementSize size, GpuBuffer arguments,
+        int offset, GpuBuffer count, int countOffset, int maxDraws, int stride) =>
+        Device(device).DrawIndexedIndirectCount(type, indices, size, arguments, offset, count, countOffset, maxDraws, stride);
+
     public static void DrawPrimitives(IntPtr device, PrimitiveType type, int vertexStart, int primitiveCount) =>
         Device(device).Draw(type, vertexStart, primitiveCount);
 

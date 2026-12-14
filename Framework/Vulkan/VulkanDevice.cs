@@ -34,6 +34,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     internal readonly VmaAllocator allocator;
     internal readonly VkPhysicalDeviceLimits limits;
     readonly bool fillModeNonSolid, samplerAnisotropy, occlusionQueryPrecise;
+    // Indirect draws (VulkanDevice.Indirect): several draws per call, and the draw count read from a buffer.
+    internal readonly bool multiDrawIndirect, drawIndirectCount;
 
     // Presentation.
     readonly IntPtr window;
@@ -107,6 +109,11 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         fillModeNonSolid = supported.FillModeNonSolid;
         samplerAnisotropy = supported.SamplerAnisotropy;
         occlusionQueryPrecise = supported.OcclusionQueryPrecise;
+        multiDrawIndirect = supported.MultiDrawIndirect;
+        var supported12 = new VkPhysicalDeviceVulkan12Features();
+        var supported2 = new VkPhysicalDeviceFeatures2 { Next = &supported12 };
+        physical.GetFeatures2(ref supported2);
+        drawIndirectCount = supported12.DrawIndirectCount;
         AdapterName = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) properties.DeviceName);
 
         var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
@@ -120,8 +127,10 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             ShaderClipDistance = supported.ShaderClipDistance,
             DepthClamp = supported.DepthClamp,
             OcclusionQueryPrecise = occlusionQueryPrecise,
+            MultiDrawIndirect = multiDrawIndirect,
+            DrawIndirectFirstInstance = supported.DrawIndirectFirstInstance,
         };
-        var vulkan12 = new VkPhysicalDeviceVulkan12Features { ScalarBlockLayout = true, HostQueryReset = true };
+        var vulkan12 = new VkPhysicalDeviceVulkan12Features { ScalarBlockLayout = true, HostQueryReset = true, DrawIndirectCount = drawIndirectCount };
         var vulkan13 = new VkPhysicalDeviceVulkan13Features
         {
             DynamicRendering = true,

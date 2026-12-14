@@ -1529,6 +1529,82 @@ namespace Microsoft.Xna.Framework.Graphics
 			);
 		}
 
+		/// <summary>The bytes of one indexed indirect draw (VkDrawIndexedIndirectCommand: five 32-bit values).</summary>
+		public const int IndexedIndirectStride = 20;
+
+		/// <summary>
+		/// CodexEngine: indexed, instanced draws with the bound vertex buffers and indices whose parameters live in
+		/// <paramref name="arguments"/> (an indirect <see cref="StorageBuffer"/>), <see cref="IndexedIndirectStride"/>
+		/// bytes each from <paramref name="byteOffset"/>: index count, instance count, first index, vertex offset, first
+		/// instance (zero unless the instance streams are meant to start further in). A compute pass may write them.
+		/// </summary>
+		public void DrawIndexedInstancedIndirect(
+			PrimitiveType primitiveType,
+			StorageBuffer arguments,
+			int byteOffset,
+			int drawCount = 1,
+			int stride = IndexedIndirectStride
+		) {
+			if (IsDisposed)
+			{
+				throw new ObjectDisposedException(GetType().Name);
+			}
+			if (arguments == null || !arguments.Indirect)
+			{
+				throw new ArgumentException("The arguments must be a StorageBuffer made for indirect draws.", "arguments");
+			}
+			ApplyState();
+			PrepareVertexBindingArray(0);
+			Gpu.DrawIndexedIndirect(
+				GLDevice,
+				primitiveType,
+				Indices.buffer,
+				Indices.IndexElementSize,
+				arguments.buffer,
+				byteOffset,
+				drawCount,
+				stride
+			);
+		}
+
+		/// <summary>
+		/// CodexEngine: <see cref="DrawIndexedInstancedIndirect"/> with the number of draws read on the GPU from
+		/// <paramref name="count"/> (a uint at <paramref name="countByteOffset"/>), at most <paramref name="maxDraws"/>.
+		/// Needs <see cref="GraphicsExtensions.SupportsIndirectCount"/>.
+		/// </summary>
+		public void DrawIndexedInstancedIndirectCount(
+			PrimitiveType primitiveType,
+			StorageBuffer arguments,
+			int byteOffset,
+			StorageBuffer count,
+			int countByteOffset,
+			int maxDraws,
+			int stride = IndexedIndirectStride
+		) {
+			if (IsDisposed)
+			{
+				throw new ObjectDisposedException(GetType().Name);
+			}
+			if (arguments == null || !arguments.Indirect || count == null || !count.Indirect)
+			{
+				throw new ArgumentException("The arguments and the count must be StorageBuffers made for indirect draws.");
+			}
+			ApplyState();
+			PrepareVertexBindingArray(0);
+			Gpu.DrawIndexedIndirectCount(
+				GLDevice,
+				primitiveType,
+				Indices.buffer,
+				Indices.IndexElementSize,
+				arguments.buffer,
+				byteOffset,
+				count.buffer,
+				countByteOffset,
+				maxDraws,
+				stride
+			);
+		}
+
 		#endregion
 
 		#region DrawPrimitives: VertexBuffer, No Indices
@@ -2047,7 +2123,8 @@ namespace Microsoft.Xna.Framework.Graphics
 			ApplySamplers();
 		}
 
-		private void ApplySamplers()
+		// Internal: a compute dispatch (GraphicsExtensions.Dispatch) hands the slots its pass set to the device as a draw does.
+		internal void ApplySamplers()
 		{
 			for (int sampler = 0; sampler < modifiedSamplers.Length; sampler += 1)
 			{

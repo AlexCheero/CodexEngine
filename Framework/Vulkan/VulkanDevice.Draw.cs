@@ -387,6 +387,47 @@ internal sealed unsafe partial class VulkanDevice
         cmd.DrawIndexed(Formats.Vertices(type, primitiveCount), Math.Max(1, instances), startIndex, baseVertex, 0);
     }
 
+    /// <summary>
+    /// Indexed draws whose parameters (<c>VkDrawIndexedIndirectCommand</c>: index count, instance count, first index, vertex
+    /// offset, first instance) sit in <paramref name="arguments"/> at <paramref name="offset"/>, written by the CPU or by a
+    /// compute pass (<see cref="Dispatch"/> ends with a barrier that makes its writes visible to the indirect read). Several
+    /// draws at once need the device's multiDrawIndirect; without it they are issued one by one.
+    /// </summary>
+    public void DrawIndexedIndirect(PrimitiveType type, IntPtr indices, IndexElementSize size, GpuBuffer arguments, int offset, int drawCount, int stride)
+    {
+        if (drawCount <= 0) return;
+        var buffer = Gpu.Buffer(indices);
+        if (!PrepareDraw(type)) return;
+        buffer.LastUsed = recordingSerial;
+        arguments.LastUsed = recordingSerial;
+        var cmd = frame.Main;
+        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        if (drawCount == 1 || multiDrawIndirect)
+            cmd.DrawIndexedIndirect(arguments.Buffer, (ByteSize64) (ulong) offset, drawCount, (ByteSize32) stride);
+        else
+            for (int i = 0; i < drawCount; i++)
+                cmd.DrawIndexedIndirect(arguments.Buffer, (ByteSize64) (ulong) (offset + (long) i * stride), 1, (ByteSize32) stride);
+    }
+
+    /// <summary>
+    /// <see cref="DrawIndexedIndirect"/> with the number of draws read from <paramref name="count"/> (a uint at
+    /// <paramref name="countOffset"/>), at most <paramref name="maxDraws"/>. Needs the device's drawIndirectCount.
+    /// </summary>
+    public void DrawIndexedIndirectCount(PrimitiveType type, IntPtr indices, IndexElementSize size, GpuBuffer arguments, int offset,
+        GpuBuffer count, int countOffset, int maxDraws, int stride)
+    {
+        if (!drawIndirectCount) throw new NotSupportedException("This device has no drawIndirectCount.");
+        if (maxDraws <= 0) return;
+        var buffer = Gpu.Buffer(indices);
+        if (!PrepareDraw(type)) return;
+        buffer.LastUsed = recordingSerial;
+        arguments.LastUsed = recordingSerial;
+        count.LastUsed = recordingSerial;
+        var cmd = frame.Main;
+        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        cmd.DrawIndexedIndirectCount(arguments.Buffer, (ByteSize64) (ulong) offset, count.Buffer, (ByteSize64) (ulong) countOffset, maxDraws, stride);
+    }
+
     public void Draw(PrimitiveType type, int vertexStart, int primitiveCount)
     {
         if (!PrepareDraw(type)) return;

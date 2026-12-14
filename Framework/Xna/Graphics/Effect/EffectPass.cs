@@ -35,6 +35,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		private Effect parentEffect;
 		internal Effect Effect => parentEffect;
+		internal IntPtr TechniquePointer => parentTechnique;
 		private IntPtr parentTechnique;
 		private uint pass;
 

@@ -14,10 +14,12 @@
   <ItemGroup>
     <ShaderSource Include="Shaders/*.slang" Exclude="Shaders/*.inc.slang" />
     <ShaderInclude Include="Shaders/*.inc.slang;../Framework/Shaders/*.inc.slang" />
-    <Content Include="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')" Exclude="$(ShaderOutputDir)/LightCulling.cfx"
+    <Content Include="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')" Exclude="$(ShaderOutputDir)/LightCulling.cfx;$(ShaderOutputDir)/InstanceCulling.cfx;$(ShaderOutputDir)/DepthPyramid.cfx"
              Link="Content/%(Filename).cfx" CopyToOutputDirectory="PreserveNewest" />
-    <!-- The engine's own compute pass (ClusteredLights) travels inside the assembly. -->
+    <!-- The engine's own compute passes (ClusteredLights, GpuInstanceCulling, DepthPyramid) travel inside the assembly. -->
     <EmbeddedResource Include="$(ShaderOutputDir)/LightCulling.cfx" LogicalName="CodexEngine.Rendering.LightCulling.cfx" />
+    <EmbeddedResource Include="$(ShaderOutputDir)/InstanceCulling.cfx" LogicalName="CodexEngine.Rendering.InstanceCulling.cfx" />
+    <EmbeddedResource Include="$(ShaderOutputDir)/DepthPyramid.cfx" LogicalName="CodexEngine.Rendering.DepthPyramid.cfx" />
   </ItemGroup>
   <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
 </Project>

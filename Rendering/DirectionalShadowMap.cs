@@ -39,6 +39,9 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>The cascade being drawn: the first after <see cref="Begin"/>, then the one given to <see cref="BeginCascade"/>.</summary>
     public Matrix ViewProjection => viewProjection[current];
 
+    /// <summary>A cascade's view-projection as placed by the last <see cref="Position(Vector3)"/>: its caster volume (GPU culling).</summary>
+    public Matrix CascadeViewProjection(int cascade) => viewProjection[cascade];
+
     /// <param name="resolution">Texels along one side of each cascade.</param>
     /// <param name="radius">Half the width of the widest cascade, in world units.</param>
     /// <param name="casterDepth">Light-space depth kept on either side of a cascade's centre.</param>
