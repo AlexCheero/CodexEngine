@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -9,7 +9,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexEngine.Runtime", "Runt
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexECS", "CodexECS\CodexECS.csproj", "{E5CEC8C8-F06B-48CC-9C54-1EC83230A08D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FNA.Core", "ThirdParty\FNA\FNA.Core.csproj", "{23F49EA9-83B7-46F6-B73C-5944DBE8ACCA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexEngine.Framework", "Framework\CodexEngine.Framework.csproj", "{23F49EA9-83B7-46F6-B73C-5944DBE8ACCA}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodexNetworking", "CodexNetworking\CodexNetworking.csproj", "{DFB34D2D-0270-437A-8BDC-3BE4350F4578}"
 EndProject
@@ -20,8 +20,6 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Runtime", "Runtime", "{B9B45A75-0C0F-0D50-E9F8-ABF69D9594D8}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ThirdParty", "ThirdParty", "{356D9C46-07F5-7F13-4EEF-5DD22B885BE8}"
-EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "FNA", "FNA", "{38DBC670-C8DF-9037-6AD2-F818EB942475}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject
@@ -127,7 +125,6 @@ Global
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{79266396-3250-49EC-BDC7-938ABBF0C045} = {FA674B5A-3394-926C-2B1E-70E5B00E4A5C}
-		{38DBC670-C8DF-9037-6AD2-F818EB942475} = {356D9C46-07F5-7F13-4EEF-5DD22B885BE8}
 		{DD97AFB5-5895-4753-A123-51DD87B19015} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

@@ -1,0 +1,608 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Brutal;
+using Brutal.VulkanApi;
+using Brutal.VulkanApi.Abstractions;
+using Brutal.VulkanApi.Vma;
+using CodexEngine.Framework.Platform;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+
+namespace CodexEngine.Framework.Vulkan;
+
+/// <summary>
+/// The GPU behind <see cref="GraphicsDevice"/>: Vulkan 1.3 through BRUTAL. One graphics queue records two command
+/// buffers a frame, uploads (staging copies, first layouts) and the frame's work, submitted together; two frames are
+/// in flight. The game draws into a backbuffer image of the presentation size, blitted to the swapchain on present.
+/// See Engine/Docs/Vulkan-port.md.
+/// </summary>
+internal sealed unsafe partial class VulkanDevice : IDisposable
+{
+    const int FramesInFlight = 2;
+    public const int TextureSlots = 32, VertexTextureSlots = 4;
+
+    static VulkanDevice current;
+    readonly GCHandle self;
+    public IntPtr Handle => GCHandle.ToIntPtr(self);
+
+    internal readonly Instance instance;
+    internal readonly PhysicalDevice physical;
+    internal readonly Device device;
+    internal readonly Queue queue;
+    internal readonly int queueFamily;
+    internal readonly VmaAllocator allocator;
+    internal readonly VkPhysicalDeviceLimits limits;
+    readonly bool fillModeNonSolid, samplerAnisotropy;
+
+    // Presentation.
+    readonly IntPtr window;
+    VkSurfaceKHR surface;
+    VkSwapchainKHR swapchain;
+    VkImage[] swapImages = [];
+    VkSemaphore[] presentReady = [];
+    VkExtent2D swapExtent;
+    VkFormat swapFormat;
+    bool swapchainStale;
+    PresentInterval presentInterval;
+
+    // The backbuffer the game draws into.
+    GpuTexture backbuffer;
+    GpuRenderbuffer backbufferMsaa, backbufferDepth;
+    BackbufferInfo backbufferParameters;
+    readonly record struct BackbufferInfo(int Width, int Height, SurfaceFormat Format, Microsoft.Xna.Framework.Graphics.DepthFormat DepthFormat, int Samples);
+
+    sealed class Frame
+    {
+        public VkCommandPool Pool;
+        public CommandBuffer Upload, Main;
+        public VkFence Fence;
+        public VkSemaphore Acquired;
+        public long Serial;
+        public bool Pending;
+        public readonly List<RingChunk> Chunks = [];
+        public readonly List<Garbage> Garbage = [];
+    }
+    readonly Frame[] frames = new Frame[FramesInFlight];
+    int frameIndex;
+    Frame frame => frames[frameIndex];
+
+    /// <summary>The serial of the commands being recorded; work done by the GPU has a serial up to <see cref="completedSerial"/>.</summary>
+    internal long recordingSerial = 1, completedSerial;
+
+    public static VulkanDevice FromHandle(IntPtr handle) => (VulkanDevice) GCHandle.FromIntPtr(handle).Target;
+    public static VulkanDevice Current => current;
+
+    public VulkanDevice(ref Gpu.PresentationParameters parameters, bool debug)
+    {
+        window = parameters.deviceWindowHandle;
+        presentInterval = parameters.presentationInterval;
+        bool validation = debug || Environment.GetEnvironmentVariable("CODEX_VULKAN_VALIDATION") == "1";
+
+        var instanceExtensions = new HashSet<string>(SdlVulkan.InstanceExtensions());
+        VulkanHelpers.AddPlatformRequiredExtensions(instanceExtensions);
+        var layers = new HashSet<string>();
+        if (validation)
+        {
+            layers.Add("VK_LAYER_KHRONOS_validation");
+        }
+        try
+        {
+            instance = CreateInstance(instanceExtensions, layers);
+        }
+        catch when (validation)
+        {
+            // No validation layer installed: run without it.
+            layers.Clear();
+            validation = false;
+            instance = CreateInstance(instanceExtensions, layers);
+        }
+
+        surface = new VkSurfaceKHR((nint) SdlVulkan.CreateSurface(window, instance.VkHandle));
+        (physical, queueFamily) = PickDevice(instance, surface);
+
+        var properties = physical.GetProperties();
+        limits = properties.Limits;
+        var supported = physical.GetFeatures();
+        fillModeNonSolid = supported.FillModeNonSolid;
+        samplerAnisotropy = supported.SamplerAnisotropy;
+        AdapterName = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) properties.DeviceName);
+
+        var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
+        VulkanHelpers.AddMandatoryIfSupportedDeviceExtensions(deviceExtensions, physical);
+        var features = new VkPhysicalDeviceFeatures
+        {
+            SamplerAnisotropy = samplerAnisotropy,
+            FillModeNonSolid = fillModeNonSolid,
+            TextureCompressionBC = supported.TextureCompressionBC,
+            IndependentBlend = supported.IndependentBlend,
+            ShaderClipDistance = supported.ShaderClipDistance,
+            DepthClamp = supported.DepthClamp,
+        };
+        var vulkan12 = new VkPhysicalDeviceVulkan12Features { ScalarBlockLayout = true, HostQueryReset = true };
+        var vulkan13 = new VkPhysicalDeviceVulkan13Features
+        {
+            DynamicRendering = true,
+            Synchronization2 = true,
+            Next = &vulkan12,
+        };
+        float priority = 1f;
+        var queueInfo = new VkDeviceQueueCreateInfo { QueueFamilyIndex = queueFamily, QueueCount = 1, QueuePriorities = &priority };
+        device = physical.CreateDevice(new Device.CreateInfo
+        {
+            Extensions = deviceExtensions,
+            QueueCreateInfos = new ReadOnlySpan<VkDeviceQueueCreateInfo>(&queueInfo, 1),
+            Features = &features,
+            Next = &vulkan13,
+        });
+        queue = device.GetQueue(queueFamily, 0);
+        allocator = device.CreateVmaAllocator(new VmaAllocatorCreateInfo
+        {
+            Instance = instance,
+            PhysicalDevice = physical,
+            Device = device,
+            VulkanApiVersion = (uint) VulkanHelpers.Api.VERSION_1_3,
+        });
+
+        for (int i = 0; i < FramesInFlight; i++)
+        {
+            var f = frames[i] = new Frame();
+            f.Pool = device.CreateCommandPool(new VkCommandPoolCreateInfo
+            {
+                QueueFamilyIndex = queueFamily,
+                Flags = VkCommandPoolCreateFlags.TransientBit,
+            }, null);
+            f.Upload = device.AllocateCommandBuffer(new VkCommandBufferAllocateInfo { CommandPool = f.Pool, Level = VkCommandBufferLevel.Primary });
+            f.Main = device.AllocateCommandBuffer(new VkCommandBufferAllocateInfo { CommandPool = f.Pool, Level = VkCommandBufferLevel.Primary });
+            f.Fence = device.CreateFence(new VkFenceCreateInfo(), null);
+            f.Acquired = device.CreateSemaphore(new VkSemaphoreCreateInfo(), null);
+        }
+
+        self = GCHandle.Alloc(this, GCHandleType.Normal);
+        current = this;
+
+        BeginFrame();
+        CreateDefaults();
+        CreateSwapchain();
+        CreateBackbuffer(ref parameters);
+        BindBackbuffer();
+    }
+
+    public string AdapterName { get; }
+
+    static Instance CreateInstance(HashSet<string> extensions, HashSet<string> layers) => Brutal.VulkanApi.Vulkan.CreateInstance(new Instance.CreateInfo
+    {
+        AppInfo = new VkApplicationInfo { ApiVersion = (int) VulkanHelpers.Api.VERSION_1_3 },
+        Flags = VulkanHelpers.GetPlatformRequiredInstanceCreateFlags(),
+        EnabledExtensions = extensions,
+        EnabledLayers = layers,
+    });
+
+    static (PhysicalDevice, int) PickDevice(Instance instance, VkSurfaceKHR surface)
+    {
+        PhysicalDevice best = null;
+        int bestFamily = -1, bestScore = int.MinValue;
+        foreach (var candidate in instance.PhysicalDevices)
+        {
+            var properties = candidate.GetProperties();
+            if (properties.ApiVersion < (int) VulkanHelpers.Api.VERSION_1_3) continue;
+            if (!candidate.SupportsExtension("VK_KHR_push_descriptor") || !candidate.SupportsExtension("VK_KHR_swapchain")) continue;
+            var families = new VkQueueFamilyProperties[candidate.GetQueueFamilyProperties_Count()];
+            candidate.GetQueueFamilyProperties_Write(families);
+            for (int i = 0; i < families.Length; i++)
+            {
+                if ((families[i].QueueFlags & (VkQueueFlags.GraphicsBit | VkQueueFlags.ComputeBit)) != (VkQueueFlags.GraphicsBit | VkQueueFlags.ComputeBit)) continue;
+                if (!candidate.GetSurfaceSupportKHR(i, surface)) continue;
+                int score = properties.DeviceType switch
+                {
+                    VkPhysicalDeviceType.DiscreteGpu => 3,
+                    VkPhysicalDeviceType.IntegratedGpu => 2,
+                    _ => 1,
+                };
+                if (score > bestScore) { best = candidate; bestFamily = i; bestScore = score; }
+                break;
+            }
+        }
+        if (best == null) throw new NoSuitableGraphicsDeviceException("No Vulkan 1.3 device with push descriptors can draw to the window.");
+        return (best, bestFamily);
+    }
+
+    #region Swapchain
+
+    void CreateSwapchain()
+    {
+        var old = swapchain;
+        var capabilities = physical.GetSurfaceCapabilitiesKHR(surface);
+        var extent = capabilities.CurrentExtent;
+        if (extent.Width == -1 || extent.Width == 0)
+        {
+            var (w, h) = SdlVulkan.DrawableSize(window);
+            extent = new VkExtent2D(
+                Math.Clamp(w, capabilities.MinImageExtent.Width, capabilities.MaxImageExtent.Width),
+                Math.Clamp(h, capabilities.MinImageExtent.Height, capabilities.MaxImageExtent.Height));
+        }
+        if (extent.Width == 0 || extent.Height == 0)
+        {
+            // Minimized: keep the old swapchain (or none) until the window has a size again.
+            swapchainStale = true;
+            return;
+        }
+
+        int count = Math.Max(capabilities.MinImageCount, 3);
+        if (capabilities.MaxImageCount > 0) count = Math.Min(count, capabilities.MaxImageCount);
+
+        Span<VkSurfaceFormatKHR> formats = stackalloc VkSurfaceFormatKHR[physical.GetSurfaceFormatsKHR_Count(surface)];
+        physical.GetSurfaceFormatsKHR_Write(surface, formats);
+        var chosen = formats[0];
+        foreach (var f in formats)
+            if (f.Format is VkFormat.B8G8R8A8UNorm or VkFormat.R8G8B8A8UNorm) { chosen = f; break; }
+
+        Span<VkPresentModeKHR> modes = stackalloc VkPresentModeKHR[physical.GetSurfacePresentModesKHR_Count(surface)];
+        physical.GetSurfacePresentModesKHR_Write(surface, modes);
+        var mode = VkPresentModeKHR.FifoKHR;
+        if (presentInterval == PresentInterval.Immediate)
+        {
+            if (modes.Contains(VkPresentModeKHR.MailboxKHR)) mode = VkPresentModeKHR.MailboxKHR;
+            else if (modes.Contains(VkPresentModeKHR.ImmediateKHR)) mode = VkPresentModeKHR.ImmediateKHR;
+        }
+
+        var composite = (capabilities.SupportedCompositeAlpha & VkCompositeAlphaFlagsKHR.OpaqueBitKHR) != 0
+            ? VkCompositeAlphaFlagsKHR.OpaqueBitKHR : VkCompositeAlphaFlagsKHR.InheritBitKHR;
+        swapchain = device.CreateSwapchainKHR(new VkSwapchainCreateInfoKHR
+        {
+            Surface = surface,
+            MinImageCount = count,
+            ImageFormat = chosen.Format,
+            ImageColorSpace = chosen.ColorSpace,
+            ImageExtent = extent,
+            ImageArrayLayers = 1,
+            ImageUsage = VkImageUsageFlags.TransferDstBit | VkImageUsageFlags.ColorAttachmentBit,
+            ImageSharingMode = VkSharingMode.Exclusive,
+            PreTransform = capabilities.CurrentTransform,
+            CompositeAlpha = composite,
+            PresentMode = mode,
+            Clipped = true,
+            OldSwapchain = old,
+        }, null);
+        if (!old.IsNull()) device.DestroySwapchainKHR(old, null);
+        foreach (var s in presentReady) device.DestroySemaphore(s, null);
+
+        swapImages = new VkImage[device.GetSwapchainImagesKHR_Count(swapchain)];
+        device.GetSwapchainImagesKHR_Write(swapchain, swapImages);
+        presentReady = new VkSemaphore[swapImages.Length];
+        for (int i = 0; i < presentReady.Length; i++) presentReady[i] = device.CreateSemaphore(new VkSemaphoreCreateInfo(), null);
+        swapExtent = extent;
+        swapFormat = chosen.Format;
+        swapchainStale = false;
+    }
+
+    void RecreateSwapchain()
+    {
+        device.WaitIdle();
+        MarkAllComplete();
+        CreateSwapchain();
+    }
+
+    public void GetDrawableSize(out int w, out int h) => (w, h) = SdlVulkan.DrawableSize(window);
+
+    #endregion
+
+    #region Backbuffer
+
+    void CreateBackbuffer(ref Gpu.PresentationParameters parameters)
+    {
+        int w = Math.Max(1, parameters.backBufferWidth), h = Math.Max(1, parameters.backBufferHeight);
+        backbuffer = new GpuTexture(this, GpuTexture.Kind.Texture2D, parameters.backBufferFormat, w, h, 1, 1, true);
+        int samples = parameters.multiSampleCount;
+        backbufferMsaa = samples > 1 ? new GpuRenderbuffer(this, w, h, Formats.Surface(parameters.backBufferFormat), samples, false) : null;
+        backbufferDepth = parameters.depthStencilFormat != Microsoft.Xna.Framework.Graphics.DepthFormat.None
+            ? new GpuRenderbuffer(this, w, h, ResolveDepthFormat(parameters.depthStencilFormat), Math.Max(1, samples), true)
+            : null;
+        backbufferParameters = new BackbufferInfo(w, h, parameters.backBufferFormat, parameters.depthStencilFormat, samples);
+    }
+
+    void DestroyBackbuffer()
+    {
+        backbuffer?.Destroy();
+        backbufferMsaa?.Destroy();
+        backbufferDepth?.Destroy();
+        backbuffer = null; backbufferMsaa = null; backbufferDepth = null;
+    }
+
+    public void ResetBackbuffer(ref Gpu.PresentationParameters parameters)
+    {
+        EndRendering();
+        bool rebind = boundToBackbuffer;
+        DestroyBackbuffer();
+        presentInterval = parameters.presentationInterval;
+        CreateBackbuffer(ref parameters);
+        swapchainStale = true;
+        if (rebind) BindBackbuffer();
+    }
+
+    public void GetBackbufferSize(out int w, out int h) { w = backbufferParameters.Width; h = backbufferParameters.Height; }
+    public SurfaceFormat BackbufferFormat => backbufferParameters.Format;
+    public Microsoft.Xna.Framework.Graphics.DepthFormat BackbufferDepthFormat => backbufferParameters.DepthFormat;
+    public int BackbufferMultiSampleCount => backbufferParameters.Samples;
+
+    /// <summary>The depth format a <see cref="Microsoft.Xna.Framework.Graphics.DepthFormat"/> asks for, on what this GPU supports.</summary>
+    internal VkFormat ResolveDepthFormat(Microsoft.Xna.Framework.Graphics.DepthFormat format)
+    {
+        VkFormat[] candidates = format switch
+        {
+            Microsoft.Xna.Framework.Graphics.DepthFormat.Depth16 => [VkFormat.D16UNorm, VkFormat.D32SFloat],
+            Microsoft.Xna.Framework.Graphics.DepthFormat.Depth24 => [VkFormat.X8D24UNormPack32, VkFormat.D32SFloat, VkFormat.D24UNormS8UInt],
+            _ => [VkFormat.D24UNormS8UInt, VkFormat.D32SFloatS8UInt],
+        };
+        foreach (var c in candidates)
+            if ((physical.GetFormatProperties(c).OptimalTilingFeatures & VkFormatFeatureFlags.DepthStencilAttachmentBit) != 0)
+                return c;
+        throw new NotSupportedException("No depth format for " + format);
+    }
+
+    #endregion
+
+    #region Frames
+
+    void BeginFrame()
+    {
+        var f = frame;
+        if (f.Pending)
+        {
+            device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
+            device.ResetFences(new ReadOnlySpan<VkFence>(ref f.Fence));
+            f.Pending = false;
+            completedSerial = Math.Max(completedSerial, f.Serial);
+        }
+        Recycle(f);
+        device.ResetCommandPool(f.Pool, VkCommandPoolResetFlags.None);
+        f.Upload.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
+        f.Main.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
+        uploadsRecorded = false;
+        // Uploads wait for every earlier use of what they write: one barrier at the top of the upload buffer.
+        FullBarrier(f.Upload);
+        ResetCommandState();
+    }
+
+    /// <summary>Frees what the GPU finished with and returns the frame's ring chunks.</summary>
+    void Recycle(Frame f)
+    {
+        foreach (var g in f.Garbage) Destroy(g);
+        f.Garbage.Clear();
+        foreach (var c in f.Chunks) ReleaseChunk(c);
+        f.Chunks.Clear();
+    }
+
+    /// <summary>Ends the upload buffer with a barrier that makes its writes visible to the frame's work.</summary>
+    void CloseUploads(CommandBuffer upload)
+    {
+        FullBarrier(upload);
+        upload.End();
+    }
+
+    static void FullBarrier(CommandBuffer cmd)
+    {
+        var barrier = new VkMemoryBarrier2
+        {
+            SrcStageMask = VkPipelineStageFlags2.AllCommandsBit,
+            SrcAccessMask = VkAccessFlags2.MemoryWriteBit,
+            DstStageMask = VkPipelineStageFlags2.AllCommandsBit,
+            DstAccessMask = VkAccessFlags2.MemoryReadBit | VkAccessFlags2.MemoryWriteBit,
+        };
+        cmd.PipelineBarrier2(new VkDependencyInfo { MemoryBarrierCount = 1, MemoryBarriers = &barrier });
+    }
+
+    /// <summary>
+    /// Runs everything recorded so far and waits for it, then starts recording again in the same frame: for reads
+    /// back to the CPU and for staging that has grown past its budget. Bound targets stay bound.
+    /// </summary>
+    public void Flush()
+    {
+        EndRendering();
+        var f = frame;
+        CloseUploads(f.Upload);
+        f.Main.End();
+        Submit(f, waitAcquire: false, imageIndex: -1);
+        device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
+        device.ResetFences(new ReadOnlySpan<VkFence>(ref f.Fence));
+        f.Pending = false;
+        MarkAllComplete();
+        recordingSerial++;
+        BeginFrame();
+    }
+
+    void MarkAllComplete()
+    {
+        completedSerial = recordingSerial;
+        foreach (var other in frames)
+        {
+            if (other.Pending && other != frame)
+            {
+                device.WaitForFences(new ReadOnlySpan<VkFence>(ref other.Fence), true, -1);
+                device.ResetFences(new ReadOnlySpan<VkFence>(ref other.Fence));
+                other.Pending = false;
+                Recycle(other);
+            }
+        }
+    }
+
+    void Submit(Frame f, bool waitAcquire, int imageIndex)
+    {
+        var buffers = stackalloc VkCommandBufferSubmitInfo[2];
+        buffers[0] = new VkCommandBufferSubmitInfo { CommandBuffer = f.Upload };
+        buffers[1] = new VkCommandBufferSubmitInfo { CommandBuffer = f.Main };
+        var wait = new VkSemaphoreSubmitInfo { Semaphore = f.Acquired, StageMask = VkPipelineStageFlags2.AllTransferBit };
+        var signal = imageIndex >= 0
+            ? new VkSemaphoreSubmitInfo { Semaphore = presentReady[imageIndex], StageMask = VkPipelineStageFlags2.AllCommandsBit }
+            : default;
+        var submit = new VkSubmitInfo2
+        {
+            CommandBufferInfoCount = 2,
+            CommandBufferInfos = buffers,
+            WaitSemaphoreInfoCount = waitAcquire ? 1 : 0,
+            WaitSemaphoreInfos = waitAcquire ? &wait : null,
+            SignalSemaphoreInfoCount = imageIndex >= 0 ? 1 : 0,
+            SignalSemaphoreInfos = imageIndex >= 0 ? &signal : null,
+        };
+        queue.Submit2(new Span<VkSubmitInfo2>(&submit, 1), f.Fence);
+        f.Pending = true;
+        f.Serial = recordingSerial;
+    }
+
+    public void SwapBuffers(Rectangle? source, Rectangle? destination)
+    {
+        EndRendering();
+        var f = frame;
+        if (swapchainStale || swapchain.IsNull()) RecreateSwapchain();
+
+        int imageIndex = -1;
+        if (!swapchainStale)
+        {
+            var acquired = device.AcquireNextImageKHR(swapchain, -1, f.Acquired, VkFence.NullHandle, out imageIndex);
+            if (acquired == VkResult.ErrorOutOfDateKHR)
+            {
+                RecreateSwapchain();
+                imageIndex = -1;
+                if (!swapchainStale)
+                {
+                    acquired = device.AcquireNextImageKHR(swapchain, -1, f.Acquired, VkFence.NullHandle, out imageIndex);
+                    if (acquired is not (VkResult.Success or VkResult.SuboptimalKHR)) imageIndex = -1;
+                }
+            }
+            else if (acquired == VkResult.SuboptimalKHR) swapchainStale = true;
+            else if (acquired != VkResult.Success) imageIndex = -1;
+        }
+
+        if (imageIndex >= 0) BlitToSwapchain(f.Main, swapImages[imageIndex], source, destination);
+
+        CloseUploads(f.Upload);
+        f.Main.End();
+        Submit(f, waitAcquire: imageIndex >= 0, imageIndex);
+
+        if (imageIndex >= 0)
+        {
+            var sc = swapchain;
+            var ready = presentReady[imageIndex];
+            var presented = queue.PresentKHR(new VkPresentInfoKHR
+            {
+                WaitSemaphoreCount = 1,
+                WaitSemaphores = &ready,
+                SwapchainCount = 1,
+                Swapchains = &sc,
+                ImageIndices = &imageIndex,
+            });
+            if (presented is VkResult.ErrorOutOfDateKHR or VkResult.SuboptimalKHR) swapchainStale = true;
+        }
+
+        recordingSerial++;
+        frameIndex = (frameIndex + 1) % FramesInFlight;
+        BeginFrame();
+    }
+
+    void BlitToSwapchain(CommandBuffer cmd, VkImage target, Rectangle? source, Rectangle? destination)
+    {
+        var src = source ?? new Rectangle(0, 0, backbuffer.Width, backbuffer.Height);
+        var dst = destination ?? new Rectangle(0, 0, swapExtent.Width, swapExtent.Height);
+        backbuffer.Transition(cmd, 0, 1, 0, 1, VkImageLayout.TransferSrcOptimal);
+        ImageBarrier(cmd, target, VkImageAspectFlags.ColorBit, 0, 1, 0, 1, VkImageLayout.Undefined, VkImageLayout.TransferDstOptimal);
+        var clear = new VkClearColorValue { Float32 = new Brutal.Numerics.float4(0, 0, 0, 1) };
+        var range = new VkImageSubresourceRange { AspectMask = VkImageAspectFlags.ColorBit, LevelCount = 1, LayerCount = 1 };
+        if (dst.X != 0 || dst.Y != 0 || dst.Width != swapExtent.Width || dst.Height != swapExtent.Height)
+            cmd.ClearColorImage(target, VkImageLayout.TransferDstOptimal, &clear, new ReadOnlySpan<VkImageSubresourceRange>(&range, 1));
+        var blit = new VkImageBlit
+        {
+            SrcSubresource = new VkImageSubresourceLayers { AspectMask = VkImageAspectFlags.ColorBit, LayerCount = 1 },
+            DstSubresource = new VkImageSubresourceLayers { AspectMask = VkImageAspectFlags.ColorBit, LayerCount = 1 },
+        };
+        blit.SrcOffsets[0] = new VkOffset3D { X = src.X, Y = src.Y };
+        blit.SrcOffsets[1] = new VkOffset3D { X = src.Right, Y = src.Bottom, Z = 1 };
+        blit.DstOffsets[0] = new VkOffset3D { X = dst.X, Y = dst.Y };
+        blit.DstOffsets[1] = new VkOffset3D { X = dst.Right, Y = dst.Bottom, Z = 1 };
+        cmd.BlitImage(backbuffer.Image, VkImageLayout.TransferSrcOptimal, target, VkImageLayout.TransferDstOptimal,
+            new ReadOnlySpan<VkImageBlit>(&blit, 1), VkFilter.Linear);
+        ImageBarrier(cmd, target, VkImageAspectFlags.ColorBit, 0, 1, 0, 1, VkImageLayout.TransferDstOptimal, VkImageLayout.PresentSrcKHR);
+        backbuffer.Transition(cmd, 0, 1, 0, 1, boundToBackbuffer ? VkImageLayout.ColorAttachmentOptimal : VkImageLayout.ShaderReadOnlyOptimal);
+    }
+
+    #endregion
+
+    #region Barriers
+
+    internal static void ImageBarrier(CommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, int baseLevel, int levels,
+        int baseLayer, int layers, VkImageLayout from, VkImageLayout to)
+    {
+        var barrier = new VkImageMemoryBarrier2
+        {
+            SrcStageMask = VkPipelineStageFlags2.AllCommandsBit,
+            SrcAccessMask = VkAccessFlags2.MemoryWriteBit,
+            DstStageMask = VkPipelineStageFlags2.AllCommandsBit,
+            DstAccessMask = VkAccessFlags2.MemoryReadBit | VkAccessFlags2.MemoryWriteBit,
+            OldLayout = from,
+            NewLayout = to,
+            SrcQueueFamilyIndex = VK.QUEUE_FAMILY_IGNORED,
+            DstQueueFamilyIndex = VK.QUEUE_FAMILY_IGNORED,
+            Image = image,
+            SubresourceRange = new VkImageSubresourceRange
+            {
+                AspectMask = aspect,
+                BaseMipLevel = baseLevel,
+                LevelCount = levels,
+                BaseArrayLayer = baseLayer,
+                LayerCount = layers,
+            },
+        };
+        cmd.PipelineBarrier2(new VkDependencyInfo { ImageMemoryBarrierCount = 1, ImageMemoryBarriers = &barrier });
+    }
+
+    #endregion
+
+    #region Garbage
+
+    /// <summary>A Vulkan object freed once the GPU has finished the frame that last used it.</summary>
+    internal struct Garbage
+    {
+        public VkBuffer Buffer;
+        public VkImage Image;
+        public VmaAllocation Allocation;
+        public VkImageView View;
+        public VkImageView[] Views;
+    }
+
+    internal void Defer(Garbage garbage) => frame.Garbage.Add(garbage);
+
+    void Destroy(Garbage g)
+    {
+        if (g.Views != null) foreach (var v in g.Views) if (!v.IsNull()) device.DestroyImageView(v, null);
+        if (!g.View.IsNull()) device.DestroyImageView(g.View, null);
+        if (!g.Buffer.IsNull()) allocator.DestroyBuffer(g.Buffer, g.Allocation);
+        if (!g.Image.IsNull()) allocator.DestroyImage(g.Image, g.Allocation);
+    }
+
+    #endregion
+
+    public void Dispose()
+    {
+        if (current != this) return;
+        device.WaitIdle();
+        MarkAllComplete();
+        foreach (var f in frames)
+        {
+            Recycle(f);
+            device.DestroyFence(f.Fence, null);
+            device.DestroySemaphore(f.Acquired, null);
+            device.DestroyCommandPool(f.Pool, null);
+        }
+        DestroyBackbuffer();
+        DestroyDefaults();
+        DestroyPipelines();
+        DestroyRing();
+        foreach (var s in presentReady) device.DestroySemaphore(s, null);
+        if (!swapchain.IsNull()) device.DestroySwapchainKHR(swapchain, null);
+        instance.DestroySurfaceKHR(surface, null);
+        device.DestroyVmaAllocator(allocator);
+        device.Dispose();
+        instance.Dispose();
+        self.Free();
+        current = null;
+    }
+}

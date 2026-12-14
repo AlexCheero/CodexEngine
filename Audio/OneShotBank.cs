@@ -1,14 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Brutal.OpenAlApi;
+using CodexEngine.Framework.Audio;
 using Microsoft.Xna.Framework.Audio;
+using static Brutal.OpenAlApi.Al.Constants;
 
 namespace CodexEngine.Audio
 {
-    /// <summary>Preloaded clips and reusable FAudio voices on FNA's sound device. Owned by the playback thread.</summary>
+    /// <summary>Preloaded clips and reusable OpenAL sources. Owned by the playback thread.</summary>
     public sealed class OneShotBank : IDisposable
     {
-        /// <summary>One playing clip: its pool's voice and the play that started it (a reused voice is a new play).</summary>
+        /// <summary>One playing clip: its source and the play that started it (a reused source is a new play).</summary>
         public readonly struct Voice
         {
             internal readonly object Pool;
@@ -17,217 +20,148 @@ namespace CodexEngine.Audio
             public bool IsValid => Pool != null;
         }
 
+        /// <summary>
+        /// A ring of sources. Sources play any format, so one ring serves the bank; it holds
+        /// <c>voicesPerFormat</c> sources for each distinct clip format loaded, the same count the old FAudio pools had.
+        /// </summary>
         private sealed class VoicePool : IDisposable
         {
-            internal readonly SoundEffect FormatSource;
-            private readonly IntPtr[] voices;
-            private readonly int[] serials;
-            private int serial;
-            private readonly IntPtr output;
-            private readonly uint sourceChannels, outputChannels;
-            private readonly float[] centerMatrix, panMatrix;
-            private int next;
+            private readonly List<uint> sources = new List<uint>();
+            private readonly List<int> serials = new List<int>();
+            private int serial, next;
+            private readonly OneShotBank bank;
 
-            internal unsafe VoicePool(SoundEffect effect, int capacity, IntPtr output)
+            internal VoicePool(OneShotBank bank) { this.bank = bank; }
+
+            internal void Grow(int count)
             {
-                FormatSource = effect;
-                var device = SoundEffect.Device();
-                this.output = output;
-                sourceChannels = effect.channels;
-                outputChannels = device.DeviceDetails.OutputFormat.Format.nChannels;
-                centerMatrix = new float[sourceChannels * outputChannels];
-                panMatrix = new float[centerMatrix.Length];
-                voices = new IntPtr[capacity];
-                serials = new int[capacity];
-                try
+                for (int i = 0; i < count; i++)
                 {
-                    var send = new FAudio.FAudioSendDescriptor { pOutputVoice = output };
-                    var sends = new FAudio.FAudioVoiceSends { SendCount = 1, pSends = (IntPtr)(&send) };
-                    for (int i = 0; i < voices.Length; i++)
-                        Check(FAudio.FAudio_CreateSourceVoice(device.Handle, out voices[i], effect.formatPtr, 0,
-                            FAudio.FAUDIO_DEFAULT_FREQ_RATIO, IntPtr.Zero, (IntPtr)(&sends), IntPtr.Zero));
-                    FAudio.FAudioVoice_GetOutputMatrix(voices[0], output, sourceChannels, outputChannels, centerMatrix);
-                }
-                catch
-                {
-                    Dispose();
-                    throw;
+                    uint source = AudioDevice.GenSource();
+                    sources.Add(source);
+                    serials.Add(0);
+                    bank.ApplyFilter(source);
                 }
             }
+
+            internal IEnumerable<uint> Sources => sources;
 
             internal bool Owns(in Voice voice) => voice.Pool == this && serials[voice.Index] == voice.Serial;
 
-            internal bool IsPlaying(in Voice voice)
-            {
-                if (!Owns(voice)) return false;
-                FAudio.FAudioSourceVoice_GetState(voices[voice.Index], out var state, FAudio.FAUDIO_VOICE_NOSAMPLESPLAYED);
-                return state.BuffersQueued != 0;
-            }
+            internal bool IsPlaying(in Voice voice) => Owns(voice) && AudioDevice.IsPlaying(sources[voice.Index]);
 
             internal void SetVolume(in Voice voice, float volume)
             {
-                if (Owns(voice)) Check(FAudio.FAudioVoice_SetVolume(voices[voice.Index], volume, 0));
+                if (Owns(voice)) Al.PInvoke.Sourcef(sources[voice.Index], AL_GAIN, volume);
             }
 
             internal void Stop(in Voice voice)
             {
                 if (!Owns(voice)) return;
-                Check(FAudio.FAudioSourceVoice_Stop(voices[voice.Index], 0, 0));
-                Check(FAudio.FAudioSourceVoice_FlushSourceBuffers(voices[voice.Index]));
+                Al.PInvoke.SourceStop(sources[voice.Index]);
                 serials[voice.Index] = ++serial;
             }
 
-            internal unsafe Voice Play(SoundEffect effect, float volume, float speed, float pan)
+            internal Voice Play(SoundEffect effect, float volume, float speed, float pan)
             {
-                // Start searching after the last voice used. Recycle that ring's next voice if all are busy.
+                // Start searching after the last source used. Take that ring's next source if all are busy.
                 int index = next;
                 do
                 {
-                    FAudio.FAudioSourceVoice_GetState(voices[index], out var state, FAudio.FAUDIO_VOICE_NOSAMPLESPLAYED);
-                    if (state.BuffersQueued == 0) break;
-                    index = (index + 1) % voices.Length;
+                    if (!AudioDevice.IsPlaying(sources[index])) break;
+                    index = (index + 1) % sources.Count;
                     if (index == next)
                     {
-                        Check(FAudio.FAudioSourceVoice_Stop(voices[index], 0, 0));
-                        Check(FAudio.FAudioSourceVoice_FlushSourceBuffers(voices[index]));
+                        Al.PInvoke.SourceStop(sources[index]);
                         break;
                     }
                 } while (true);
-                next = (index + 1) % voices.Length;
-                IntPtr voice = voices[index];
-                fixed (float* matrix = pan == 0f ? centerMatrix : panMatrix)
-                {
-                    if (pan != 0f)
-                        SoundEffectInstance.SetPanMatrixCoefficients(pan, sourceChannels, outputChannels, matrix);
-                    Check(FAudio.FAudioVoice_SetOutputMatrix(voice, output, sourceChannels, outputChannels, (IntPtr)matrix, 0));
-                }
-                Check(FAudio.FAudioVoice_SetVolume(voice, volume, 0));
-                Check(FAudio.FAudioSourceVoice_SetFrequencyRatio(voice, speed, 0));
-                Check(FAudio.FAudioSourceVoice_SubmitSourceBuffer(voice, ref effect.handle, IntPtr.Zero));
-                Check(FAudio.FAudioSourceVoice_Start(voice, 0, 0));
+                next = (index + 1) % sources.Count;
+                uint source = sources[index];
+                Al.PInvoke.SourceStop(source);
+                Al.PInvoke.Sourcei(source, AL_BUFFER, (int)effect.buffer);
+                Al.PInvoke.Sourcei(source, AL_LOOPING, AL_FALSE);
+                AudioDevice.SetPan(source, effect.channels, pan);
+                Al.PInvoke.Sourcef(source, AL_GAIN, volume);
+                Al.PInvoke.Sourcef(source, AL_PITCH, speed);
+                Al.PInvoke.SourcePlay(source);
                 serials[index] = ++serial;
                 return new Voice(this, index, serials[index]);
             }
 
             public void Dispose()
             {
-                foreach (var voice in voices)
-                    if (voice != IntPtr.Zero) FAudio.FAudioVoice_DestroyVoice(voice);
+                foreach (var source in sources) AudioDevice.DeleteSource(source);
+                sources.Clear();
             }
         }
 
         private readonly string directory;
         private readonly int voicesPerFormat;
-        private readonly uint sampleRate;
-        private IntPtr submix;
-        private readonly List<VoicePool> pools = new List<VoicePool>();
-        private readonly Dictionary<string, (SoundEffect Effect, VoicePool Pool)> clips =
-            new Dictionary<string, (SoundEffect, VoicePool)>(StringComparer.OrdinalIgnoreCase);
+        private readonly VoicePool pool;
+        private readonly HashSet<(int Channels, uint Rate)> formats = new HashSet<(int, uint)>();
+        private readonly Dictionary<string, SoundEffect> clips = new Dictionary<string, SoundEffect>(StringComparer.OrdinalIgnoreCase);
+        private float cutoff = float.MaxValue;
+        private uint filter;
 
         public OneShotBank(string directory, int voicesPerFormat)
         {
             if (voicesPerFormat < 1) throw new ArgumentOutOfRangeException(nameof(voicesPerFormat));
             this.directory = directory;
             this.voicesPerFormat = voicesPerFormat;
-            var device = SoundEffect.Device();
-            var format = device.DeviceDetails.OutputFormat.Format;
-            sampleRate = format.nSamplesPerSec;
-            Check(FAudio.FAudio_CreateSubmixVoice(device.Handle, out submix, format.nChannels, sampleRate,
-                FAudio.FAUDIO_VOICE_USEFILTER, 0, IntPtr.Zero, IntPtr.Zero));
+            AudioDevice.Ensure();
+            pool = new VoicePool(this);
         }
 
-        public void SetLowPass(float cutoffHz) => SetLowPass(submix, sampleRate, cutoffHz);
-
-        public static void SetLowPass(SoundEffectInstance instance, float cutoffHz)
+        /// <summary>Cuts the highs of everything the bank plays above <paramref name="cutoffHz"/>.</summary>
+        public void SetLowPass(float cutoffHz)
         {
-            FAudio.FAudioVoice_GetVoiceDetails(instance.handle, out var details);
-            SetLowPass(instance.handle, details.InputSampleRate, cutoffHz);
+            cutoff = cutoffHz;
+            foreach (var source in pool.Sources) ApplyFilter(source);
         }
 
-        private static void SetLowPass(IntPtr voice, uint rate, float cutoffHz)
-        {
-            float frequency = cutoffHz >= rate / 6f ? FAudio.FAUDIO_DEFAULT_FILTER_FREQUENCY
-                : 2f * MathF.Sin(MathF.PI * cutoffHz / rate);
-            var filter = new FAudio.FAudioFilterParameters {
-                Type = FAudio.FAudioFilterType.FAudioLowPassFilter, Frequency = frequency, OneOverQ = 1f
-            };
-            Check(FAudio.FAudioVoice_SetFilterParameters(voice, ref filter, 0));
-        }
+        private void ApplyFilter(uint source) => AudioDevice.SetLowPass(source, ref filter, cutoff, 48000f);
+
+        public static void SetLowPass(SoundEffectInstance instance, float cutoffHz) => instance.SetLowPass(cutoffHz);
 
         public void Load(string name)
         {
             if (clips.ContainsKey(name)) return;
-            using var stream = File.OpenRead(Path.Combine(directory, name));
-            var effect = SoundEffect.FromStream(stream);
-            try
-            {
-                foreach (var pool in pools)
-                {
-                    if (Format(pool.FormatSource).SequenceEqual(Format(effect)))
-                    {
-                        clips.Add(name, (effect, pool));
-                        return;
-                    }
-                }
-                var newPool = new VoicePool(effect, voicesPerFormat, submix);
-                pools.Add(newPool);
-                clips.Add(name, (effect, newPool));
-            }
-            catch
-            {
-                effect.Dispose();
-                throw;
-            }
+            SoundEffect effect;
+            using (var stream = File.OpenRead(Path.Combine(directory, name))) effect = SoundEffect.FromStream(stream);
+            clips.Add(name, effect);
+            if (formats.Add((effect.channels, effect.sampleRate))) pool.Grow(voicesPerFormat);
         }
 
-        private static unsafe ReadOnlySpan<byte> Format(SoundEffect effect)
-        {
-            var format = (FAudio.FAudioWaveFormatEx*)effect.formatPtr;
-            return new ReadOnlySpan<byte>(format, sizeof(FAudio.FAudioWaveFormatEx) + format->cbSize);
-        }
-
-        /// <summary>Starts a clip on a free voice of its format, or on the oldest when all are busy, and returns the play.</summary>
-        public Voice Play(string name, float volume, float speed, float pan)
-        {
-            var clip = clips[name];
-            return clip.Pool.Play(clip.Effect, Math.Clamp(volume, 0f, 1f), Math.Clamp(speed, .5f, 2f), Math.Clamp(pan, -1f, 1f));
-        }
+        /// <summary>Starts a clip on a free source, or on the oldest when all are busy, and returns the play.</summary>
+        public Voice Play(string name, float volume, float speed, float pan) =>
+            pool.Play(clips[name], Math.Clamp(volume, 0f, 1f), Math.Clamp(speed, .5f, 2f), Math.Clamp(pan, -1f, 1f));
 
         /// <summary>The clip's length in seconds at its own rate.</summary>
-        public float Length(string name) => (float)clips[name].Effect.Duration.TotalSeconds;
+        public float Length(string name) => (float)clips[name].Duration.TotalSeconds;
 
-        /// <summary>Whether the play is still sounding (its voice was neither reused nor stopped).</summary>
-        public bool IsPlaying(in Voice voice) => voice.Pool is VoicePool pool && pool.IsPlaying(voice);
+        /// <summary>Whether the play is still sounding (its source was neither reused nor stopped).</summary>
+        public bool IsPlaying(in Voice voice) => voice.Pool is VoicePool p && p.IsPlaying(voice);
 
         /// <summary>Sets the play's volume (0 to 1) while it lasts.</summary>
         public void SetVolume(in Voice voice, float volume)
         {
-            if (voice.Pool is VoicePool pool) pool.SetVolume(voice, Math.Clamp(volume, 0f, 1f));
+            if (voice.Pool is VoicePool p) p.SetVolume(voice, Math.Clamp(volume, 0f, 1f));
         }
 
-        /// <summary>Ends the play at once and frees its voice.</summary>
+        /// <summary>Ends the play at once and frees its source.</summary>
         public void Stop(in Voice voice)
         {
-            if (voice.Pool is VoicePool pool) pool.Stop(voice);
-        }
-
-        private static void Check(uint result)
-        {
-            if (result != 0) throw new InvalidOperationException($"FAudio voice operation failed (0x{result:X8}).");
+            if (voice.Pool is VoicePool p) p.Stop(voice);
         }
 
         public void Dispose()
         {
-            // The mixer may still be reading the sample memory of any clip in the pool.
-            foreach (var pool in pools) pool.Dispose();
-            pools.Clear();
-            foreach (var clip in clips.Values) clip.Effect.Dispose();
+            pool.Dispose();
+            foreach (var clip in clips.Values) clip.Dispose();
             clips.Clear();
-            if (submix != IntPtr.Zero)
-            {
-                FAudio.FAudioVoice_DestroyVoice(submix);
-                submix = IntPtr.Zero;
-            }
+            AudioDevice.DeleteFilter(filter);
+            filter = 0;
         }
     }
 }

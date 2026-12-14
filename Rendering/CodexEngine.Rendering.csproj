@@ -2,22 +2,22 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <EffectsDir>$(MSBuildProjectDirectory)\obj\effects\$(Configuration)</EffectsDir>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ShaderOutputDir>$(MSBuildProjectDirectory)/obj/cfx/$(Configuration)</ShaderOutputDir>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
-    <ProjectReference Include="../ThirdParty/FNA/FNA.Core.csproj" />
-    <Content Include="../ThirdParty/FNA/native/win-x64/*.dll"
-             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../ThirdParty/FNA/Notices/*.txt"
-             Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(EffectsDir)\Surface.fxb;$(EffectsDir)\Character.fxb;$(EffectsDir)\AmbientOcclusion.fxb;$(EffectsDir)\Post.fxb;$(EffectsDir)\CrossCubeSky.fxb;$(EffectsDir)\SrgbSprite.fxb;$(EffectsDir)\ShadowTiles.fxb;$(EffectsDir)\Temporal.fxb"
-             Link="Content/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <ShaderSource Include="Shaders/*.fx;Shaders/*.hlsl" />
+    <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
+    <ProjectReference Include="../Tools/ShaderCompiler/CodexEngine.ShaderCompiler.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
-  <Target Name="CompileFnaEffects" BeforeTargets="PrepareForBuild"
-          Inputs="@(ShaderSource);$(MSBuildProjectDirectory)\CompileEffects.ps1;$(MSBuildProjectFullPath)"
-          Outputs="$(EffectsDir)\Surface.fxb;$(EffectsDir)\Character.fxb;$(EffectsDir)\AmbientOcclusion.fxb;$(EffectsDir)\Post.fxb;$(EffectsDir)\CrossCubeSky.fxb;$(EffectsDir)\SrgbSprite.fxb;$(EffectsDir)\ShadowTiles.fxb;$(EffectsDir)\Temporal.fxb">
-    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\CompileEffects.ps1&quot; -SourceDirectory &quot;$(MSBuildProjectDirectory)\Shaders&quot; -OutputDirectory &quot;$(EffectsDir)&quot;" />
-  </Target>
+  <!-- Slang effects (Tools/ShaderCompiler/CompileShaders.targets), loaded from Content/<name>.cfx at run time. -->
+  <ItemGroup>
+    <ShaderSource Include="Shaders/*.slang" Exclude="Shaders/*.inc.slang" />
+    <ShaderInclude Include="Shaders/*.inc.slang;../Framework/Shaders/*.inc.slang" />
+    <Content Include="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')" Exclude="$(ShaderOutputDir)/LightCulling.cfx"
+             Link="Content/%(Filename).cfx" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The engine's own compute pass (ClusteredLights) travels inside the assembly. -->
+    <EmbeddedResource Include="$(ShaderOutputDir)/LightCulling.cfx" LogicalName="CodexEngine.Rendering.LightCulling.cfx" />
+  </ItemGroup>
+  <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
 </Project>

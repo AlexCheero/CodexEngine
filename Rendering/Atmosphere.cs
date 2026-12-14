@@ -5,7 +5,7 @@ using Microsoft.Xna.Framework.Graphics;
 namespace CodexEngine.Rendering;
 
 /// <summary>
-/// How a level's fog departs from one flat colour and density, for effects that include Shaders/Atmosphere.hlsl.
+/// How a level's fog departs from one flat colour and density, for effects that include Shaders/Atmosphere.inc.slang.
 /// A level without an entry keeps its authored fog exactly.
 /// </summary>
 public sealed record Atmosphere

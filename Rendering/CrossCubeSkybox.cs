@@ -7,7 +7,7 @@ namespace CodexEngine.Rendering;
 /// A sky drawn from a horizontal-cross cubemap (4x3 faces: -X,+Z,+X,-Z in the middle row), in a left-handed world with +Y up.
 /// <paramref name="rotation"/> turns the sky about the vertical axis, in degrees: the sky geometry is rotated by it.
 /// <paramref name="gain"/> multiplies the stored texels in the pixel shader, so values above 1 reach an HDR target;
-/// see the sky conversion script (sky.py) for the encoding. <paramref name="effectPath"/> is CrossCubeSky.fxb.
+/// see the sky conversion script (sky.py) for the encoding. <paramref name="effectPath"/> is CrossCubeSky.cfx.
 /// </summary>
 public sealed class CrossCubeSkybox : IDisposable
 {

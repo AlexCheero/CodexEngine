@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The engine's framework: the XNA-shaped API forked from FNA 26.11 (Xna/, MS-PL, Notices/) over new backends:
+    Vulkan through BRUTAL (Vulkan/), SDL3 through BRUTAL (Platform/) and OpenAL Soft through BRUTAL (Audio/).
+    See Docs/Vulkan-port.md.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AssemblyName>CodexEngine.Framework</AssemblyName>
+    <RootNamespace>Microsoft.Xna.Framework</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+    <!-- Forked upstream code keeps its own style; BRUTAL analyzers ask for patterns the fork does not follow. -->
+    <NoWarn>$(NoWarn);CA2022;CA2255;CS0618;CS0649;CS0169;CS0414;CS8981;BRUTALCORE0011;SYSLIB1054</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Xna/**/*.cs;Vulkan/**/*.cs;Platform/**/*.cs;Audio/**/*.cs" />
+    <!-- The engine's sound banks drive voices directly, so they build into the framework. -->
+    <Compile Include="../Audio/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Ahwoo.Brutal.Vulkan" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.Vulkan.Vma" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.Vulkan.Abstractions" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.Sdl" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.OpenAl" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.Stb" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
+    <ProjectReference Include="../Tools/ShaderCompiler/CodexEngine.ShaderCompiler.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <!-- Slang effects build to .cfx before resources are gathered (Tools/ShaderCompiler/CompileShaders.targets). -->
+  <PropertyGroup>
+    <ShaderOutputDir>$(MSBuildProjectDirectory)/obj/cfx</ShaderOutputDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ShaderSource Include="Shaders/*.slang" Exclude="Shaders/*.inc.slang" />
+    <ShaderInclude Include="Shaders/*.inc.slang" />
+    <EmbeddedResource Include="@(ShaderSource->'obj/cfx/%(Filename).cfx')" LogicalName="CodexEngine.Framework.%(Filename).cfx" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Notices/*" Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
+</Project>

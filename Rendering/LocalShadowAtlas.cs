@@ -4,7 +4,7 @@ using Microsoft.Xna.Framework.Graphics;
 namespace CodexEngine.Rendering;
 
 /// <summary>
-/// Real-time shadows for the few local lights that matter most to the view (Shaders/LocalShadows.hlsl reads them).
+/// Real-time shadows for the few local lights that matter most to the view (Shaders/LocalShadows.inc.slang reads them).
 /// Each chosen light holds a row of the atlas: six square tiles around a point light, the first one for a spot.
 /// Every frame, call <see cref="Select"/> once the frame's <see cref="ClusteredLights"/> are built for the main
 /// view, then <see cref="Begin"/> and draw the casters of each tile <see cref="NextFace"/> hands out, from
@@ -74,7 +74,7 @@ public sealed class LocalShadowAtlas : IDisposable
     /// <summary>Tiles this frame will draw, after <see cref="Select"/>.</summary>
     public int Pending => queue.Count;
 
-    /// <param name="effectPath">ShadowTiles.fxb.</param>
+    /// <param name="effectPath">ShadowTiles.cfx.</param>
     /// <param name="tileSize">Texels along one side of a tile.</param>
     /// <param name="maxLights">Rows of the atlas: the most lights that can hold shadows.</param>
     public LocalShadowAtlas(GraphicsDevice gpu, string effectPath, int tileSize = 512, int maxLights = 4)
@@ -192,7 +192,7 @@ public sealed class LocalShadowAtlas : IDisposable
         }
     }
 
-    // The axes of a tile, as LocalShadows.hlsl derives them from the direction to a surface.
+    // The axes of a tile, as LocalShadows.inc.slang derives them from the direction to a surface.
     static void Basis(int face, Vector3 direction, out Vector3 right, out Vector3 up, out Vector3 forward)
     {
         switch (face)
@@ -298,7 +298,7 @@ public sealed class LocalShadowAtlas : IDisposable
         }
     }
 
-    /// <summary>For an effect that includes Shaders/LocalShadows.hlsl. Call after switching to the colour target.</summary>
+    /// <summary>For an effect that includes Shaders/LocalShadows.inc.slang. Call after switching to the colour target.</summary>
     public void BindReceiver(Effect material, bool enabled = true)
     {
         var p = material.Parameters;

@@ -1,0 +1,18 @@
+<Project>
+  <!--
+    Compiles @(ShaderSource) (.slang effects) to $(ShaderOutputDir)/<name>.cfx with Tools/ShaderCompiler before
+    resources and content are gathered. @(ShaderInclude) are dependencies only. The importing project references
+    CodexEngine.ShaderCompiler.csproj with ReferenceOutputAssembly="false" so it is built first.
+  -->
+  <PropertyGroup>
+    <ShaderCompilerDll>$(MSBuildThisFileDirectory)bin/$(Configuration)/net10.0/CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
+    <ShaderSearchPaths Condition="'$(ShaderSearchPaths)'==''">$(MSBuildThisFileDirectory)../../Framework/Shaders</ShaderSearchPaths>
+  </PropertyGroup>
+  <Target Name="CodexCompileShaders" AfterTargets="ResolveProjectReferences" BeforeTargets="PrepareResources"
+          Condition="'@(ShaderSource)'!=''"
+          Inputs="@(ShaderSource);@(ShaderInclude);$(ShaderCompilerDll)"
+          Outputs="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')">
+    <MakeDir Directories="$(ShaderOutputDir)" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(ShaderCompilerDll)&quot; -o &quot;$(ShaderOutputDir)&quot; -I &quot;$(ShaderSearchPaths)&quot; @(ShaderSource->'&quot;%(FullPath)&quot;',' ')" />
+  </Target>
+</Project>

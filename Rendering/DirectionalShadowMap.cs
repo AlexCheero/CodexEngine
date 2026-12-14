@@ -17,7 +17,7 @@ public sealed class DirectionalShadowMap : IDisposable
 {
     public const int MaxCascades = 4;
     // A tile's outer texels stay unused so the filter never reads its neighbour, and a receiver nearing the edge
-    // blends into the next cascade over this share of the tile. DirectionalShadows.hlsl receives both.
+    // blends into the next cascade over this share of the tile. DirectionalShadows.inc.slang receives both.
     const float BorderTexels = 4, Band = .12f;
     // How far ahead of the eye a cascade sits, in half-sizes. The eye stays inside when it looks along the light.
     const float Lead = .6f;
@@ -176,7 +176,7 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>Binds and clears the atlas and starts the first cascade.</summary>
     public void Begin()
     {
-        // DirectionalShadows.hlsl reserves pixel sampler 1 for this target.
+        // DirectionalShadows.inc.slang reserves pixel sampler 1 for this target.
         if (gpu.Textures[1] == depth) gpu.Textures[1] = null;
         gpu.SetRenderTarget(depth);
         gpu.BlendState = BlendState.Opaque;

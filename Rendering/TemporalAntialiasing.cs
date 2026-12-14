@@ -40,7 +40,7 @@ public sealed class TemporalAntialiasing : IDisposable
     /// <summary>This frame's offset in pixels, each axis within half a pixel.</summary>
     public Vector2 Offset { get; private set; }
 
-    /// <param name="effectPath">Temporal.fxb.</param>
+    /// <param name="effectPath">Temporal.cfx.</param>
     public TemporalAntialiasing(GraphicsDevice gpu, string effectPath)
     {
         this.gpu = gpu;

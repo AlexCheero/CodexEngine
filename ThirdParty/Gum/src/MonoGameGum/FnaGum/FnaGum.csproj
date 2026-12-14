@@ -196,7 +196,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\..\..\..\FNA\FNA.Core.csproj" PrivateAssets="All" />
+		<ProjectReference Include="..\..\..\..\..\Framework\CodexEngine.Framework.csproj" PrivateAssets="All" />
 		<ProjectReference Include="..\..\GumCommon\GumCommon.csproj" />
 	</ItemGroup>
 

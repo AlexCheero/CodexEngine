@@ -6,7 +6,7 @@ namespace CodexEngine.Rendering;
 
 /// <summary>
 /// A grid of light probes for what a lightmap cannot cover: moving objects and unbaked surfaces. Each probe holds
-/// irradiance on the six axes. Bind it and sample <c>ProbeIrradiance</c> from Shaders/IrradianceProbes.hlsl.
+/// irradiance on the six axes. Bind it and sample <c>ProbeIrradiance</c> from Shaders/IrradianceProbes.inc.slang.
 /// </summary>
 public sealed class IrradianceProbes : IDisposable
 {

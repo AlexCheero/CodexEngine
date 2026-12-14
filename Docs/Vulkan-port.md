@@ -1,0 +1,88 @@
+# Vulkan port (branch `vulkan-port`)
+
+The engine drops FNA's native stack (FNA3D, MojoShader effects, SDL bindings, FAudio, Theora/AV1) and renders with
+modern Vulkan through BRUTAL's bindings. The managed XNA-shaped API (`Game`, `GraphicsDevice`, `SpriteBatch`, the math
+types, `Effect`) stays: it is now the engine's own framework, `CodexEngine.Framework`, so Gum, the HUD and game code
+keep compiling. What sits under it is new.
+
+## Layout
+
+| Folder | What |
+| --- | --- |
+| `Framework/Xna` | The managed API forked from FNA 26.11 (MS-PL, `Framework/Notices`). Namespaces stay `Microsoft.Xna.Framework.*`. |
+| `Framework/Vulkan` | The GPU backend: `Gpu` (the old FNA3D entry points, now managed), device, swapchain, frames, resources, pipelines. |
+| `Framework/Platform` | Window, events, input, display modes and title storage on SDL3: FNA's `SDL3_FNAPlatform` over the SDL3-CS P/Invoke binding (`SDL3.Legacy.cs`), against the SDL3 library `Brutal.Sdl` ships; `SdlVulkan.cs` adds the Vulkan surface calls. |
+| `Framework/Audio` | `SoundEffect` / `SoundEffectInstance` on OpenAL Soft (`Brutal.OpenAl`). |
+| `Tools/ShaderCompiler` | Build-time Slang compiler (`Brutal.Slang`): `.slang` effect → `.cfx` (SPIR-V + reflection). `CompileShaders.targets` runs it for a project's `ShaderSource` items. |
+| `Framework/Shaders` | The stock effects (`SpriteEffect`, `BasicEffect`) and `Legacy.inc.slang` (`tex2D`, `tex2Dlod`, `texCUBElod`… for code ported from FX). |
+
+## Vulkan backend
+
+- Vulkan 1.3: dynamic rendering, synchronization2, extended dynamic state (cull, depth test/write/compare, stencil,
+  topology are dynamic; blend, formats, vertex layout and shaders key the pipeline cache).
+- Memory through VMA. Static buffers and textures are device-local and uploaded through a per-frame staging ring;
+  dynamic buffers (`DynamicVertexBuffer`, `SetDataOptions.Discard`/`NoOverwrite`) are renamed into the frame's
+  host-visible ring, so a write never stalls on the GPU.
+- Two frames in flight. Uniforms come from the frame's ring; textures and samplers are pushed per draw with
+  `VK_KHR_push_descriptor`. One set: binding 0 the uniforms, 1–15 storage buffers, 16+N pixel texture slot N
+  (N < 32, `GraphicsDevice.Textures`), 48+N vertex texture slot N (`GraphicsDevice.VertexTextures`). A storage
+  binding a program declares but nothing bound reads a zero buffer.
+- Layouts are tracked per image; render target switches end and begin dynamic rendering and insert the barriers.
+- Depth is reversed nowhere: XNA conventions hold (0 near, 1 far, `LessEqual`), and the clip-space Y flip and the
+  0..1 depth range are handled by a negative-height viewport, so shaders keep D3D conventions.
+
+## Effects
+
+An effect is one `.slang` file. Directives at its top name techniques and passes:
+
+```
+//! technique Surface
+//!   pass Main vertex=SurfaceVS fragment=SurfacePS
+//! sampler Albedo filter=Anisotropic address=Wrap   (optional: overrides the device sampler for that slot)
+```
+
+- Uniforms live in one `cbuffer Parameters` (`[[vk::binding(0,0)]]`) or, as in FX files, at global scope (Slang
+  gathers them into one buffer at binding 0). Column-major, so `EffectParameter` storage (16-byte registers, XNA
+  matrices stored by columns) copies straight into it. A global's initializer (`float ProbeScale = 1;`, in the effect
+  or a file it includes) is its default: the compiler records it and `Effect` starts with it.
+- Textures are combined samplers `[[vk::binding(16+N,0)]] Sampler2D Name`; setting the parameter binds slot N,
+  exactly like an FNA sampler register. A `//! sampler` directive may sit in an include beside its sampler.
+- Each entry point is compiled in a request of its own (asking one linked program for several crashes Slang on
+  some effects).
+- Vertex inputs keep their HLSL semantics; the compiler records semantic → location, and the pipeline matches them to
+  the bound vertex declarations by usage and index.
+- `Tools/ShaderCompiler` runs before the build and writes `Content/*.cfx` (the engine's in `CodexEngine.Rendering`,
+  the game's `World.cfx` in its own project); `LightCulling.cfx` is embedded in `CodexEngine.Rendering.dll`.
+- Compute passes: `//!   pass Name compute=Entry`, run with `EffectPass.Dispatch(x, y, z)`; storage buffers are
+  `StorageBuffer` objects bound with `GraphicsDevice.SetStorageBuffer(binding, buffer)`.
+
+### Ported from FX
+
+Every engine effect (`Rendering/Shaders`) and the game's `World`/`Terrain` were converted mechanically: texture +
+`sampler_state` pairs became combined samplers named after the texture (the old sampler name is a `#define`),
+techniques became directives, `POSITION`/`COLORn` outputs became `SV_Position`/`SV_TargetN`. Where one FX effect
+reused a sampler register across passes (World's pose atlas, corpse stage, corpse and water maps), the second
+texture moved to a slot of its own (16–21) or to the vertex slots.
+
+## Forward+
+
+- `ClusteredLights` gathers the frame's lights on the CPU as before, keeps the ones the view sees (nearest for their
+  range first) and writes their table (binding 2) and view-space bounds (binding 4). `Build` then dispatches
+  `Rendering/Shaders/LightCulling.slang`: one thread per cluster (16×9 tiles × 24 depth slices) tests every light's
+  bound and writes the cluster's list (binding 3) with the rules the CPU sort had (unbaked lights first, baked as
+  negative numbers, at most 16, the deepest-inside kept). `Crowded` went with the CPU sort.
+- `LocalLights.inc.slang` reads the lists and the table from the storage buffers instead of a float texture.
+- The game's `SceneRenderer` draws the opaque world into a depth prepass (the depth techniques, no colour) and then
+  the lit pass with `LessEqual` and no depth write (`SceneRenderer.DepthPrepass`, on by default).
+
+## Left out or changed
+
+- `Song`/`MediaPlayer`, `Video`, `Microphone`, `DynamicSoundEffectInstance` and the content readers for
+  `SkinnedEffect`, `EnvironmentMapEffect`, `AlphaTestEffect` and `DualTextureEffect` are gone; nothing used them.
+- `BasicEffect` always lights per pixel. Occlusion queries are stubbed: they complete at once and report every pixel visible.
+- `SoundEffectInstance.Apply3D` pans (OpenAL); one-shot and loop banks keep their APIs on OpenAL sources.
+
+## Status
+
+Everything builds (engine, Gum, UI, tests, the game and its checks). Nothing has run yet: the first run should use
+`CODEX_VULKAN_VALIDATION=1` to turn on the validation layers.

@@ -1,7 +1,7 @@
 # Gum runtime (FNA)
 
 `src/` holds the sources of Gum's FNA runtime, built from source by `Ui/CodexEngine.Ui.csproj` against the engine's
-FNA (`ThirdParty/FNA`) in place of the NuGet package `Gum.FNA` 2026.11.2.1 it was released as.
+framework (`Framework`, the XNA API forked from FNA, on Vulkan) in place of the NuGet package `Gum.FNA` 2026.11.2.1 it was released as.
 
 - Upstream: [vchelaru/Gum](https://github.com/vchelaru/Gum), tag `Release_November_02_2026`, commit
   `ad035443f8664fc4db9862b3e49e13dc41a3e8a4`. MIT: `src/LICENSE`, and `Notices/` for what ships to `Content/Licenses`.
@@ -21,7 +21,7 @@ files the same way, then carry these changes over (or drop the ones upstream has
 Project files:
 
 1. Both projects target `net10.0` only (upstream: `net8.0`, and `netstandard2.1` for GumCommon); `FnaGum.csproj`
-   references `../../../../FNA/FNA.Core.csproj`.
+   references `../../../../../Framework/CodexEngine.Framework.csproj` (was FNA's `FNA.Core.csproj`).
 2. `FULL_DIAGNOSTICS` is defined in Debug only. The released package defines it in Release too, and it turns on
    checks that allocate every frame (a `ToHashSet` of the gamepads in `FormsUtilities.UpdateGamepads`, among others):
    that was 296 of the 328 bytes a frame Gum allocated.
@@ -32,7 +32,7 @@ Sources, each removing an allocation that happened every frame:
 
 | File | Change | Bytes a frame before |
 |---|---|---|
-| `MonoGameGum/Input/Cursor.cs`, `Cursor.MonoGame.cs` | the touches kept as a count and the first point for this frame and the last, read into a buffer kept for the cursor's life through FNA's `TouchPanel.CopyState` (an engine addition, `ThirdParty/FNA/ORIGIN.md`). `GetTouchCollection` stays for code that wants a collection; the cursor reads through the new virtual `ReadTouches` | 32 (FNA's `TouchPanel.GetState()` makes a new collection each call, with or without a touch device) |
+| `MonoGameGum/Input/Cursor.cs`, `Cursor.MonoGame.cs` | the touches kept as a count and the first point for this frame and the last, read into a buffer kept for the cursor's life through FNA's `TouchPanel.CopyState` (an engine addition, `Framework/ORIGIN.md`). `GetTouchCollection` stays for code that wants a collection; the cursor reads through the new virtual `ReadTouches` | 32 (FNA's `TouchPanel.GetState()` makes a new collection each call, with or without a touch device) |
 | `MonoGameGum/Input/Keyboard.cs` | `IInputReceiverKeyboard.KeysTyped` returns an empty array when nothing was typed, else a list kept for the keyboard's life, instead of a `yield` iterator | about 40 per key combination checked, for the focused control each frame (Enter, Space, Tab, Shift+Tab...) |
 | `GumRuntime/InteractiveGue.cs` | the focused control's preview pass reuses one `RoutedEventArgs` | 24 for each level above the focused control |
 | `MonoGameGum/Forms/FormsUtilities.cs` | the loops that raise the modal and popup roots index the layers instead of a `foreach` over a `ReadOnlyCollection` | 40 while a modal screen is up |

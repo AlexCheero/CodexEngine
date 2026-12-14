@@ -1,0 +1,234 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Brutal.VulkanApi;
+using Microsoft.Xna.Framework.Graphics;
+
+namespace CodexEngine.Framework.Vulkan;
+
+/// <summary>
+/// A compiled effect (.cfx from Tools/ShaderCompiler) on the device: its SPIR-V modules, the reflection the
+/// <see cref="Effect"/> and the pipelines need, and one push-descriptor set layout over its resources.
+/// </summary>
+internal sealed unsafe class EffectProgram
+{
+    public enum ResourceKind : byte { CombinedSampler = 1, StorageBuffer = 2, StorageImage = 3, UniformBuffer = 4, SampledImage = 5 }
+
+    public struct Parameter
+    {
+        public string Name;
+        public EffectParameterClass Class;
+        public EffectParameterType Type;
+        public int Rows, Columns, Elements;
+        /// <summary>Offset in the uniform buffer, -1 for textures.</summary>
+        public int Offset;
+        /// <summary>Texture slot, -1 for uniforms.</summary>
+        public int Slot;
+        /// <summary>Bytes in the uniform buffer.</summary>
+        public int Size;
+        /// <summary>Where the <see cref="Effect"/> keeps the value, in FNA's register layout.</summary>
+        public int StorageOffset, StorageSize;
+    }
+
+    public struct Resource
+    {
+        public string Name;
+        public ResourceKind Kind;
+        public int Binding;
+        public byte Shape;
+    }
+
+    public struct Input
+    {
+        public string Semantic;
+        public int Index, Location;
+    }
+
+    public struct Shader
+    {
+        public VkShaderStageFlags Stage;
+        public byte[] Entry; // UTF-8, null-terminated
+        public VkShaderModule Module;
+        public Input[] Inputs;
+    }
+
+    public struct Pass
+    {
+        public string Name;
+        public int Vertex, Fragment;
+    }
+
+    public struct Technique
+    {
+        public string Name;
+        public Pass[] Passes;
+    }
+
+    public struct SamplerOverride
+    {
+        public int Slot, Filter, Address, Anisotropy;
+        public float LodBias;
+    }
+
+    public struct Default
+    {
+        public int Parameter;
+        public float[] Values;
+    }
+
+    static int nextId;
+    public readonly int Id;
+    public readonly int UniformSize, StorageSize;
+    public readonly Parameter[] Parameters;
+    public readonly Resource[] Resources;
+    public readonly Shader[] Shaders;
+    public readonly Technique[] Techniques;
+    public readonly SamplerOverride[] Samplers;
+    public readonly Default[] Defaults;
+    public readonly VkDescriptorSetLayout SetLayout;
+    public readonly VkPipelineLayout Layout;
+    /// <summary>Texture slots the program samples, with the shape each expects (2D, 3D, cube).</summary>
+    public readonly (int Slot, int Binding, byte Shape)[] Textures;
+
+    public EffectProgram(VulkanDevice owner, byte[] code)
+    {
+        Id = ++nextId;
+        using var reader = new BinaryReader(new MemoryStream(code), Encoding.UTF8);
+        if (reader.ReadUInt32() != 0x31584643) // "CFX1"
+            throw new InvalidOperationException("This data is not an effect compiled by CodexEngine.ShaderCompiler (.cfx).");
+
+        UniformSize = reader.ReadInt32();
+        Parameters = new Parameter[reader.ReadInt32()];
+        int storage = 0;
+        for (int i = 0; i < Parameters.Length; i++)
+        {
+            ref var p = ref Parameters[i];
+            p.Name = reader.ReadString();
+            p.Class = (EffectParameterClass) reader.ReadByte();
+            p.Type = (EffectParameterType) reader.ReadByte();
+            p.Rows = reader.ReadInt32();
+            p.Columns = reader.ReadInt32();
+            p.Elements = reader.ReadInt32();
+            p.Offset = reader.ReadInt32();
+            p.Slot = reader.ReadInt32();
+            p.Size = reader.ReadInt32();
+            p.StorageOffset = storage;
+            // One 16-byte register per row and element, as FNA's EffectParameter writes them.
+            p.StorageSize = p.Slot >= 0 ? 16 : Math.Max(1, p.Elements) * Math.Max(1, p.Rows) * 16;
+            storage += p.StorageSize;
+        }
+        StorageSize = storage;
+
+        Resources = new Resource[reader.ReadInt32()];
+        var textures = new List<(int, int, byte)>();
+        for (int i = 0; i < Resources.Length; i++)
+        {
+            Resources[i] = new Resource
+            {
+                Name = reader.ReadString(),
+                Kind = (ResourceKind) reader.ReadByte(),
+                Binding = reader.ReadInt32(),
+                Shape = reader.ReadByte(),
+            };
+            if (Resources[i].Kind is ResourceKind.CombinedSampler)
+                textures.Add((Resources[i].Binding - 16, Resources[i].Binding, Resources[i].Shape));
+        }
+        Textures = textures.ToArray();
+
+        Shaders = new Shader[reader.ReadInt32()];
+        for (int i = 0; i < Shaders.Length; i++)
+        {
+            byte stage = reader.ReadByte();
+            string entry = reader.ReadString();
+            byte[] spirv = reader.ReadBytes(reader.ReadInt32());
+            var inputs = new Input[reader.ReadInt32()];
+            for (int j = 0; j < inputs.Length; j++)
+                inputs[j] = new Input { Semantic = reader.ReadString(), Index = reader.ReadInt32(), Location = reader.ReadInt32() };
+            fixed (byte* words = spirv)
+            {
+                Shaders[i] = new Shader
+                {
+                    Stage = stage switch { 1 => VkShaderStageFlags.VertexBit, 5 => VkShaderStageFlags.FragmentBit, _ => VkShaderStageFlags.ComputeBit },
+                    Entry = Encoding.UTF8.GetBytes(entry + "\0"),
+                    Inputs = inputs,
+                    Module = owner.device.CreateShaderModule(new VkShaderModuleCreateInfo
+                    {
+                        CodeSize = (Brutal.ByteSize64) (ulong) spirv.Length,
+                        Code = (int*) words,
+                    }, null),
+                };
+            }
+        }
+
+        Techniques = new Technique[reader.ReadInt32()];
+        for (int t = 0; t < Techniques.Length; t++)
+        {
+            Techniques[t].Name = reader.ReadString();
+            Techniques[t].Passes = new Pass[reader.ReadInt32()];
+            for (int p = 0; p < Techniques[t].Passes.Length; p++)
+                Techniques[t].Passes[p] = new Pass { Name = reader.ReadString(), Vertex = reader.ReadInt32(), Fragment = reader.ReadInt32() };
+        }
+
+        Samplers = new SamplerOverride[reader.ReadInt32()];
+        for (int i = 0; i < Samplers.Length; i++)
+            Samplers[i] = new SamplerOverride
+            {
+                Slot = reader.ReadInt32(),
+                Filter = reader.ReadInt32(),
+                Address = reader.ReadInt32(),
+                Anisotropy = reader.ReadInt32(),
+                LodBias = reader.ReadSingle(),
+            };
+
+        var defaults = new List<Default>();
+        if (reader.BaseStream.Position < reader.BaseStream.Length)
+        {
+            int count = reader.ReadInt32();
+            for (int i = 0; i < count; i++)
+            {
+                string name = reader.ReadString();
+                var values = new float[reader.ReadInt32()];
+                for (int k = 0; k < values.Length; k++) values[k] = reader.ReadSingle();
+                int index = Array.FindIndex(Parameters, x => x.Name == name);
+                if (index >= 0) defaults.Add(new Default { Parameter = index, Values = values });
+            }
+        }
+        Defaults = defaults.ToArray();
+
+        // One push-descriptor set over everything the program binds.
+        var bindings = stackalloc VkDescriptorSetLayoutBinding[Math.Max(1, Resources.Length)];
+        for (int i = 0; i < Resources.Length; i++)
+            bindings[i] = new VkDescriptorSetLayoutBinding
+            {
+                Binding = Resources[i].Binding,
+                DescriptorType = DescriptorType(Resources[i].Kind),
+                DescriptorCount = 1,
+                StageFlags = VkShaderStageFlags.AllGraphics | VkShaderStageFlags.ComputeBit,
+            };
+        SetLayout = owner.device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo
+        {
+            Flags = VkDescriptorSetLayoutCreateFlags.PushDescriptorBitKHR,
+            BindingCount = Resources.Length,
+            Bindings = bindings,
+        }, null);
+        var setLayout = SetLayout;
+        Layout = owner.device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = 1, SetLayouts = &setLayout }, null);
+    }
+
+    public static VkDescriptorType DescriptorType(ResourceKind kind) => kind switch
+    {
+        ResourceKind.CombinedSampler => VkDescriptorType.CombinedImageSampler,
+        ResourceKind.StorageBuffer => VkDescriptorType.StorageBuffer,
+        ResourceKind.StorageImage => VkDescriptorType.StorageImage,
+        ResourceKind.SampledImage => VkDescriptorType.SampledImage,
+        _ => VkDescriptorType.UniformBuffer,
+    };
+
+    public void Destroy(VulkanDevice owner)
+    {
+        foreach (var s in Shaders) owner.device.DestroyShaderModule(s.Module, null);
+        owner.device.DestroyPipelineLayout(Layout, null);
+        owner.device.DestroyDescriptorSetLayout(SetLayout, null);
+    }
+}

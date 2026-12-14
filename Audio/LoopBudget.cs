@@ -3,7 +3,7 @@ using System;
 namespace CodexEngine.Audio
 {
     /// <summary>
-    /// The real voices a <see cref="LoopBudget"/> plays its emitters on (<see cref="LoopBank"/> on FAudio; a fake in checks).
+    /// The real voices a <see cref="LoopBudget"/> plays its emitters on (<see cref="LoopBank"/> on OpenAL; a fake in checks).
     /// A clip is an index below the clip count the budget was made with; a voice is an index below <see cref="Voices"/>.
     /// </summary>
     public interface ILoopVoices

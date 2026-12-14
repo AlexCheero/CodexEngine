@@ -42,7 +42,7 @@ public static class EnvironmentCube
             }
         float faceW = width / 4f, faceH = height / 3f;
 
-        // Radiance from the cross for a world direction, as Lighting.hlsl's CrossCubeUV finds it.
+        // Radiance from the cross for a world direction, as Lighting.inc.slang's CrossCubeUV finds it.
         Vector3 Sky(Vector3 d)
         {
             (d.X, d.Z) = (d.X * cos + d.Z * sin, d.Z * cos - d.X * sin);
