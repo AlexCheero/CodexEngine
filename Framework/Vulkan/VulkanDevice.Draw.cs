@@ -180,11 +180,16 @@ internal sealed unsafe partial class VulkanDevice
     {
         // Effects built from the same code share their modules and layouts.
         var key = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(code));
+        EffectProgram p;
         lock (sync)
         {
-            if (!programs.TryGetValue(key, out var p)) programs.Add(key, p = new EffectProgram(this, code));
-            return p;
+            if (programs.TryGetValue(key, out p)) return p;
+            programs.Add(key, p = new EffectProgram(this, code));
         }
+        // A new program builds the pipelines earlier runs drew it with now, while its effect loads, rather than on
+        // the frames that first draw with them (VulkanDevice.PipelineCache).
+        WarmPipelines(p);
+        return p;
     }
 
     public void ApplyEffect(EffectProgram p, int technique, int pass, UniformSlice slice)
@@ -585,12 +590,29 @@ internal sealed unsafe partial class VulkanDevice
     readonly record struct PipelineKey(int Program, int Vertex, int Fragment, int Layout, long Blend, int Color0, int Color1, int Color2, int Color3,
         int Depth, int Samples, int Topology, int Fill);
 
-    readonly Dictionary<PipelineKey, VkPipeline> pipelines = new();
+    /// <summary>A built pipeline and the recipe it was built from or recorded as (null for none).</summary>
+    readonly record struct PipelineEntry(VkPipeline Pipeline, PipelineRecipe Recipe);
 
-    // Vertex layouts: the declarations and rates of the bound streams.
+    readonly Dictionary<PipelineKey, PipelineEntry> pipelines = new();
+
+    // Vertex layouts: the declarations and rates of the bound streams. Equal descriptions share an index (layoutByText),
+    // whichever declaration objects they come from, so a recipe's layout and a drawn one key the same pipeline.
     readonly record struct LayoutKey(IntPtr E0, int S0, int F0, IntPtr E1, int S1, int F1, IntPtr E2, int S2, int F2, IntPtr E3, int S3, int F3, int Count);
     readonly Dictionary<LayoutKey, int> layoutIds = new();
     readonly List<(int Stride, int Frequency, VertexElement[] Elements)[]> layouts = [];
+    readonly List<string> layoutTexts = [];
+    readonly Dictionary<string, int> layoutByText = new();
+
+    /// <summary>The index of a layout with this description, added when new.</summary>
+    int LayoutIndex((int Stride, int Frequency, VertexElement[] Elements)[] description)
+    {
+        string text = LayoutText(description);
+        if (layoutByText.TryGetValue(text, out int index)) return index;
+        layouts.Add(description);
+        layoutTexts.Add(text);
+        layoutByText.Add(text, index = layouts.Count - 1);
+        return index;
+    }
 
     int CurrentLayout()
     {
@@ -608,8 +630,7 @@ internal sealed unsafe partial class VulkanDevice
                 for (int e = 0; e < elements.Length; e++) elements[e] = source[e];
                 description[i] = (streams[i].Stride, streams[i].Frequency, elements);
             }
-            layouts.Add(description);
-            vertexLayout = layouts.Count - 1;
+            vertexLayout = LayoutIndex(description);
             if (streamCount <= 4) layoutIds.Add(key, vertexLayout);
         }
         return vertexLayout;
@@ -627,15 +648,43 @@ internal sealed unsafe partial class VulkanDevice
         var key = new PipelineKey(program.Id, programPassVertex, programPassFragment, CurrentLayout(), BlendKey(blend),
             Color(0), Color(1), Color(2), Color(3), depthTarget == null ? 0 : (int) depthTarget.Format, samples,
             Formats.TopologyClass(type), fillModeNonSolid ? (int) rasterizer.fillMode : 0);
-        if (pipelines.TryGetValue(key, out var pipeline)) return pipeline;
-        pipeline = CreatePipeline(key, type, samples);
-        pipelines.Add(key, pipeline);
+        if (pipelines.TryGetValue(key, out var entry))
+        {
+            // A warmed pipeline drawn with: its recipe stays recorded (PipelineCache).
+            if (entry.Recipe is { Used: false } warmed) warmed.Used = true;
+            return entry.Pipeline;
+        }
+        var pipeline = CreatePipeline(program, key);
+        pipelines.Add(key, new PipelineEntry(pipeline, Record(program, key)));
         return pipeline;
     }
 
-    VkPipeline CreatePipeline(in PipelineKey key, PrimitiveType type, int samples)
+    static Gpu.BlendState BlendOf(long key) => new()
     {
-        var p = program;
+        colorSourceBlend = (Blend) (key & 15), colorDestinationBlend = (Blend) (key >> 4 & 15), colorBlendFunction = (BlendFunction) (key >> 8 & 15),
+        alphaSourceBlend = (Blend) (key >> 12 & 15), alphaDestinationBlend = (Blend) (key >> 16 & 15), alphaBlendFunction = (BlendFunction) (key >> 20 & 15),
+        colorWriteEnable = (ColorWriteChannels) (key >> 24 & 15), colorWriteEnable1 = (ColorWriteChannels) (key >> 28 & 15),
+        colorWriteEnable2 = (ColorWriteChannels) (key >> 32 & 15), colorWriteEnable3 = (ColorWriteChannels) (key >> 36 & 15),
+    };
+
+    /// <summary>A primitive type of the key's topology class (the exact topology is dynamic state).</summary>
+    static PrimitiveType TopologyOf(int topologyClass) => topologyClass switch
+    {
+        1 => PrimitiveType.LineList,
+        2 => PrimitiveType.PointListEXT,
+        _ => PrimitiveType.TriangleList,
+    };
+
+    /// <summary>
+    /// Builds the pipeline a key describes, from the key and the program alone (no bound state), so a recipe from an
+    /// earlier run builds the same pipeline a draw would (<see cref="WarmPipelines"/>).
+    /// </summary>
+    VkPipeline CreatePipeline(EffectProgram p, in PipelineKey key)
+    {
+        var type = TopologyOf(key.Topology);
+        int samples = key.Samples;
+        var blend = BlendOf(key.Blend);
+        int colorCount = key.Color0 == 0 ? 0 : key.Color1 == 0 ? 1 : key.Color2 == 0 ? 2 : key.Color3 == 0 ? 3 : 4;
         ref var vs = ref p.Shaders[key.Vertex];
         int stageCount = key.Fragment >= 0 ? 2 : 1;
         var stages = stackalloc VkPipelineShaderStageCreateInfo[2];
@@ -736,8 +785,9 @@ internal sealed unsafe partial class VulkanDevice
             var dynamicState = new VkPipelineDynamicStateCreateInfo { DynamicStateCount = 18, DynamicStates = dynamics };
 
             var colorFormats = stackalloc VkFormat[4];
-            for (int i = 0; i < colorCount; i++) colorFormats[i] = colorTargets[i].Msaa?.Format ?? colorTargets[i].Texture.Format;
-            var depthFormat = depthTarget?.Format ?? VkFormat.Undefined;
+            colorFormats[0] = (VkFormat) key.Color0; colorFormats[1] = (VkFormat) key.Color1;
+            colorFormats[2] = (VkFormat) key.Color2; colorFormats[3] = (VkFormat) key.Color3;
+            var depthFormat = (VkFormat) key.Depth;
             var rendering = new VkPipelineRenderingCreateInfo
             {
                 ColorAttachmentCount = colorCount,
@@ -762,16 +812,18 @@ internal sealed unsafe partial class VulkanDevice
                 Layout = p.Layout,
             };
             VkPipeline created;
-            var result = device.CreateGraphicsPipelines(VkPipelineCache.NullHandle, new ReadOnlySpan<VkGraphicsPipelineCreateInfo>(&info, 1), null,
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var result = device.CreateGraphicsPipelines(pipelineCache, new ReadOnlySpan<VkGraphicsPipelineCreateInfo>(&info, 1), null,
                 new ReadOnlySpan<VkPipeline>(&created, 1));
             if (result != VkResult.Success) throw new InvalidOperationException("Pipeline creation failed: " + result);
+            PipelineCreated(started);
             return created;
         }
     }
 
     void DestroyPipelines()
     {
-        foreach (var p in pipelines.Values) device.DestroyPipeline(p, null);
+        foreach (var p in pipelines.Values) device.DestroyPipeline(p.Pipeline, null);
         pipelines.Clear();
         foreach (var p in computePipelines.Values) device.DestroyPipeline(p, null);
         computePipelines.Clear();

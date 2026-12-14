@@ -163,6 +163,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         self = GCHandle.Alloc(this, GCHandleType.Normal);
         current = this;
 
+        CreatePipelineCache(properties);
         BeginFrame();
         CreateDefaults();
         CreateSwapchain();
@@ -215,14 +216,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     {
         var old = swapchain;
         var capabilities = physical.GetSurfaceCapabilitiesKHR(surface);
-        var extent = capabilities.CurrentExtent;
-        if (extent.Width == -1 || extent.Width == 0)
-        {
-            var (w, h) = SdlVulkan.DrawableSize(window);
-            extent = new VkExtent2D(
-                Math.Clamp(w, capabilities.MinImageExtent.Width, capabilities.MaxImageExtent.Width),
-                Math.Clamp(h, capabilities.MinImageExtent.Height, capabilities.MaxImageExtent.Height));
-        }
+        var extent = SurfaceExtent(capabilities);
         if (extent.Width == 0 || extent.Height == 0)
         {
             // Minimized: keep the old swapchain (or none) until the window has a size again.
@@ -278,8 +272,30 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         swapchainStale = false;
     }
 
+    /// <summary>The size a swapchain for the surface would have now; 0x0 while the window is minimized.</summary>
+    VkExtent2D SurfaceExtent(in VkSurfaceCapabilitiesKHR capabilities)
+    {
+        var extent = capabilities.CurrentExtent;
+        if (extent.Width == -1 || extent.Width == 0)
+        {
+            var (w, h) = SdlVulkan.DrawableSize(window);
+            extent = new VkExtent2D(
+                Math.Clamp(w, capabilities.MinImageExtent.Width, capabilities.MaxImageExtent.Width),
+                Math.Clamp(h, capabilities.MinImageExtent.Height, capabilities.MaxImageExtent.Height));
+        }
+        return extent;
+    }
+
     void RecreateSwapchain()
     {
+        // Minimized: there is nothing to build, so don't stall the GPU for it every frame either.
+        // Keep the swapchain marked stale; presenting is skipped until the window has a size again.
+        var extent = SurfaceExtent(physical.GetSurfaceCapabilitiesKHR(surface));
+        if (extent.Width == 0 || extent.Height == 0)
+        {
+            swapchainStale = true;
+            return;
+        }
         device.WaitIdle();
         MarkAllComplete();
         CreateSwapchain();
@@ -370,6 +386,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         // Uploads wait for every earlier use of what they write: one barrier at the top of the upload buffer.
         FullBarrier(f.Upload);
         ResetCommandState();
+        PipelineCacheFrame();
     }
 
     /// <summary>Frees what the GPU finished with and returns the frame's ring chunks.</summary>
@@ -468,19 +485,19 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         int imageIndex = -1;
         if (!swapchainStale)
         {
-            var acquired = device.AcquireNextImageKHR(swapchain, -1, f.Acquired, VkFence.NullHandle, out imageIndex);
+            // When no image is acquired (imageIndex stays -1), f.Acquired is left unsignaled and the submit below
+            // neither waits on it nor signals a present semaphore, so the frame's semaphores stay balanced.
+            var acquired = AcquireImage(f.Acquired, out imageIndex);
             if (acquired == VkResult.ErrorOutOfDateKHR)
             {
                 RecreateSwapchain();
-                imageIndex = -1;
                 if (!swapchainStale)
                 {
-                    acquired = device.AcquireNextImageKHR(swapchain, -1, f.Acquired, VkFence.NullHandle, out imageIndex);
-                    if (acquired is not (VkResult.Success or VkResult.SuboptimalKHR)) imageIndex = -1;
+                    acquired = AcquireImage(f.Acquired, out imageIndex);
+                    if (acquired == VkResult.ErrorOutOfDateKHR) swapchainStale = true;
                 }
             }
-            else if (acquired == VkResult.SuboptimalKHR) swapchainStale = true;
-            else if (acquired != VkResult.Success) imageIndex = -1;
+            if (acquired == VkResult.SuboptimalKHR) swapchainStale = true;
         }
 
         if (imageIndex >= 0) BlitToSwapchain(f.Main, swapImages[imageIndex], source, destination);
@@ -494,15 +511,20 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         {
             var sc = swapchain;
             var ready = presentReady[imageIndex];
-            var presented = queue.PresentKHR(new VkPresentInfoKHR
+            var info = new VkPresentInfoKHR
             {
                 WaitSemaphoreCount = 1,
                 WaitSemaphores = &ready,
                 SwapchainCount = 1,
                 Swapchains = &sc,
                 ImageIndices = &imageIndex,
-            });
+            };
+            // Called through the function table: Brutal's Queue.PresentKHR throws on VK_ERROR_OUT_OF_DATE_KHR,
+            // which is a normal result here (minimize, restore, resize). On out-of-date the present's semaphore
+            // wait still executes, so presentReady[imageIndex] is free again once the swapchain is rebuilt.
+            var presented = queue.PInvoke.vkQueuePresentKHR.Invoke(queue.Handle, &info);
             if (presented is VkResult.ErrorOutOfDateKHR or VkResult.SuboptimalKHR) swapchainStale = true;
+            else if (presented != VkResult.Success) ThrowVk(presented, "vkQueuePresentKHR");
         }
 
         recordingSerial++;
@@ -510,6 +532,28 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         BeginFrame();
         ResumeQueries();
     }
+
+    /// <summary>
+    /// Acquires the next swapchain image, signalling <paramref name="signal"/>. Returns Success or SuboptimalKHR with an index,
+    /// or ErrorOutOfDateKHR (and every other non-error result) with -1, in which case nothing is signalled. Other errors throw.
+    /// </summary>
+    VkResult AcquireImage(VkSemaphore signal, out int imageIndex)
+    {
+        // Through the function table: Brutal's AcquireNextImageKHR throws on VK_ERROR_OUT_OF_DATE_KHR.
+        int index = -1;
+        var result = device.PInvoke.vkAcquireNextImageKHR.Invoke(device.Handle, swapchain, -1, signal, VkFence.NullHandle, &index);
+        if (result is VkResult.Success or VkResult.SuboptimalKHR)
+        {
+            imageIndex = index;
+            return result;
+        }
+        imageIndex = -1;
+        if (result is VkResult.ErrorOutOfDateKHR or VkResult.Timeout or VkResult.NotReady) return result;
+        ThrowVk(result, "vkAcquireNextImageKHR");
+        return result;
+    }
+
+    static void ThrowVk(VkResult result, string call) => throw new VkResultError(result, $"Vulkan call to {call} failed with error: {result}");
 
     void BlitToSwapchain(CommandBuffer cmd, VkImage target, Rectangle? source, Rectangle? destination)
     {
@@ -609,6 +653,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         DestroyBackbuffer();
         DestroyDefaults();
         DestroyPipelines();
+        DestroyPipelineCache();
         DestroyRing();
         foreach (var s in presentReady) device.DestroySemaphore(s, null);
         if (!swapchain.IsNull()) device.DestroySwapchainKHR(swapchain, null);

@@ -948,6 +948,17 @@ namespace Microsoft.Xna.Framework
 						SDL.SDL_EnableScreenSaver();
 					}
 
+					// Window Minimize/Restore: no drawing while there is no surface to present to.
+					else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_WINDOW_MINIMIZED)
+					{
+						game.IsMinimized = true;
+					}
+					else if (	evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_WINDOW_RESTORED ||
+							evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_WINDOW_MAXIMIZED	)
+					{
+						game.IsMinimized = false;
+					}
+
 					// Window Resize
 					else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
 					{
@@ -2633,7 +2644,17 @@ namespace Microsoft.Xna.Framework
 					if (	game.Window != null &&
 						evt->window.windowID == SDL.SDL_GetWindowID(game.Window.Handle)	)
 					{
-						game.RedrawWindow();
+						/* This runs inside a native callback, where an exception cannot be caught
+						 * and ends the process. The window's live state is checked here as well as
+						 * game.IsMinimized (in RedrawWindow), because a minimize/restore event may still
+						 * be queued when this runs. A minimized window has nothing to draw to, and a
+						 * paint skipped during restore is made up by the next Tick. The device itself
+						 * also copes with an out-of-date or 0x0 swapchain.
+						 */
+						if ((SDL.SDL_GetWindowFlags(WrapWindow(game.Window.Handle)) & SDL.SDL_WindowFlags.SDL_WINDOW_MINIMIZED) == 0)
+						{
+							game.RedrawWindow();
+						}
 						return false;
 					}
 				}

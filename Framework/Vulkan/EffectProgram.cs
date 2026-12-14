@@ -49,6 +49,8 @@ internal sealed unsafe class EffectProgram
     {
         public VkShaderStageFlags Stage;
         public byte[] Entry; // UTF-8, null-terminated
+        /// <summary>The entry point's name (<see cref="Entry"/> as a string), which the pipeline recipes name shaders by.</summary>
+        public string Name;
         public VkShaderModule Module;
         public Input[] Inputs;
     }
@@ -90,6 +92,11 @@ internal sealed unsafe class EffectProgram
     public readonly VkPipelineLayout Layout;
     /// <summary>Texture slots the program samples, with the shape each expects (2D, 3D, cube).</summary>
     public readonly (int Slot, int Binding, byte Shape)[] Textures;
+    /// <summary>
+    /// Names the effect across runs and rebuilds: a hash of its techniques, passes and entry points, not of its code, so
+    /// the pipeline recipes recorded for it (VulkanDevice.PipelineCache) still apply after its shaders change.
+    /// </summary>
+    public readonly string Fingerprint;
 
     public EffectProgram(VulkanDevice owner, byte[] code)
     {
@@ -151,6 +158,7 @@ internal sealed unsafe class EffectProgram
                 {
                     Stage = stage switch { 1 => VkShaderStageFlags.VertexBit, 5 => VkShaderStageFlags.FragmentBit, _ => VkShaderStageFlags.ComputeBit },
                     Entry = Encoding.UTF8.GetBytes(entry + "\0"),
+                    Name = entry,
                     Inputs = inputs,
                     Module = owner.device.CreateShaderModule(new VkShaderModuleCreateInfo
                     {
@@ -169,6 +177,7 @@ internal sealed unsafe class EffectProgram
             for (int p = 0; p < Techniques[t].Passes.Length; p++)
                 Techniques[t].Passes[p] = new Pass { Name = reader.ReadString(), Vertex = reader.ReadInt32(), Fragment = reader.ReadInt32() };
         }
+        Fingerprint = FingerprintOf(Techniques, Shaders);
 
         Samplers = new SamplerOverride[reader.ReadInt32()];
         for (int i = 0; i < Samplers.Length; i++)
@@ -214,6 +223,30 @@ internal sealed unsafe class EffectProgram
         }, null);
         var setLayout = SetLayout;
         Layout = owner.device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = 1, SetLayouts = &setLayout }, null);
+    }
+
+    static string FingerprintOf(Technique[] techniques, Shader[] shaders)
+    {
+        var text = new StringBuilder();
+        foreach (var t in techniques)
+        {
+            text.Append(t.Name).Append('{');
+            foreach (var p in t.Passes)
+                text.Append(p.Name).Append(':')
+                    .Append(p.Vertex >= 0 ? shaders[p.Vertex].Name : "").Append(',')
+                    .Append(p.Fragment >= 0 ? shaders[p.Fragment].Name : "").Append(';');
+            text.Append('}');
+        }
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()));
+        return Convert.ToHexString(hash, 0, 8);
+    }
+
+    /// <summary>The index of the shader with this entry point and stage, or -1.</summary>
+    public int FindShader(string name, VkShaderStageFlags stage)
+    {
+        for (int i = 0; i < Shaders.Length; i++)
+            if (Shaders[i].Stage == stage && Shaders[i].Name == name) return i;
+        return -1;
     }
 
     public static VkDescriptorType DescriptorType(ResourceKind kind) => kind switch

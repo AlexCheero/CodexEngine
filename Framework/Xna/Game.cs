@@ -121,6 +121,12 @@ namespace Microsoft.Xna.Framework
 			set;
 		}
 
+		/* Set by the platform from window minimize/restore events. While minimized the
+		 * window has no surface to present to, so Tick skips Draw (as XNA did) and sleeps
+		 * for InactiveSleepTime instead of spinning the loop.
+		 */
+		internal bool IsMinimized;
+
 		private bool INTERNAL_isMouseVisible;
 		public bool IsMouseVisible
 		{
@@ -539,6 +545,10 @@ namespace Microsoft.Xna.Framework
 			{
 				suppressDraw = false;
 			}
+			else if (IsMinimized)
+			{
+				System.Threading.Thread.Sleep(InactiveSleepTime);
+			}
 			else
 			{
 				/* Draw/EndDraw should not be called if BeginDraw returns false.
@@ -566,7 +576,7 @@ namespace Microsoft.Xna.Framework
 			 * Additionally, if we haven't even started yet, be quiet until we have!
 			 * -flibit
 			 */
-			if (gameTime.TotalGameTime != TimeSpan.Zero && BeginDraw())
+			if (gameTime.TotalGameTime != TimeSpan.Zero && !IsMinimized && BeginDraw())
 			{
 				Draw(new GameTime(gameTime.TotalGameTime, TimeSpan.Zero));
 				EndDraw();

@@ -28,24 +28,7 @@ internal sealed unsafe partial class VulkanDevice
             throw new InvalidOperationException("Dispatch needs a compute pass applied first.");
         EndRendering();
         var cmd = frame.Main;
-        if (!computePipelines.TryGetValue((p.Id, programPassVertex), out var pipeline))
-        {
-            ref var cs = ref p.Shaders[programPassVertex];
-            fixed (byte* name = cs.Entry)
-            {
-                var info = new VkComputePipelineCreateInfo
-                {
-                    Stage = new VkPipelineShaderStageCreateInfo { Stage = VkShaderStageFlags.ComputeBit, Module = cs.Module, Name = name },
-                    Layout = p.Layout,
-                };
-                VkPipeline created;
-                var result = device.CreateComputePipelines(VkPipelineCache.NullHandle, new ReadOnlySpan<VkComputePipelineCreateInfo>(&info, 1), null,
-                    new ReadOnlySpan<VkPipeline>(&created, 1));
-                if (result != VkResult.Success) throw new InvalidOperationException("Compute pipeline creation failed: " + result);
-                pipeline = created;
-            }
-            computePipelines.Add((p.Id, programPassVertex), pipeline);
-        }
+        var pipeline = ComputePipeline(p, programPassVertex);
         // What drew before may still read what this dispatch writes (a second view's light lists).
         FullBarrier(cmd);
         cmd.BindPipeline(VkPipelineBindPoint.Compute, pipeline);
@@ -54,5 +37,32 @@ internal sealed unsafe partial class VulkanDevice
         descriptorsDirty = true;
         cmd.Dispatch(Math.Max(1, x), Math.Max(1, y), Math.Max(1, z));
         FullBarrier(cmd);
+    }
+
+    /// <summary>
+    /// The compute pipeline of a program's compute shader, built on first need. It depends on nothing but the shader, so
+    /// <see cref="WarmPipelines"/> builds every one when the program loads.
+    /// </summary>
+    VkPipeline ComputePipeline(EffectProgram p, int shader)
+    {
+        if (computePipelines.TryGetValue((p.Id, shader), out var pipeline)) return pipeline;
+        ref var cs = ref p.Shaders[shader];
+        fixed (byte* name = cs.Entry)
+        {
+            var info = new VkComputePipelineCreateInfo
+            {
+                Stage = new VkPipelineShaderStageCreateInfo { Stage = VkShaderStageFlags.ComputeBit, Module = cs.Module, Name = name },
+                Layout = p.Layout,
+            };
+            VkPipeline created;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var result = device.CreateComputePipelines(pipelineCache, new ReadOnlySpan<VkComputePipelineCreateInfo>(&info, 1), null,
+                new ReadOnlySpan<VkPipeline>(&created, 1));
+            if (result != VkResult.Success) throw new InvalidOperationException("Compute pipeline creation failed: " + result);
+            pipeline = created;
+            PipelineCreated(started);
+        }
+        computePipelines.Add((p.Id, shader), pipeline);
+        return pipeline;
     }
 }

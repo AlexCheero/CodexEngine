@@ -20,6 +20,12 @@ keep compiling. What sits under it is new.
 
 - Vulkan 1.3: dynamic rendering, synchronization2, extended dynamic state (cull, depth test/write/compare, stencil,
   topology are dynamic; blend, formats, vertex layout and shaders key the pipeline cache).
+- Pipelines are built before they are drawn with, and kept across runs (`VulkanDevice.PipelineCache.cs`): a `VkPipelineCache`
+  saved per GPU, and a recipe file of every pipeline drawn with (effect fingerprint, entry points, vertex layout, blend, target
+  formats, samples, topology class, fill). When an effect loads, its recipes are built at once (during the loading screen), and
+  its compute pipelines too, so a match's first frames do not stall on first draws. Recipes name an effect by its techniques and
+  entry points, so they outlive shader edits. Files in `%LOCALAPPDATA%\CodexEngine\<game>\PipelineCache`, or the folder
+  `CODEX_PIPELINE_CACHE` names (`0`: none); saved at dispose and after 600 frames without a new pipeline.
 - Memory through VMA. Static buffers and textures are device-local and uploaded through a per-frame staging ring;
   dynamic buffers (`DynamicVertexBuffer`, `SetDataOptions.Discard`/`NoOverwrite`) are renamed into the frame's
   host-visible ring, so a write never stalls on the GPU.
