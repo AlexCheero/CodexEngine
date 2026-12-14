@@ -313,6 +313,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     {
         EndRendering();
         bool rebind = boundToBackbuffer;
+        // Hand the old backbuffer back before it goes: releasing it after Destroy would record a barrier on a null image.
+        if (rebind) ReleaseTargets();
         DestroyBackbuffer();
         presentInterval = parameters.presentationInterval;
         CreateBackbuffer(ref parameters);

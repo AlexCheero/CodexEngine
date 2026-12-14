@@ -116,6 +116,8 @@ internal sealed class GpuTexture
     /// <summary>Moves the given subresources to <paramref name="to"/> on <paramref name="cmd"/>.</summary>
     public void Transition(CommandBuffer cmd, int baseLevel, int levels, int baseLayer, int layers, VkImageLayout to)
     {
+        // Destroyed (a target disposed while still bound): nothing left to move.
+        if (Image.IsNull()) return;
         var first = Layouts[baseLevel * Layers + baseLayer];
         bool uniform = true;
         for (int level = baseLevel; level < baseLevel + levels && uniform; level++)
