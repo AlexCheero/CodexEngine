@@ -79,7 +79,13 @@ texture moved to a slot of its own (16–21) or to the vertex slots.
 
 - `Song`/`MediaPlayer`, `Video`, `Microphone`, `DynamicSoundEffectInstance` and the content readers for
   `SkinnedEffect`, `EnvironmentMapEffect`, `AlphaTestEffect` and `DualTextureEffect` are gone; nothing used them.
-- `BasicEffect` always lights per pixel. Occlusion queries are stubbed: they complete at once and report every pixel visible.
+- `BasicEffect` always lights per pixel.
+- Occlusion queries use Vulkan occlusion query pools (precise where the GPU supports it). Begin and End close the current
+  render pass, so a query may span several passes; one still open at a submit (`Flush`, a frame end) carries on in the
+  next slot of its pool and the result sums them. A result is ready once that frame's fence has signalled; `PixelCount`
+  waits for it.
+- `ClusteredLights.Build` dispatches the light culling: build the frame's lights before its first render pass, or the
+  dispatch ends that pass and the next draw starts a new one.
 - `SoundEffectInstance.Apply3D` pans (OpenAL); one-shot and loop banks keep their APIs on OpenAL sources.
 
 ## Status

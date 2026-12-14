@@ -385,13 +385,20 @@ internal static unsafe class Gpu
 
     #region Queries
 
-    // Occlusion queries: nothing uses them; they report everything visible.
-    public static IntPtr CreateQuery(IntPtr device) => (IntPtr) 1;
-    public static void AddDisposeQuery(IntPtr device, IntPtr query) { }
-    public static void QueryBegin(IntPtr device, IntPtr query) { }
-    public static void QueryEnd(IntPtr device, IntPtr query) { }
-    public static byte QueryComplete(IntPtr device, IntPtr query) => 1;
-    public static int QueryPixelCount(IntPtr device, IntPtr query) => int.MaxValue;
+    public static IntPtr CreateQuery(IntPtr device) => Wrap(Device(device).CreateQuery());
+
+    public static void AddDisposeQuery(IntPtr device, IntPtr query)
+    {
+        var q = Free<GpuQuery>(query);
+        if (q != null && VulkanDevice.Current != null) VulkanDevice.Current.DestroyQuery(q);
+    }
+
+    public static void QueryBegin(IntPtr device, IntPtr query) => Device(device).BeginQuery(Unwrap<GpuQuery>(query));
+    public static void QueryEnd(IntPtr device, IntPtr query) => Device(device).EndQuery(Unwrap<GpuQuery>(query));
+    public static byte QueryComplete(IntPtr device, IntPtr query) => Device(device).QueryComplete(Unwrap<GpuQuery>(query)) ? (byte) 1 : (byte) 0;
+
+    public static int QueryPixelCount(IntPtr device, IntPtr query) =>
+        (int) Math.Min(Device(device).QueryPixelCount(Unwrap<GpuQuery>(query)), int.MaxValue);
 
     #endregion
 

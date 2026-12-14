@@ -33,7 +33,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     internal readonly int queueFamily;
     internal readonly VmaAllocator allocator;
     internal readonly VkPhysicalDeviceLimits limits;
-    readonly bool fillModeNonSolid, samplerAnisotropy;
+    readonly bool fillModeNonSolid, samplerAnisotropy, occlusionQueryPrecise;
 
     // Presentation.
     readonly IntPtr window;
@@ -106,6 +106,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         var supported = physical.GetFeatures();
         fillModeNonSolid = supported.FillModeNonSolid;
         samplerAnisotropy = supported.SamplerAnisotropy;
+        occlusionQueryPrecise = supported.OcclusionQueryPrecise;
         AdapterName = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) properties.DeviceName);
 
         var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
@@ -118,6 +119,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             IndependentBlend = supported.IndependentBlend,
             ShaderClipDistance = supported.ShaderClipDistance,
             DepthClamp = supported.DepthClamp,
+            OcclusionQueryPrecise = occlusionQueryPrecise,
         };
         var vulkan12 = new VkPhysicalDeviceVulkan12Features { ScalarBlockLayout = true, HostQueryReset = true };
         var vulkan13 = new VkPhysicalDeviceVulkan13Features
@@ -402,6 +404,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     {
         EndRendering();
         var f = frame;
+        SuspendQueries();
         CloseUploads(f.Upload);
         f.Main.End();
         Submit(f, waitAcquire: false, imageIndex: -1);
@@ -411,6 +414,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         MarkAllComplete();
         recordingSerial++;
         BeginFrame();
+        ResumeQueries();
     }
 
     void MarkAllComplete()
@@ -477,6 +481,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
 
         if (imageIndex >= 0) BlitToSwapchain(f.Main, swapImages[imageIndex], source, destination);
 
+        SuspendQueries();
         CloseUploads(f.Upload);
         f.Main.End();
         Submit(f, waitAcquire: imageIndex >= 0, imageIndex);
@@ -499,6 +504,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         recordingSerial++;
         frameIndex = (frameIndex + 1) % FramesInFlight;
         BeginFrame();
+        ResumeQueries();
     }
 
     void BlitToSwapchain(CommandBuffer cmd, VkImage target, Rectangle? source, Rectangle? destination)
@@ -568,6 +574,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         public VmaAllocation Allocation;
         public VkImageView View;
         public VkImageView[] Views;
+        public VkQueryPool QueryPool;
     }
 
     internal void Defer(Garbage garbage) => frame.Garbage.Add(garbage);
@@ -578,6 +585,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         if (!g.View.IsNull()) device.DestroyImageView(g.View, null);
         if (!g.Buffer.IsNull()) allocator.DestroyBuffer(g.Buffer, g.Allocation);
         if (!g.Image.IsNull()) allocator.DestroyImage(g.Image, g.Allocation);
+        if (!g.QueryPool.IsNull()) device.DestroyQueryPool(g.QueryPool, null);
     }
 
     #endregion
