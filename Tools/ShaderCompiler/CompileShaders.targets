@@ -12,7 +12,12 @@
           Condition="'@(ShaderSource)'!=''"
           Inputs="@(ShaderSource);@(ShaderInclude);$(ShaderCompilerDll)"
           Outputs="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')">
+    <!-- A build with OutDir set on the command line puts the compiler there instead of its own bin. -->
+    <PropertyGroup>
+      <_CodexShaderCompiler>$(ShaderCompilerDll)</_CodexShaderCompiler>
+      <_CodexShaderCompiler Condition="!Exists('$(_CodexShaderCompiler)')">$(OutDir)CodexEngine.ShaderCompiler.dll</_CodexShaderCompiler>
+    </PropertyGroup>
     <MakeDir Directories="$(ShaderOutputDir)" />
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(ShaderCompilerDll)&quot; -o &quot;$(ShaderOutputDir)&quot; -I &quot;$(ShaderSearchPaths)&quot; @(ShaderSource->'&quot;%(FullPath)&quot;',' ')" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(_CodexShaderCompiler)&quot; -o &quot;$(ShaderOutputDir)&quot; -I &quot;$(ShaderSearchPaths)&quot; @(ShaderSource->'&quot;%(FullPath)&quot;',' ')" />
   </Target>
 </Project>
