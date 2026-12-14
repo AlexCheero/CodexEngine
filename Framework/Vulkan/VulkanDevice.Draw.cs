@@ -395,10 +395,11 @@ internal sealed unsafe partial class VulkanDevice
         var cmd = frame.Main;
 
         var pipeline = GetPipeline(type);
-        if (!pipeline.Equals(boundPipeline))
+        // BRUTAL's handles have only Equals(object), which boxes: compare the raw handles (every draw passes here).
+        if (pipeline.VkHandle != boundPipeline.VkHandle)
         {
             cmd.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
-            if (boundPipeline.IsNull() || !boundLayout.Equals(program.Layout)) descriptorsDirty = true;
+            if (boundPipeline.IsNull() || boundLayout.VkHandle != program.Layout.VkHandle) descriptorsDirty = true;
             boundPipeline = pipeline;
             boundLayout = program.Layout;
         }
