@@ -76,9 +76,19 @@ static class EffectCompiler
     {
         var source = File.ReadAllText(path);
         var (techniques, samplers) = ParseDirectives(source, path);
-        // Sampler directives also come from the files the effect includes (where the sampler is declared).
+        // Technique and sampler directives also come from the files the effect includes (where the entry points or the
+        // samplers are declared), after the effect's own.
         foreach (var included in IncludedFiles(path, includes).Skip(1))
-            samplers.AddRange(ParseDirectives(string.Join('\n', File.ReadAllLines(included).Where(l => l.TrimStart().StartsWith("//! sampler"))), included).Item2);
+        {
+            var directives = File.ReadAllLines(included).Select(l => l.TrimStart().StartsWith("//!") ? l : "");
+            var (moreTechniques, moreSamplers) = ParseDirectives(string.Join('\n', directives), included);
+            foreach (var t in moreTechniques)
+            {
+                if (techniques.Any(e => e.Name == t.Name)) throw new InvalidOperationException($"{included}: technique {t.Name} is declared twice");
+                techniques.Add(t);
+            }
+            samplers.AddRange(moreSamplers);
+        }
         if (techniques.Count == 0) techniques.Add(DefaultTechnique(source, path));
 
         // Every entry point once, in the order the passes name them.
