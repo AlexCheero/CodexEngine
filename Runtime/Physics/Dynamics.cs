@@ -403,6 +403,16 @@ public partial class CollisionWorld
     /// <summary>Shared world-space anchor and normalized orthogonal joint axes. Limits are in degrees.</summary>
     public PhysicsConstraint CreateSwingTwistJoint(RigidBody first, RigidBody second, Vector3 position, Vector3 twistAxis,
         Vector3 planeAxis, float twistMin, float twistMax, float normalHalfCone, float planeHalfCone)
+        => CreateSwingTwistJoint(first, second, position, twistAxis, planeAxis, twistAxis, planeAxis, twistMin, twistMax, normalHalfCone, planeHalfCone);
+
+    /// <summary>
+    /// A swing-twist joint whose limits are centred away from the bodies' present pose: the first body's frame
+    /// (<paramref name="twistAxis1"/>, <paramref name="planeAxis1"/>) and the second's (<paramref name="twistAxis2"/>,
+    /// <paramref name="planeAxis2"/>) are each given in world space now, and the joint's zero is where the two frames meet
+    /// (a ragdoll's limb measured from its socket's natural middle, not from the pose it fell in). Limits are in degrees.
+    /// </summary>
+    public PhysicsConstraint CreateSwingTwistJoint(RigidBody first, RigidBody second, Vector3 position, Vector3 twistAxis1,
+        Vector3 planeAxis1, Vector3 twistAxis2, Vector3 planeAxis2, float twistMin, float twistMax, float normalHalfCone, float planeHalfCone)
     {
         if (first.World != this || second.World != this) throw new ArgumentException("Both bodies must belong to this collision world.");
         using var settings = SwingTwistConstraintSettings.Create();
@@ -410,12 +420,10 @@ public partial class CollisionWorld
         var anchor = Native(position);
         settings.SetPosition1(anchor);
         settings.SetPosition2(anchor);
-        var twist = Native(twistAxis);
-        settings.SetTwistAxis1(twist);
-        settings.SetTwistAxis2(twist);
-        var plane = Native(planeAxis);
-        settings.SetPlaneAxis1(plane);
-        settings.SetPlaneAxis2(plane);
+        settings.SetTwistAxis1(Native(twistAxis1));
+        settings.SetTwistAxis2(Native(twistAxis2));
+        settings.SetPlaneAxis1(Native(planeAxis1));
+        settings.SetPlaneAxis2(Native(planeAxis2));
         settings.SetTwistMinAngle(twistMin * Mathf.Deg2Rad);
         settings.SetTwistMaxAngle(twistMax * Mathf.Deg2Rad);
         settings.SetNormalHalfConeAngle(normalHalfCone * Mathf.Deg2Rad);
