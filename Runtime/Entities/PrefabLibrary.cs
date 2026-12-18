@@ -35,6 +35,9 @@ public sealed class PrefabLibrary
         return loaded[key] = new Prefab(this, key, Resolve(PrefabFile.Load(PathOf(key)), key));
     }
 
+    /// <summary>A prefab from nodes made in code, in place of one read from a file: nothing is written.</summary>
+    public Prefab Make(string key, PrefabFile file) => loaded[key] = new Prefab(this, key, Resolve(file, key));
+
     /// <summary>Forgets what was read, so changed files are read again. What was spawned stays as it is.</summary>
     public void Reload()
     {
@@ -209,6 +212,10 @@ public sealed class Prefab
             foreach (var d in parts[i].Defaults) d.Apply(world, ids[i]);
         }
     }
+
+    /// <summary>A component of the root: the data every copy of the prefab shares.</summary>
+    public ref T Get<T>() where T : struct, IComponent => ref World.Get<T>(Root);
+    public bool Have<T>() where T : struct, IComponent => World.Have<T>(Root);
 
     /// <summary>An entity of the prefab by its <see cref="Name"/> (0: none), in <see cref="PrefabLibrary.World"/>. For load time.</summary>
     public int Find(string name)
