@@ -205,6 +205,18 @@ namespace CodexNetworking.Sync.StateSync
         public Remover RemoverAt(int index) => _entries[index].Remove;
         public Presence PresenceAt(int index) => _entries[index].Has;
         public Carrier CarrierAt(int index) => _entries[index].Carry;
+        /// <summary>The ghost's component as it was drawn at <paramref name="renderTick"/>: the values <paramref name="history"/>
+        /// holds around it, blended. False when nothing of it was received (or it is not replicated).</summary>
+        public bool TrySample<T>(ReceivedHistory history, uint netId, double renderTick, out T value) where T : unmanaged, IComponent
+        {
+            int id = ComponentMeta<T>.Id;
+            for (int i = 0; i < _entries.Count; i++)
+                if (_entries[i].ComponentId == id)
+                    return TypedEntry<T>.Sample(netId, renderTick, history.Stores[i], out value, out _, out _);
+            value = default;
+            return false;
+        }
+
         public Interpolator InterpolatorAt(int index) => _entries[index].Interpolate;
         public Holder HolderAt(int index) => _entries[index].Held;
         public EventWriter EventWriterAt(int index) => _entries[index].WriteEvents;
@@ -413,14 +425,28 @@ namespace CodexNetworking.Sync.StateSync
 
             public static bool Interpolate(EcsWorld world, int entityId, uint netId, double renderTick, object store)
             {
+                if (!Sample(netId, renderTick, store, out T value, out int fromTick, out int toTick))
+                    return false;
+                var copy = new Interpolated<T> { Value = value, FromTick = fromTick, ToTick = toTick };
+                if (world.Have<Interpolated<T>>(entityId))
+                    world.Get<Interpolated<T>>(entityId) = copy;
+                else
+                    world.Add(entityId, copy);
+                return true;
+            }
+
+            /// <summary>The received values around <paramref name="renderTick"/> blended, and the ticks they are of.</summary>
+            public static bool Sample(uint netId, double renderTick, object store, out T value, out int fromTick, out int toTick)
+            {
+                value = default;
+                fromTick = int.MinValue;
+                toTick = int.MaxValue;
                 var received = (ReceivedStore<T>)store;
                 int row = received.RowOf(netId);
                 if (row < 0)
                     return false;
                 int start = row * ReceivedHistoryLength;
                 // The two samples around the render time: newest at or below, oldest at or above.
-                int fromTick = int.MinValue;
-                int toTick = int.MaxValue;
                 T from = default;
                 T to = default;
                 for (int i = 0; i < ReceivedHistoryLength; i++)
@@ -441,7 +467,6 @@ namespace CodexNetworking.Sync.StateSync
                 }
                 if (fromTick == int.MinValue && toTick == int.MaxValue)
                     return false;
-                T value;
                 if (fromTick == int.MinValue)
                 {
                     value = to;
@@ -458,11 +483,6 @@ namespace CodexNetworking.Sync.StateSync
                     IInterpolator<T> interpolator = NetInterpolator<T>.Instance;
                     value = interpolator != null ? interpolator.Interpolate(from, to, alpha) : alpha < 0.5f ? from : to;
                 }
-                var copy = new Interpolated<T> { Value = value, FromTick = fromTick, ToTick = toTick };
-                if (world.Have<Interpolated<T>>(entityId))
-                    world.Get<Interpolated<T>>(entityId) = copy;
-                else
-                    world.Add(entityId, copy);
                 return true;
             }
 

@@ -351,6 +351,9 @@ relevance and players who come and go. Input sync (`InputSyncSession`) is only f
 7. **Presentation of remote entities** reads `Interpolated<T>`, never `T`. Presentation of predicted entities reads
    `T` plus `CorrectionOffset<T>.Offset`. A view that works in all modes reads a render-pose presentation
    component that one system fills from whichever source the entity has (section 12).
+   A predicted system that aims at a remote entity is neither: its tick is replayed with every snapshot, so it samples
+   the entity at its input's own view time (`client.TrySample<T>(netId, ViewLag.Decode(tick, lag), out value)`), where
+   the server's `LagCompensator` puts it, never at `Interpolated<T>`, which has moved on by then.
 8. **Relevance**: `GridRelevance<TPosition>` over the one position component every placed entity has; the server sets
    each client's viewpoint every tick. Entities without that component go to everyone, so only true globals lack it.
    With `SnapshotWriter.DespawnIrrelevant` on, set `StateSyncConfig.EventsCreateGhosts = false`.

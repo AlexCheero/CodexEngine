@@ -241,6 +241,15 @@ namespace CodexNetworking.Sync.StateSync
             }
         }
 
+        /// <summary>
+        /// A ghost's component as it was drawn at <paramref name="renderTick"/>, from the values received around it.
+        /// A predicted system that reads other entities must use this with its input's own view time
+        /// (<see cref="ViewLag.Decode"/>), not <see cref="Interpolated{T}"/>: a replayed tick would otherwise see them where
+        /// they are drawn now and predict something else than it first did, and than the server's rewind judges.
+        /// </summary>
+        public bool TrySample<T>(uint netId, double renderTick, out T value) where T : unmanaged, IComponent =>
+            _registry.TrySample(_reader.History, netId, renderTick, out value);
+
         public override void OnPacket(int connection, ushort sequence, ReadOnlySpan<byte> payload)
         {
             if (payload.Length < 1)
