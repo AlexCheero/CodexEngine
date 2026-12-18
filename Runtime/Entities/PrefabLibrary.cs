@@ -110,6 +110,8 @@ public sealed class Prefab
     }
 
     public readonly string Key;
+    /// <summary>The prefab this one is made from: its root is that one's root with changes. Null for most.</summary>
+    public readonly string Base;
     readonly Part[] spawned;
     // Everything below the root lies in one allocation group, apart from the roots: a root's big components then do not
     // leave gaps the size of them beside each child.
@@ -126,6 +128,7 @@ public sealed class Prefab
     internal Prefab(PrefabLibrary library, string key, List<PrefabPart> parts)
     {
         Key = key;
+        Base = parts[0].Prefab;
         World = library.World;
         var all = new Part[parts.Count];
         var values = new List<(ComponentType Type, object Value)>[parts.Count];
