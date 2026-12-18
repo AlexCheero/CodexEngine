@@ -148,26 +148,32 @@ public sealed class EditorUi : IDisposable
     }
 
     /// <summary>A section's title; clicked, it folds. True: its rows show.</summary>
-    public bool Section(string title, Color? ink = null, string help = null) => Section(title, ink, help, false, out _);
+    public bool Section(string title, Color? ink = null, string help = null) => Section(title, ink, help, [], out _);
 
-    /// <summary>A section with an x at its end, which takes it away.</summary>
-    public bool Section(string title, Color? ink, string help, bool canRemove, out bool removed)
+    /// <summary>A section with small buttons at its end, the first one last: each a sign and what it does. <paramref name="sign"/>: the one clicked, or 0.</summary>
+    public bool Section(string title, Color? ink, string help, ReadOnlySpan<(char Sign, string Help)> signs, out char sign)
     {
         y += 4;
         var r = Next();
         string id = panelId + "#" + title;
-        var x = new Rectangle(r.Right - Row, r.Y, Row, r.Height);
-        bool over = IsOver(r), overX = canRemove && IsOver(x);
+        bool over = IsOver(r);
+        int at = over && mouse.X < r.Right ? (r.Right - 1 - mouse.X) / Row : -1;
+        if (at >= signs.Length) at = -1;
         if (over && help != null) tip = help;
-        if (overX) tip = "Remove it";
-        removed = overX && Clicked;
-        if (over && !overX && Clicked && !folded.Remove(id)) folded.Add(id);
+        if (at >= 0) tip = signs[at].Help;
+        sign = at >= 0 && Clicked ? signs[at].Sign : '\0';
+        if (over && at < 0 && Clicked && !folded.Remove(id)) folded.Add(id);
         bool open = !folded.Contains(id);
         if (Visible(r))
         {
             Fill(r, Bar);
-            Write((open ? "- " : "+ ") + title, r.X + 4, r.Y + 2, ink ?? Ink, r.Width - Row);
-            if (canRemove) { if (overX) Fill(x, Over); Write("x", x.X + (x.Width - font.Advance) / 2, x.Y + 2, overX ? Red : Dim, x.Width); }
+            Write((open ? "- " : "+ ") + title, r.X + 4, r.Y + 2, ink ?? Ink, r.Width - Row * Math.Max(1, signs.Length));
+            for (int i = 0; i < signs.Length; i++)
+            {
+                var one = new Rectangle(r.Right - Row * (i + 1), r.Y, Row, r.Height);
+                if (i == at) Fill(one, Over);
+                Write(signs[i].Sign.ToString(), one.X + (one.Width - font.Advance) / 2, one.Y + 2, i != at ? Dim : signs[i].Sign == 'x' ? Red : Ink, one.Width);
+            }
         }
         return open;
     }

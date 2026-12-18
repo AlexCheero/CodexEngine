@@ -64,9 +64,25 @@ To set a game up:
 On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.
 
 - Add a component with ADD COMPONENT, take one off with its x. A change on an entity of a nested prefab is kept in the open file only and shows in amber; right click the component's title to go back.
+- The `c` in a component's title copies its values; on any entity, of any open prefab, `v` then pastes them over the same component, or `PASTE <component>` adds it.
 - `+ ENTITY`, `+ PREFAB` (then click one in the list), `COPY` (Ctrl+D), `DELETE` (Del). Drag an entity in the tree onto another to hang it there; it stays where it is in the view.
-- Left click picks, the arrows move, Alt+click puts the entity on the surface under the mouse. Right drag turns the view, the middle button slides it, F frames all, Shift+F the entity.
+- Left click picks. Handles, about the prefab's axes: `MOVE` (W) arrows and squares, `TURN` (E) a ring round each axis, `SIZE` (R) one handle, as a transform has one scale.
+  Ctrl while dragging: whole centimetres, steps of 5 degrees, tenths of the size. Arrow keys, Page Up and Page Down nudge by 5 mm (Shift 1 mm, Ctrl 5 cm).
+  Alt+click puts the entity on the surface under the mouse.
+- Ctrl+click, in the tree or the view, picks several or lets one go. Moving, turning (about the last one picked), size, `COPY`, `DELETE` and pasting a component then go for all of them;
+  the inspector shows and changes the last one picked. An entity below another picked one goes along with it once. Dragging in the tree takes one entity.
+- Right drag turns the view, the middle button slides it, F frames all, Shift+F the entity.
+- `MAKE IT A PREFAB`: the selected entity and all below it become a prefab file by the name in the box under the search, nested here in their place. Place and turn stay here, its root is at its own origin.
+  The file is written at once and undo leaves it. When other prefabs change entities below the one selected, they are listed and it asks for a second click: those changes would be lost.
 - Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved`).
+
+The prefab files, with the box under the search for the name (`Folder/name`; with the box empty, the button fills in a first guess to change). Undo does not cover these:
+
+- `NEW`: an empty prefab, written with SAVE. `COPY`: a file like the open prefab, unsaved changes included, written at once.
+- `RENAME`: the open prefab gets the name, in every prefab that nests it or is made from it too, open ones and their undo steps included. Only the key changes in those files. The `Name` component stays.
+- `DELETE`: refused while other prefabs use it; they are listed above the others, to open. Otherwise a second click deletes it; the file goes to `.codex/deleted`.
+- The editor knows prefab files only. A game's data, tools and code may name prefab keys too: search the project for the old key after renaming, and before deleting.
+
 - The entities that came with a nested prefab are moved or deleted in that prefab, not here.
 
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.

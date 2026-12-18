@@ -27,17 +27,20 @@ public sealed class PrefabDocument
     const int MostSteps = 300;
     readonly EditorProject project;
     readonly Dictionary<int, EditorNode> nodes = new();
-    readonly List<(string Selected, string Text)> undo = new(), redo = new();
+    readonly List<(string[] Selection, string Text)> undo = new(), redo = new();
+    readonly List<string> selection = new();
     string current, saved, onDisk;
     int settled;
 
-    public readonly string Key;
+    public string Key { get; private set; }
     public EcsWorld World { get; private set; }
     public int Root { get; private set; }
     /// <summary>Counts every change.</summary>
     public int Revision { get; private set; }
-    /// <summary>The selected entity's path.</summary>
-    public string Selected = "";
+    /// <summary>The selected entity's path: the last one picked when there are several. Set, it is the only one.</summary>
+    public string Selected { get => selection[^1]; set { selection.Clear(); selection.Add(value); } }
+    /// <summary>The selected entities' paths, in the order they were picked; never empty.</summary>
+    public IReadOnlyList<string> Selection => selection;
 
     public PrefabDocument(EditorProject project, string key, string unsaved = null)
     {
@@ -169,6 +172,34 @@ public sealed class PrefabDocument
         return found;
     }
 
+    // ---------------------------------------------------------------- the selection
+    /// <summary>Picks one more entity, or lets go of one picked (the last one stays).</summary>
+    public void Pick(string path)
+    {
+        if (!selection.Contains(path)) selection.Add(path);
+        else if (selection.Count > 1) selection.Remove(path);
+    }
+
+    /// <summary>The selected entities, the last one picked last.</summary>
+    public List<int> Picked() => selection.Select(Find).Where(id => id != 0).ToList();
+
+    /// <summary>The selected entities that are not below another selected one: what moves or goes takes along what is below it.</summary>
+    public List<int> Tops()
+    {
+        var all = Picked();
+        return all.Where(id => !all.Exists(other => other != id && World.IsWithin(id, other))).ToList();
+    }
+
+    void Select(IReadOnlyList<string> paths)
+    {
+        var there = paths.Where(p => Find(p) != 0).ToArray();
+        selection.Clear();
+        if (there.Length > 0) selection.AddRange(there); else selection.Add(nodes[Root].Path);
+    }
+
+    /// <summary>One of the file's own entities below the root: those of a nested prefab are its file's.</summary>
+    public bool CanLeave(int id) => id != Root && !nodes[id].Inside;
+
     // ---------------------------------------------------------------- changing
     public void Set(int id, ComponentType type, object value) { type.Set(World, id, value); Changed(); }
     public void Remove(int id, ComponentType type) { type.Remove(World, id); Changed(); }
@@ -183,12 +214,20 @@ public sealed class PrefabDocument
 
     void Changed() { Revision++; Transforms.Update(World, Root); }
 
-    /// <summary>Puts an entity at a place in the prefab's space, its turn and size kept.</summary>
-    public void MoveTo(int id, System.Numerics.Vector3 place)
+    /// <summary>Where the selected entities are, for <see cref="Carry"/>.</summary>
+    public List<(int Id, WorldTransform At)> Grab() => Tops().Select(id => (id, World.Get<WorldTransform>(id))).ToList();
+
+    /// <summary>Puts entities where they were when grabbed, turned and sized about <paramref name="pivot"/>, which goes to <paramref name="to"/> (the prefab's space).</summary>
+    public void Carry(List<(int Id, WorldTransform At)> grabbed, System.Numerics.Vector3 pivot, System.Numerics.Vector3 to, System.Numerics.Quaternion turn, float size)
     {
-        var to = World.Get<WorldTransform>(id);
-        to.Position = place;
-        Put(id, to);
+        foreach (var (id, was) in grabbed)
+        {
+            var at = was;
+            at.Position = to + System.Numerics.Vector3.Transform((was.Position - pivot) * size, turn);
+            if (!turn.IsIdentity) at.Rotation = System.Numerics.Quaternion.Normalize(turn * was.Rotation);
+            at.Scale = was.Scale * size;
+            Put(id, in at);
+        }
         Changed();
     }
 
@@ -211,11 +250,11 @@ public sealed class PrefabDocument
     }
 
     /// <summary>Changes the tree by way of the file: entities made or deleted.</summary>
-    void Rebuild(PrefabFile file, string select)
+    void Rebuild(PrefabFile file, params IReadOnlyList<string> select)
     {
         Open(file);
         Revision++;
-        Selected = Find(select) != 0 ? select : nodes[Root].Path;
+        Select(select);
     }
 
     public void AddChild(int parent, string prefab = null)
@@ -238,24 +277,12 @@ public sealed class PrefabDocument
         return branch;
     }
 
-    public bool Delete(int id)
+    /// <summary>Copies of a branch's nodes with ids of their own from <paramref name="free"/> on; what the first hangs under stays.</summary>
+    static List<PrefabNode> Copies(List<PrefabNode> branch, ref int free)
     {
-        if (id == Root || nodes[id].Inside) return false;
-        var file = ToFile();
-        var up = nodes[World.ParentOf(id)].Path;
-        foreach (var n in Branch(file, nodes[id].Path)) file.Nodes.Remove(n);
-        Rebuild(file, up);
-        return true;
-    }
-
-    public bool Duplicate(int id)
-    {
-        if (id == Root || nodes[id].Inside) return false;
-        var file = ToFile();
         var ids = new Dictionary<string, int>(StringComparer.Ordinal);
-        int free = file.FreeId();
-        // (copies of the nodes: the file's text read again)
-        var copies = Branch(PrefabFile.Parse(file.ToText()), nodes[id].Path);
+        // (copies: the nodes' text read again)
+        var copies = PrefabFile.Parse(new PrefabFile { Nodes = branch }.ToText()).Nodes;
         foreach (var n in copies) ids[n.Id.ToString()] = free++;
         for (int i = 0; i < copies.Count; i++)
         {
@@ -265,8 +292,66 @@ public sealed class PrefabDocument
             int cut = n.Parent.IndexOf('/');
             n.Parent = ids[cut < 0 ? n.Parent : n.Parent[..cut]] + (cut < 0 ? "" : n.Parent[cut..]);
         }
-        file.Nodes.AddRange(copies);
-        Rebuild(file, copies[0].Id.ToString());
+        return copies;
+    }
+
+    /// <summary>Deletes the selected entities with what is below them. False, and nothing done, when one of them has to stay.</summary>
+    public bool Delete()
+    {
+        var tops = Tops();
+        if (!tops.TrueForAll(CanLeave)) return false;
+        var file = ToFile();
+        var up = nodes[World.ParentOf(tops[^1])].Path;
+        foreach (int id in tops)
+            foreach (var n in Branch(file, nodes[id].Path)) file.Nodes.Remove(n);
+        Rebuild(file, up);
+        return true;
+    }
+
+    /// <summary>Copies the selected entities with what is below them; the copies are selected. False when one of them cannot be.</summary>
+    public bool Duplicate()
+    {
+        var tops = Tops();
+        if (!tops.TrueForAll(CanLeave)) return false;
+        var file = ToFile();
+        int free = file.FreeId();
+        var made = new List<string>();
+        foreach (int id in tops)
+        {
+            var copies = Copies(Branch(file, nodes[id].Path), ref free);
+            file.Nodes.AddRange(copies);
+            made.Add(copies[0].Id.ToString());
+        }
+        Rebuild(file, made);
+        return true;
+    }
+
+    /// <summary>The ids of the file's entities below one of them.</summary>
+    public HashSet<string> Below(int id) => Branch(ToFile(), nodes[id].Path).Skip(1).Select(n => n.Id.ToString()).ToHashSet();
+
+    /// <summary>
+    /// Writes an entity and all below it as a prefab of its own and nests that here in its place. The place and turn stay here,
+    /// the new prefab's root is at its origin. The file is written at once: what is nested is read from there. Undo leaves it.
+    /// </summary>
+    public bool MakePrefab(int id, string key)
+    {
+        if (!CanLeave(id)) return false;
+        var file = ToFile();
+        var branch = Branch(file, nodes[id].Path);
+        int free = 1;
+        var made = new PrefabFile { Nodes = Copies(branch, ref free) };
+        var here = new PrefabNode { Id = branch[0].Id, Parent = branch[0].Parent, Prefab = key };
+        made.Nodes[0].Parent = "";
+        if (World.Have<LocalTransform>(id))
+        {
+            var at = World.Get<LocalTransform>(id);
+            here.Components["LocalTransform"] = ComponentJson.Write(at).AsObject();
+            made.Nodes[0].Components["LocalTransform"] = ComponentJson.Write(new LocalTransform { Rotation = System.Numerics.Quaternion.Identity, Scale = at.Scale }).AsObject();
+        }
+        file.Nodes[file.Nodes.IndexOf(branch[0])] = here;
+        foreach (var n in branch) file.Nodes.Remove(n);
+        made.Save(project.Prefabs.PathOf(key));
+        Rebuild(file, here.Id.ToString());
         return true;
     }
 
@@ -282,7 +367,7 @@ public sealed class PrefabDocument
         settled = Revision;
         var now = Text();
         if (now == current) return;
-        undo.Add((Selected, current));
+        undo.Add((selection.ToArray(), current));
         if (undo.Count > MostSteps) undo.RemoveAt(0);
         redo.Clear();
         current = now;
@@ -291,14 +376,16 @@ public sealed class PrefabDocument
     public void Undo() => Step(undo, redo);
     public void Redo() => Step(redo, undo);
 
-    void Step(List<(string Selected, string Text)> from, List<(string Selected, string Text)> to)
+    void Step(List<(string[] Selection, string Text)> from, List<(string[] Selection, string Text)> to)
     {
         Settle();
         if (from.Count == 0) return;
         var (selected, text) = from[^1];
-        from.RemoveAt(from.Count - 1);
-        to.Add((Selected, current));
+        var now = selection.ToArray();
+        // (it may name a prefab deleted since: then nothing is undone)
         Rebuild(PrefabFile.Parse(text), selected);
+        from.RemoveAt(from.Count - 1);
+        to.Add((now, current));
         current = text;
         settled = Revision;
     }
@@ -320,7 +407,7 @@ public sealed class PrefabDocument
     {
         Settle();
         if (Disk() is not { } text) return "no file yet";
-        Rebuild(PrefabFile.Parse(text), Selected);
+        Rebuild(PrefabFile.Parse(text), selection.ToArray());
         Settle();
         saved = current; onDisk = text;
         return "read " + FilePath;
@@ -334,11 +421,33 @@ public sealed class PrefabDocument
     {
         Settle();
         bool dirty = Dirty;
-        Rebuild(PrefabFile.Parse(current), Selected);
+        Rebuild(PrefabFile.Parse(current), selection.ToArray());
         current = Text();
         if (!dirty) saved = current;
         settled = Revision;
     }
+
+    /// <summary>It nests this prefab or is made from it.</summary>
+    public bool Uses(string key) => nodes.Values.Any(n => n.Prefab == key);
+
+    /// <summary>A prefab got another key (its files are changed already): this one, or one it uses, then in the undo steps too.</summary>
+    public void Renamed(string old, string now)
+    {
+        Settle();
+        if (Key == old) { Key = now; return; }
+        // (what the disk should hold is changed as the disk was: a change made outside still shows as one)
+        onDisk = PrefabFiles.Renamed(onDisk, old, now);
+        saved = PrefabFiles.Renamed(saved, old, now);
+        current = PrefabFiles.Renamed(current, old, now);
+        foreach (var steps in new[] { undo, redo })
+            for (int i = 0; i < steps.Count; i++) steps[i] = (steps[i].Selection, PrefabFiles.Renamed(steps[i].Text, old, now));
+        if (!Uses(old)) return;
+        Rebuild(PrefabFile.Parse(current), selection.ToArray());
+        settled = Revision;
+    }
+
+    /// <summary>The file's text with what is not saved yet.</summary>
+    public string Now() { Settle(); return current; }
 
     /// <summary>The text to keep when closing unsaved, or null.</summary>
     public string Pending() { Settle(); return Dirty ? current : null; }

@@ -31,9 +31,16 @@ public sealed class EditorApp : Game
 
     MouseState mouse, lastMouse;
     KeyboardState keys, lastKeys;
+    /// <summary>The name typed for a new, renamed or copied prefab.</summary>
     string search = "", freshKey = "", status = "";
     string[] prefabs;
     bool statusBad, overwrite, confirmReload, nesting, markers = true;
+    /// <summary>What a second click would do now (<see cref="Sure"/>).</summary>
+    string asked;
+    /// <summary>Prefabs a message named, kept as a list to open them from; null when there is none.</summary>
+    (string Title, List<string> Keys)? named;
+    /// <summary>What the gizmo holds, as it was when the drag began.</summary>
+    List<(int Id, WorldTransform At)> grabbed = new();
     /// <summary>The camera's drag began in the view: 1 turning, 2 sliding.</summary>
     int moving;
     /// <summary>An entity pressed in the tree, where, and whether it is being dragged to a new parent.</summary>
@@ -107,6 +114,7 @@ public sealed class EditorApp : Game
         if (!open.TryGetValue(key, out var d)) open[key] = d = new PrefabDocument(project, key);
         document = d;
         nesting = overwrite = confirmReload = false;
+        asked = null;
         gizmo.Cancel();
         view.Frame(Bounds());
     });
@@ -115,6 +123,15 @@ public sealed class EditorApp : Game
     {
         status = line; statusBad = bad;
         Console.WriteLine("editor: " + line);
+    }
+
+    /// <summary>Asks for a second click on what cannot be undone.</summary>
+    bool Sure(string what, string say)
+    {
+        bool sure = asked == what;
+        asked = sure ? null : what;
+        if (!sure) Say(say, bad: true);
+        return sure;
     }
 
     IEnumerable<int> All()
@@ -214,14 +231,17 @@ public sealed class EditorApp : Game
         {
             if (Pressed(Keys.F)) view.Frame(Bounds(Shift ? Selected : 0));
             if (Pressed(Keys.Delete)) Delete();
-            if (Pressed(Keys.Escape)) nesting = false;
+            if (Pressed(Keys.Escape)) { nesting = false; asked = null; }
+            if (Pressed(Keys.W)) gizmo.Use(GizmoMode.Move);
+            if (Pressed(Keys.E)) gizmo.Use(GizmoMode.Turn);
+            if (Pressed(Keys.R)) gizmo.Use(GizmoMode.Size);
             if (Pressed(Keys.D1)) Look(MathF.PI, 0);
             if (Pressed(Keys.D2)) Look(MathF.PI / 2, 0);
             if (Pressed(Keys.D3)) Look(0, MathF.PI / 2);
             if (Pressed(Keys.D4)) Look(0, 0);
             if (Pressed(Keys.D5)) view.Orthographic = !view.Orthographic;
         }
-        // The arrows and Page Up / Down nudge the selected entity: 5 mm, with Shift 1 mm, with Ctrl 5 cm.
+        // The arrows and Page Up / Down nudge the selected entities: 5 mm, with Shift 1 mm, with Ctrl 5 cm.
         var step = N.Vector3.Zero;
         if (Pressed(Keys.Left)) step.X--;
         if (Pressed(Keys.Right)) step.X++;
@@ -229,8 +249,11 @@ public sealed class EditorApp : Game
         if (Pressed(Keys.Down)) step.Z++;
         if (Pressed(Keys.PageUp)) step.Y++;
         if (Pressed(Keys.PageDown)) step.Y--;
-        if (step != N.Vector3.Zero) document.MoveTo(Selected, PlaceOf(Selected) + step * (Shift ? .001f : Ctrl ? .05f : .005f));
+        if (step != N.Vector3.Zero) MoveTo(PlaceOf(Selected) + step * (Shift ? .001f : Ctrl ? .05f : .005f));
     }
+
+    /// <summary>Moves what is selected so that the last one picked comes to a place.</summary>
+    void MoveTo(N.Vector3 place) => document.Carry(document.Grab(), PlaceOf(Selected), place, N.Quaternion.Identity, 1);
 
     N.Vector3 PlaceOf(int id) => document.World.Get<WorldTransform>(id).Position;
     void Look(float yaw, float pitch) { view.Yaw = yaw; view.Pitch = pitch; }
@@ -257,26 +280,34 @@ public sealed class EditorApp : Game
         if (inView && wheel != 0) view.Distance = Math.Clamp(view.Distance * MathF.Pow(.88f, wheel / 120f), .15f, 120);
     }
 
-    /// <summary>The mouse in the view: the gizmo drags the selected entity, a click takes another, Alt and a click puts it on the surface there.</summary>
+    /// <summary>The mouse in the view: the gizmo drags the selected entities, a click takes another (with Ctrl one more), Alt and a click puts them on the surface there.</summary>
     void Edit(bool inView)
     {
         bool down = mouse.LeftButton == ButtonState.Pressed, pressed = inView && down && lastMouse.LeftButton == ButtonState.Released;
         int chosen = Selected;
         if (pressed && Alt)
         {
-            if (Under(except: chosen) is { Id: not 0 } hit) document.MoveTo(chosen, hit.At);
+            if (Under(document.Tops()) is { Id: not 0 } hit) MoveTo(hit.At);
             else Say("nothing under the mouse to put it on");
             return;
         }
         if (inView || gizmo.Dragging)
         {
-            var at = PlaceOf(chosen);
-            if (gizmo.Update(view, ref at, mouse.X, mouse.Y, pressed, down, Ctrl)) document.MoveTo(chosen, at);
+            var step = gizmo.Update(view, PlaceOf(chosen), mouse.X, mouse.Y, pressed, down, Ctrl);
+            if (step == GizmoStep.Grabbed) grabbed = document.Grab();
+            else if (step == GizmoStep.Dragged) document.Carry(grabbed, gizmo.Pivot, gizmo.Place, gizmo.Turn, gizmo.Size);
         }
         if (!pressed || gizmo.Dragging) return;
         int near = markers ? Near() : 0;
-        if (near == 0) near = Under(0).Id;
-        if (near != 0) { document.Selected = document.NodeOf(near).Path; gizmo.Cancel(); Reveal(near); }
+        if (near == 0) near = Under([]).Id;
+        if (near != 0) { Pick(document.NodeOf(near).Path); Reveal(near); }
+    }
+
+    /// <summary>A click on an entity: it alone, or with Ctrl one more or one less.</summary>
+    void Pick(string path)
+    {
+        if (Ctrl) document.Pick(path); else document.Selected = path;
+        gizmo.Cancel();
     }
 
     /// <summary>The marker under the mouse.</summary>
@@ -294,14 +325,14 @@ public sealed class EditorApp : Game
 
     bool HasMesh(int id) => document.World.Have<MeshRef>(id) && meshes.Get(document.World.Get<MeshRef>(id).Mesh) != null;
 
-    /// <summary>The mesh under the mouse: whose, and where. An entity being placed, with what is below it, is seen past.</summary>
-    (int Id, N.Vector3 At) Under(int except)
+    /// <summary>The mesh under the mouse: whose, and where. Entities being placed, with what is below them, are seen past.</summary>
+    (int Id, N.Vector3 At) Under(List<int> past)
     {
         var (from, direction) = view.Ray(mouse.X, mouse.Y);
         int best = 0; float nearest = float.MaxValue;
         foreach (int id in All())
         {
-            if (!HasMesh(id) || except != 0 && document.World.IsWithin(id, except)) continue;
+            if (!HasMesh(id) || past.Exists(p => document.World.IsWithin(id, p))) continue;
             ref var mesh = ref document.World.Get<MeshRef>(id);
             if (meshes.Get(mesh.Mesh).Raycast(in document.World.Get<WorldTransform>(id), from, direction) is { } t && t < nearest) { nearest = t; best = id; }
         }
@@ -329,16 +360,19 @@ public sealed class EditorApp : Game
 
         int chosen = Selected, near = view.Area.Contains(mouse.X, mouse.Y) && !gizmo.Dragging && !gizmo.Over && markers ? Near() : 0;
         var ink = new Color(120, 200, 235);
+        var picked = document.Picked();
         foreach (int id in All())
         {
             var at = PlaceOf(id);
+            bool mine = picked.Contains(id);
+            // (the white rim: the last one picked, where the gizmo is)
             if (id == chosen) view.Dot(at, 13, Color.White);
-            if (id == chosen || markers && !HasMesh(id)) view.Dot(at, id == near ? 11 : 8, id == chosen ? EditorUi.Amber : ink);
-            if (id == chosen || id == near) view.Word(at, document.Title(id), id == chosen ? EditorUi.Amber : ink);
-            if (id == chosen || markers)
+            if (mine || markers && !HasMesh(id)) view.Dot(at, id == near ? 11 : 8, mine ? EditorUi.Amber : ink);
+            if (mine || id == near) view.Word(at, document.Title(id), mine ? EditorUi.Amber : ink);
+            if (mine || markers)
                 foreach (var (type, field) in spheres)
                     if (type.Have(world, id) && field.GetValue(type.Get(world, id)) is float r && r > 0)
-                        view.Ball(at, r * world.Get<WorldTransform>(id).Scale, (id == chosen ? EditorUi.Amber : ink) * .8f, onTop: id == chosen);
+                        view.Ball(at, r * world.Get<WorldTransform>(id).Scale, (mine ? EditorUi.Amber : ink) * .8f, onTop: mine);
         }
         // Which way the selected entity is turned: its own axes, short.
         var turn = world.Get<WorldTransform>(chosen).Rotation;
@@ -356,6 +390,7 @@ public sealed class EditorApp : Game
         var (done, say) = document.Save(overwrite);
         overwrite = !done;
         confirmReload = false;
+        asked = null;
         Say(say, bad: !done);
         if (!done) return;
         Drop(document.Key);
@@ -379,29 +414,149 @@ public sealed class EditorApp : Game
         Try(() => Say(document.Reload()));
     }
 
-    void Delete() { if (!document.Delete(Selected)) Say(Selected == document.Root ? "the root stays" : "part of a nested prefab: open that one to change its tree"); }
-    void Duplicate() { if (!document.Duplicate(Selected)) Say(Selected == document.Root ? "a prefab has one root" : "part of a nested prefab: open that one to change its tree"); }
+    void Delete() { if (!document.Delete()) Say(Fixed("the root stays")); }
+    void Duplicate() { if (!document.Duplicate()) Say(Fixed("a prefab has one root")); }
+    /// <summary>Why something selected cannot be taken out of the tree or copied in it.</summary>
+    string Fixed(string root) => document.Tops().Contains(document.Root) ? root
+        : (document.Selection.Count > 1 ? "nothing done, one of them is " : "") + "part of a nested prefab: open that one to change its tree";
+
+    // ---------------------------------------------------------------- the prefab files
+    const string Outside = "The game's own data and code may name it too: the editor does not look there";
+
+    /// <summary>The key typed for a prefab that is to be made, or null with the reason said. An empty box is filled with a first guess.</summary>
+    string TypedKey(string guess, string button)
+    {
+        if (freshKey.Trim().Length == 0)
+        {
+            freshKey = guess;
+            Say($"its new name is in the box under the search: change it, then {button} again");
+            return null;
+        }
+        if (PrefabFiles.KeyOf(freshKey) is not { } key) { Say("type its name first, with folders: Props/crate", bad: true); return null; }
+        // (files do not tell capitals apart)
+        if (project.Prefabs.Has(key) || open.Keys.Any(k => k.Equals(key, StringComparison.OrdinalIgnoreCase))) { Say($"{key} is there already", bad: true); return null; }
+        return key;
+    }
+
+    static string Folder(string key) => key[..(key.LastIndexOf('/') + 1)];
 
     void New()
     {
-        var key = freshKey.Trim().Replace('\\', '/').Trim('/');
-        if (key.Length == 0 || key.Split('/').Any(p => p.Length == 0 || p.StartsWith('.') || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) { Say("type its name first, with folders: Props/crate"); return; }
-        if (project.Prefabs.Has(key) || open.ContainsKey(key)) Say($"{key} is there already");
-        else Say($"{key}: new, written with SAVE");
+        if (freshKey.Trim().Length == 0) { Say("type its name first, with folders: Props/crate"); return; }
+        if (TypedKey("", "NEW") is not { } key) return;
         freshKey = "";
         Open(key);
+        Say($"{key}: new, written with SAVE");
+    }
+
+    void CopyPrefab()
+    {
+        if (TypedKey(document.Key + "_copy", "COPY") is not { } key) return;
+        Try(() =>
+        {
+            PrefabFile.Parse(document.Now()).Save(project.Prefabs.PathOf(key));
+            prefabs = project.Prefabs.Keys();
+            freshKey = "";
+            Open(key);
+            Say($"{key}: written, a copy as the other stood in the editor");
+        });
+    }
+
+    void RenamePrefab()
+    {
+        if (TypedKey(document.Key, "RENAME") is not { } key) return;
+        var old = document.Key;
+        Try(() =>
+        {
+            foreach (var d in open.Values) d.Settle();
+            // (one never saved has no file, and none can use it)
+            int users = File.Exists(project.Prefabs.PathOf(old)) ? PrefabFiles.Rename(project.Prefabs, old, key) : 0;
+            prefabs = project.Prefabs.Keys();
+            open.Remove(old);
+            open[key] = document;
+            freshKey = "";
+            named = null; asked = null;
+            foreach (var d in open.Values) Try(() => d.Renamed(old, key));
+            // (what waits for the next start names prefabs too)
+            Drop(old);
+            KeepUnsaved();
+            Say($"{old} is {key} now, also in the {users} prefabs that use it. {Outside}", bad: true);
+        });
+    }
+
+    void DeletePrefab()
+    {
+        var key = document.Key;
+        Try(() =>
+        {
+            var users = PrefabFiles.UsersOf(project.Prefabs, key).Union(open.Values.Where(d => d.Uses(key)).Select(d => d.Key)).Order(StringComparer.Ordinal).ToList();
+            if (users.Count > 0)
+            {
+                asked = null;
+                named = ($"USE {key}", users);
+                Say($"not deleted, {users.Count} prefabs use {key} (listed above the others): {string.Join(", ", users)}", bad: true);
+                return;
+            }
+            if (!Sure("delete " + key, $"DELETE again to delete {key}{(document.Dirty ? ", unsaved changes too" : "")}. {Outside}")) return;
+            string file = project.Prefabs.PathOf(key), kept = new PrefabLibrary(project.Deleted, project.Components).PathOf(key);
+            if (File.Exists(file))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(kept));
+                File.Move(file, kept, true);
+            }
+            open.Remove(key);
+            Drop(key);
+            document = null;
+            nesting = false;
+            named = null;
+            gizmo.Cancel();
+            prefabs = project.Prefabs.Keys();
+            if (prefabs.Length > 0) Open(prefabs[0]);
+            Say($"deleted {key}; its file is in {project.Deleted}");
+        });
+    }
+
+    /// <summary>The selected entity and all below it become a prefab of their own, nested here in their place.</summary>
+    void MakePrefab()
+    {
+        int id = Selected;
+        if (document.Selection.Count > 1) { Say("select one entity: it and what is below it become the prefab"); return; }
+        if (!document.CanLeave(id)) { Say(id == document.Root ? "the root is this prefab: COPY beside its name copies it" : "part of a nested prefab: open that one"); return; }
+        var title = string.Concat(document.Title(id).Split([.. Path.GetInvalidFileNameChars(), '.'])).Trim();
+        if (TypedKey(Folder(document.Key) + (title.Length > 0 ? title : "part"), "MAKE IT A PREFAB") is not { } key) return;
+        Try(() =>
+        {
+            // What other prefabs changed on the entities below it, they changed by their place in this file.
+            var changers = PrefabFiles.ChangersOf(project.Prefabs, document.Key, document.Below(id));
+            if (changers.Count > 0)
+            {
+                named = ($"CHANGE WHAT IS BELOW {document.Title(id)}", changers);
+                if (!Sure($"make {document.Key}#{document.Selected} {key}",
+                    $"{changers.Count} prefabs (listed above the others) change entities below it: that would be lost, and one that hangs its own on them would not open. MAKE IT A PREFAB again to do it")) return;
+            }
+            asked = null;
+            document.MakePrefab(id, key);
+            gizmo.Cancel();
+            prefabs = project.Prefabs.Keys();
+            freshKey = "";
+            named = null;
+            Say($"{key}: written, and nested here in place of the entity (undo puts the entity back and leaves the file)");
+        });
     }
 
     // ---------------------------------------------------------------- the panels
     void TopBar(Rectangle at)
     {
         ui.BeginPanel("top", at, EditorUi.Edge);
-        ui.Columns(12);
+        ui.Columns(15);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes {project.Prefabs.PathOf(document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
         if (ui.Button("RELOAD", help: "Reads the file again", enabled: any)) Reload();
         if (ui.Button("UNDO", help: "Ctrl+Z", enabled: document?.CanUndo == true)) Try(document.Undo);
         if (ui.Button("REDO", help: "Ctrl+Y", enabled: document?.CanRedo == true)) Try(document.Redo);
+        if (ui.Button("MOVE", gizmo.Mode == GizmoMode.Move, "Arrows on the selected entity (W); Ctrl while dragging: whole centimetres")) gizmo.Use(GizmoMode.Move);
+        if (ui.Button("TURN", gizmo.Mode == GizmoMode.Turn, "Rings round the selected entity (E); Ctrl while dragging: 5 degree steps")) gizmo.Use(GizmoMode.Turn);
+        if (ui.Button("SIZE", gizmo.Mode == GizmoMode.Size, "One handle: the transform has one scale (R); Ctrl while dragging: tenths")) gizmo.Use(GizmoMode.Size);
         if (ui.Button("FRONT", help: "1")) Look(MathF.PI, 0);
         if (ui.Button("SIDE", help: "2")) Look(MathF.PI / 2, 0);
         if (ui.Button("TOP", help: "3")) Look(0, MathF.PI / 2);
@@ -416,16 +571,26 @@ public sealed class EditorApp : Game
     void PrefabList(Rectangle at)
     {
         // The search stays put over the list that scrolls.
-        int head = ui.Row * 3 + 10;
+        int head = ui.Row * 4 + 10;
         ui.BeginPanel("search", new Rectangle(at.X, at.Y, at.Width, head));
         ui.Label(nesting ? $"CLICK A PREFAB TO HANG IT UNDER {document.Title(Selected)}" : "PREFABS", nesting ? EditorUi.Amber : EditorUi.Ink);
         ui.Text("search", ref search, "search, * unsaved");
-        ui.Columns(2);
-        ui.Text("new", ref freshKey, "Folder/name");
-        if (ui.Button("NEW PREFAB", help: "Makes a prefab by the name on the left")) New();
+        ui.Text("new", ref freshKey, "Folder/name, for the buttons below");
+        ui.Columns(4);
+        bool any = document != null;
+        if (ui.Button("NEW", help: "Makes an empty prefab by the name above")) New();
+        if (ui.Button("RENAME", help: "Gives the open prefab the name above, in the prefabs that use it too", enabled: any)) RenamePrefab();
+        if (ui.Button("COPY", help: "Writes a copy of the open prefab by the name above", enabled: any)) CopyPrefab();
+        if (ui.Button("DELETE", asked == "delete " + document?.Key, "Deletes the open prefab, when no other uses it", enabled: document != null)) DeletePrefab();
         ui.EndPanel();
         ui.BeginPanel("prefabs", new Rectangle(at.X, at.Y + head, at.Width, at.Height - head));
         string chosen = null, wanted = search.Trim();
+        if (named is { } list)
+        {
+            if (ui.Section(list.Title, EditorUi.Amber, "Prefabs the last message named", [('x', "Close the list")], out char sign))
+                foreach (var k in list.Keys) if (ui.Item(k, k == document?.Key, help: k)) chosen = k;
+            if (sign == 'x') named = null;
+        }
         bool Dirty(string key) => open.TryGetValue(key, out var d) && d.Dirty;
         foreach (var folder in prefabs.Concat(open.Keys).Distinct().Order(StringComparer.Ordinal).GroupBy(k => k.LastIndexOf('/') is >= 0 and var i ? k[..i] : ""))
         {
@@ -454,20 +619,22 @@ public sealed class EditorApp : Game
 
     void Tree(Rectangle at)
     {
-        int head = ui.Row * 2 + 10;
+        int head = ui.Row * 3 + 10;
         ui.BeginPanel("tree head", new Rectangle(at.X, at.Y, at.Width, head));
         ui.Label(document == null ? "ENTITIES" : $"ENTITIES OF {document.Key}", EditorUi.Ink);
         if (document == null) { ui.EndPanel(); return; }
         ui.Columns(4);
         if (ui.Button("+ ENTITY", help: "A new entity under the selected one")) Try(() => document.AddChild(Selected));
         if (ui.Button("+ PREFAB", nesting, "Another prefab under the selected entity: click it in the list above")) nesting = !nesting;
-        if (ui.Button("COPY", help: "A copy of the selected entity and all below it (Ctrl+D)")) Duplicate();
-        if (ui.Button("DELETE", help: "The selected entity and all below it (Del)")) Delete();
+        if (ui.Button("COPY", help: "A copy of the selected entities and all below them (Ctrl+D)")) Duplicate();
+        if (ui.Button("DELETE", help: "The selected entities and all below them (Del)")) Delete();
+        if (ui.Button("MAKE IT A PREFAB", asked?.StartsWith("make ") == true, "The selected entity and all below it become a prefab by the name typed under the search, nested here in their place")) MakePrefab();
         ui.EndPanel();
 
         bool held = mouse.LeftButton == ButtonState.Pressed;
         if (pressed != null && held && Math.Abs(mouse.Y - pressedY) > ui.Row / 2) dragging = true;
         int target = 0;
+        var picked = document.Picked();
         ui.BeginPanel("tree", new Rectangle(at.X, at.Y + head, at.Width, at.Height - head));
         void Line(int id, int depth)
         {
@@ -475,10 +642,10 @@ public sealed class EditorApp : Game
             bool children = document.World.ChildCount(id) > 0, shown = children && IsOpen(id);
             var ink = node.Prefab != null ? new Color(130, 180, 250) : node.Inside ? EditorUi.Dim : document.World.Have<PrefabOnly>(id) ? new Color(170, 190, 150) : EditorUi.Ink;
             bool over = dragging && lastTarget == id;
-            var (press, toggle) = ui.Branch(document.Title(id) + (node.Prefab != null ? "  <" + node.Prefab + ">" : ""), depth, children, shown, id == Selected, ink, over);
+            var (press, toggle) = ui.Branch(document.Title(id) + (node.Prefab != null ? "  <" + node.Prefab + ">" : ""), depth, children, shown, picked.Contains(id), ink, over);
             if (ui.OnRow) target = id;
             if (toggle && !closed.Remove(document.Key + "#" + node.Path)) closed.Add(document.Key + "#" + node.Path);
-            if (press) { document.Selected = node.Path; gizmo.Cancel(); pressed = node.Path; pressedY = mouse.Y; }
+            if (press) { Pick(node.Path); pressed = Ctrl ? null : node.Path; pressedY = mouse.Y; }
             if (shown) foreach (int child in document.World.ChildrenOf(id)) Line(child, depth + 1);
         }
         Line(document.Root, 0);
@@ -500,7 +667,7 @@ public sealed class EditorApp : Game
         ui.BeginPanel("status", at, EditorUi.Edge);
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
-        else ui.Label("right drag: turn   middle or Shift+right: slide   wheel: nearer   Alt+click: put the entity on the surface   Ctrl while dragging: whole cm   arrows, PgUp, PgDn: nudge   drag in the tree: new parent");
+        else ui.Label("W E R: move, turn, size (Ctrl: in steps)   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
         ui.EndPanel();
     }
 
@@ -520,14 +687,17 @@ public sealed class EditorApp : Game
     protected override void OnExiting(object sender, EventArgs args)
     {
         // (a picture only: it leaves the files as they are)
-        if (options.Capture == null)
-        {
-            var left = new PrefabLibrary(project.Unsaved, project.Components);
-            foreach (var d in open.Values)
-                if (d.Pending() is { } text) Try(() => PrefabFile.Parse(text).Save(left.PathOf(d.Key)));
-                else Drop(d.Key);
-        }
+        if (options.Capture == null) KeepUnsaved();
         base.OnExiting(sender, args);
+    }
+
+    /// <summary>Writes what is not saved where the next start takes it up.</summary>
+    void KeepUnsaved()
+    {
+        var left = new PrefabLibrary(project.Unsaved, project.Components);
+        foreach (var d in open.Values)
+            if (d.Pending() is { } text) Try(() => PrefabFile.Parse(text).Save(left.PathOf(d.Key)));
+            else Drop(d.Key);
     }
 
     protected override void UnloadContent()

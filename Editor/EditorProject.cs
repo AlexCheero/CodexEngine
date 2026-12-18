@@ -66,6 +66,9 @@ public sealed class EditorProject
     /// <summary>Where changes not saved when the editor closed wait for its next start.</summary>
     public string Unsaved => Path.Combine(Root, ".codex", "unsaved");
 
+    /// <summary>Where the files of prefabs deleted in the editor go.</summary>
+    public string Deleted => Path.Combine(Root, ".codex", "deleted");
+
     /// <summary>The content files of an ending, as components name them.</summary>
     public string[] Assets(string extension)
     {

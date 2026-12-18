@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json.Nodes;
 using CodexECS;
 using CodexEngine.Runtime.Entities;
 using Microsoft.Xna.Framework;
@@ -19,6 +20,9 @@ public sealed class Inspector
     /// <summary>The angles last typed for a rotation, kept while it is the one they give: worked out afresh they would jump where they are not unique.</summary>
     readonly Dictionary<string, (N.Quaternion Rotation, N.Vector3 Angles)> angles = new();
 
+    /// <summary>The component copied last and its values, for any entity of any open prefab.</summary>
+    (ComponentType Type, JsonNode Value) copied;
+
     public Inspector(EditorProject project, EditorUi ui) { this.project = project; this.ui = ui; }
 
     static int Order(string name) => name switch { nameof(Name) => 0, nameof(LocalTransform) => 1, nameof(MeshRef) => 2, _ => 3 };
@@ -28,6 +32,8 @@ public sealed class Inspector
         var node = document.NodeOf(id);
         ui.Label(document.Title(id), EditorUi.Ink);
         ui.Label(node.Inside ? $"part of {NestedIn(document, id)}: changes are kept here only" : node.Prefab != null ? $"the prefab {node.Prefab}" : $"entity {node.Path}");
+        int picked = document.Selection.Count;
+        if (picked > 1) ui.Label($"{picked} selected, this is the last: only v (paste) changes all", EditorUi.Amber);
         var changed = document.ChangedHere(id);
         foreach (var type in project.Components.Types.OrderBy(t => Order(t.Name)).ThenBy(t => t.Name, StringComparer.Ordinal))
         {
@@ -35,8 +41,11 @@ public sealed class Inspector
             bool mine = changed.Contains(type.Name);
             if (mine && ui.RightClickNext()) { document.Revert(id, type); return; }
             var help = (type.Type.GetCustomAttribute<TooltipAttribute>()?.Text ?? type.Type.FullName) + (mine ? "  [changed here; right click: back to the prefab's]" : "");
-            bool open = ui.Section(type.Name, mine ? EditorUi.Amber : null, help, true, out bool removed);
-            if (removed) { document.Remove(id, type); return; }
+            (char, string)[] signs = [('x', "Remove it"), ('c', "Copy its values, to paste on another entity, also of another prefab"), ('v', picked > 1 ? "Paste the values copied, on all the selected" : "Paste the values copied")];
+            bool open = ui.Section(type.Name, mine ? EditorUi.Amber : null, help, signs.AsSpan(0, copied.Type == type ? 3 : 2), out char sign);
+            if (sign == 'x') { document.Remove(id, type); return; }
+            if (sign == 'c') copied = (type, ComponentJson.Write(type.Get(document.World, id)));
+            if (sign == 'v') { Paste(document); return; }
             if (!open) continue;
             var value = type.Get(document.World, id);
             if (type.IsTag) { ui.Label("a tag: no fields"); continue; }
@@ -47,6 +56,8 @@ public sealed class Inspector
             if (project.Components.Find(name) is { } gone && !gone.Have(document.World, id) && ui.Button($"put {name} back", help: "Removed here; the prefab has it")) { document.Revert(id, gone); return; }
 
         ui.Space(8);
+        if (copied.Type is { } held && !held.Have(document.World, id)
+            && ui.Button($"PASTE {held.Name}", help: "Adds the component copied, with its values" + (picked > 1 ? ", to all the selected" : ""))) { Paste(document); return; }
         if (!ui.Fold("add", "ADD COMPONENT")) return;
         ui.Text("component", ref wanted, "search components");
         foreach (var type in project.Components.Types)
@@ -56,6 +67,11 @@ public sealed class Inspector
             document.Set(id, type, type.Default());
             return;
         }
+    }
+
+    void Paste(PrefabDocument document)
+    {
+        foreach (int id in document.Picked()) document.Set(id, copied.Type, ComponentJson.Read(copied.Value, copied.Type.Default()));
     }
 
     static string NestedIn(PrefabDocument document, int id)
