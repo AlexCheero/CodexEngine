@@ -66,11 +66,13 @@ On the left are the prefabs, and under them the open one's entities; in the midd
 - Add a component with ADD COMPONENT, take one off with its x. A change on an entity of a nested prefab is kept in the open file only and shows in amber; right click the component's title to go back.
 - The `c` in a component's title copies its values; on any entity, of any open prefab, `v` then pastes them over the same component, or `PASTE <component>` adds it.
 - `+ ENTITY`, `+ PREFAB` (then click one in the list), `COPY` (Ctrl+D), `DELETE` (Del). Drag an entity in the tree onto another to hang it there; it stays where it is in the view.
-- Left click picks. Handles, about the prefab's axes: `MOVE` (W) arrows and squares, `TURN` (E) a ring round each axis, `SIZE` (R) one handle, as a transform has one scale.
-  Ctrl while dragging: whole centimetres, steps of 5 degrees, tenths of the size. Arrow keys, Page Up and Page Down nudge by 5 mm (Shift 1 mm, Ctrl 5 cm).
+- Left click picks. Handles: `MOVE` (W) arrows and squares, `TURN` (E) a ring round each axis, `SIZE` (R) one handle, as a transform has one scale.
+  Ctrl while dragging: whole centimetres, steps of 5 degrees, tenths of the size.
+  `OWN AXES` (X) lays the arrows and rings along the entity's own axes instead of the prefab's (the last one picked, with several); Ctrl then steps the way moved, not the place. Arrow keys, Page Up and Page Down nudge by 5 mm (Shift 1 mm, Ctrl 5 cm).
   Alt+click puts the entity on the surface under the mouse.
 - Ctrl+click, in the tree or the view, picks several or lets one go. Moving, turning (about the last one picked), size, `COPY`, `DELETE` and pasting a component then go for all of them;
-  the inspector shows and changes the last one picked. An entity below another picked one goes along with it once. Dragging in the tree takes one entity.
+  the inspector shows and changes the last one picked. An entity below another picked one goes along with it once.
+  Dragging one of them in the tree hangs all of them under the new parent, each staying where it is in the view; not under one of themselves or what is below it.
 - Right drag turns the view, the middle button slides it, F frames all, Shift+F the entity.
 - `MAKE IT A PREFAB`: the selected entity and all below it become a prefab file by the name in the box under the search, nested here in their place. Place and turn stay here, its root is at its own origin.
   The file is written at once and undo leaves it. When other prefabs change entities below the one selected, they are listed and it asks for a second click: those changes would be lost.

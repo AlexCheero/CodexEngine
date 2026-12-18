@@ -238,13 +238,24 @@ public sealed class PrefabDocument
         World.GetOrAddComponent<LocalTransform>(id) = Transforms.Relative(in above, in to);
     }
 
-    /// <summary>Hangs an entity under another, staying where it is. False when that cannot be.</summary>
-    public bool Reparent(int id, int parent)
+    /// <summary>
+    /// Hangs the selected entities under another, each staying where it is; one below another selected one goes along with that.
+    /// False, and nothing done, when one of them cannot hang there or all do already.
+    /// </summary>
+    public bool Reparent(int parent)
     {
-        if (id == Root || nodes[id].Inside || World.ParentOf(id) == parent || World.IsWithin(parent, id)) return false;
-        var at = World.Get<WorldTransform>(id);
-        World.SetParent(id, parent);
-        Put(id, in at);
+        var tops = Tops();
+        if (!tops.TrueForAll(id => CanLeave(id) && !World.IsWithin(parent, id))) return false;
+        // (in the tree's order, not the one they were picked in)
+        var moved = new List<int>();
+        foreach (int id in World.DescendantsOf(Root)) if (tops.Contains(id) && World.ParentOf(id) != parent) moved.Add(id);
+        if (moved.Count == 0) return false;
+        foreach (int id in moved)
+        {
+            var at = World.Get<WorldTransform>(id);
+            World.SetParent(id, parent);
+            Put(id, in at);
+        }
         Changed();
         return true;
     }

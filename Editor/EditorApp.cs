@@ -43,10 +43,12 @@ public sealed class EditorApp : Game
     List<(int Id, WorldTransform At)> grabbed = new();
     /// <summary>The camera's drag began in the view: 1 turning, 2 sliding.</summary>
     int moving;
-    /// <summary>An entity pressed in the tree, where, and whether it is being dragged to a new parent.</summary>
+    /// <summary>An entity pressed in the tree, where, and whether it is being dragged to a new parent, with the others selected.</summary>
     string pressed;
     int pressedY, frames;
     bool dragging;
+    /// <summary>The one pressed is one of several selected: they stay so for a drag; let go without one, it alone is.</summary>
+    bool pressedOfMany;
 
     int Selected => document?.Find(document.Selected) ?? 0;
 
@@ -235,6 +237,7 @@ public sealed class EditorApp : Game
             if (Pressed(Keys.W)) gizmo.Use(GizmoMode.Move);
             if (Pressed(Keys.E)) gizmo.Use(GizmoMode.Turn);
             if (Pressed(Keys.R)) gizmo.Use(GizmoMode.Size);
+            if (Pressed(Keys.X)) gizmo.UseOwn(!gizmo.Own);
             if (Pressed(Keys.D1)) Look(MathF.PI, 0);
             if (Pressed(Keys.D2)) Look(MathF.PI / 2, 0);
             if (Pressed(Keys.D3)) Look(0, MathF.PI / 2);
@@ -293,7 +296,7 @@ public sealed class EditorApp : Game
         }
         if (inView || gizmo.Dragging)
         {
-            var step = gizmo.Update(view, PlaceOf(chosen), mouse.X, mouse.Y, pressed, down, Ctrl);
+            var step = gizmo.Update(view, PlaceOf(chosen), document.World.Get<WorldTransform>(chosen).Rotation, mouse.X, mouse.Y, pressed, down, Ctrl);
             if (step == GizmoStep.Grabbed) grabbed = document.Grab();
             else if (step == GizmoStep.Dragged) document.Carry(grabbed, gizmo.Pivot, gizmo.Place, gizmo.Turn, gizmo.Size);
         }
@@ -381,7 +384,7 @@ public sealed class EditorApp : Game
         view.Line(place, place + N.Vector3.Transform(N.Vector3.UnitX, turn) * length, new Color(232, 84, 76), onTop: true);
         view.Line(place, place + N.Vector3.Transform(N.Vector3.UnitY, turn) * length, new Color(112, 206, 92), onTop: true);
         view.Line(place, place + N.Vector3.Transform(-N.Vector3.UnitZ, turn) * length, Color.White, onTop: true);
-        gizmo.Draw(view, place);
+        gizmo.Draw(view, place, turn);
     }
 
     // ---------------------------------------------------------------- commands
@@ -548,7 +551,7 @@ public sealed class EditorApp : Game
     void TopBar(Rectangle at)
     {
         ui.BeginPanel("top", at, EditorUi.Edge);
-        ui.Columns(15);
+        ui.Columns(16);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes {project.Prefabs.PathOf(document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
         if (ui.Button("RELOAD", help: "Reads the file again", enabled: any)) Reload();
@@ -557,6 +560,7 @@ public sealed class EditorApp : Game
         if (ui.Button("MOVE", gizmo.Mode == GizmoMode.Move, "Arrows on the selected entity (W); Ctrl while dragging: whole centimetres")) gizmo.Use(GizmoMode.Move);
         if (ui.Button("TURN", gizmo.Mode == GizmoMode.Turn, "Rings round the selected entity (E); Ctrl while dragging: 5 degree steps")) gizmo.Use(GizmoMode.Turn);
         if (ui.Button("SIZE", gizmo.Mode == GizmoMode.Size, "One handle: the transform has one scale (R); Ctrl while dragging: tenths")) gizmo.Use(GizmoMode.Size);
+        if (ui.Button("OWN AXES", gizmo.Own, "Arrows and rings along the axes of the entity picked last, not the prefab's (X)")) gizmo.UseOwn(!gizmo.Own);
         if (ui.Button("FRONT", help: "1")) Look(MathF.PI, 0);
         if (ui.Button("SIDE", help: "2")) Look(MathF.PI / 2, 0);
         if (ui.Button("TOP", help: "3")) Look(0, MathF.PI / 2);
@@ -645,7 +649,12 @@ public sealed class EditorApp : Game
             var (press, toggle) = ui.Branch(document.Title(id) + (node.Prefab != null ? "  <" + node.Prefab + ">" : ""), depth, children, shown, picked.Contains(id), ink, over);
             if (ui.OnRow) target = id;
             if (toggle && !closed.Remove(document.Key + "#" + node.Path)) closed.Add(document.Key + "#" + node.Path);
-            if (press) { Pick(node.Path); pressed = Ctrl ? null : node.Path; pressedY = mouse.Y; }
+            if (press)
+            {
+                pressedOfMany = !Ctrl && document.Selection.Count > 1 && document.Selection.Contains(node.Path);
+                if (!pressedOfMany) Pick(node.Path);
+                pressed = Ctrl ? null : node.Path; pressedY = mouse.Y;
+            }
             if (shown) foreach (int child in document.World.ChildrenOf(id)) Line(child, depth + 1);
         }
         Line(document.Root, 0);
@@ -654,10 +663,12 @@ public sealed class EditorApp : Game
         if (held) return;
         if (dragging && target != 0 && document.Find(pressed) is var moved && moved != 0 && moved != target)
         {
-            if (document.Reparent(moved, target)) Reveal(moved);
-            else Say(document.NodeOf(moved).Inside ? "part of a nested prefab: open that one to change its tree" : "it cannot hang there");
+            if (document.Reparent(target)) { foreach (int id in document.Tops()) Reveal(id); }
+            else if (!document.Tops().TrueForAll(document.CanLeave)) Say(Fixed("the root stays"));
+            else Say(document.Tops().Exists(id => document.World.IsWithin(target, id)) ? "nothing can hang under itself" : "that is where it hangs");
         }
-        pressed = null; dragging = false;
+        else if (!dragging && pressed != null && pressedOfMany) { document.Selected = pressed; gizmo.Cancel(); }
+        pressed = null; dragging = pressedOfMany = false;
     }
     /// <summary>The entity the mouse was over in the tree last frame, shown as the place of a drag.</summary>
     int lastTarget;
@@ -667,7 +678,7 @@ public sealed class EditorApp : Game
         ui.BeginPanel("status", at, EditorUi.Edge);
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
-        else ui.Label("W E R: move, turn, size (Ctrl: in steps)   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
+        else ui.Label("W E R: move, turn, size (Ctrl: in steps)   X: own axes   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
         ui.EndPanel();
     }
 

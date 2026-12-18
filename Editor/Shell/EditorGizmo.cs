@@ -15,7 +15,8 @@ public enum GizmoStep { None, Grabbed, Dragged }
 /// </summary>
 public sealed class EditorGizmo
 {
-    static readonly N.Vector3[] Axes = [N.Vector3.UnitX, N.Vector3.UnitY, N.Vector3.UnitZ];
+    /// <summary>The handles' directions: the prefab's axes or the entity's own. A drag keeps those it began with.</summary>
+    readonly N.Vector3[] axes = [N.Vector3.UnitX, N.Vector3.UnitY, N.Vector3.UnitZ];
     static readonly Color[] Colors = [new(232, 84, 76), new(112, 206, 92), new(88, 148, 246)];
     /// <summary>Pixels: an arrow's length and a ring's radius, how near the mouse takes one, a square's size.</summary>
     const float Length = 90, Reach = 9, Square = 20;
@@ -34,6 +35,8 @@ public sealed class EditorGizmo
     float turned, lastAngle, applied;
 
     public GizmoMode Mode { get; private set; }
+    /// <summary>The arrows and rings follow the selected entity's own axes.</summary>
+    public bool Own { get; private set; }
     public bool Dragging => grip >= 0;
     public bool Over => over >= 0;
 
@@ -45,11 +48,23 @@ public sealed class EditorGizmo
     public float Size { get; private set; } = 1;
 
     public void Use(GizmoMode mode) { Cancel(); Mode = mode; }
+    public void UseOwn(bool own) { Cancel(); Own = own; }
     public void Cancel() { grip = -1; over = -1; }
 
-    /// <summary>One frame at the selected place. <paramref name="snap"/>: to whole centimetres, 5 degrees, tenths of the size.</summary>
-    public GizmoStep Update(EditorView view, N.Vector3 place, float mx, float my, bool pressed, bool down, bool snap)
+    /// <summary>Lays the axes for an entity turned so; not while they are dragged.</summary>
+    void Aim(N.Quaternion turn)
     {
+        if (grip >= 0) return;
+        turn = Own && turn.LengthSquared() > 1e-6f ? N.Quaternion.Normalize(turn) : N.Quaternion.Identity;
+        axes[0] = N.Vector3.Transform(N.Vector3.UnitX, turn);
+        axes[1] = N.Vector3.Transform(N.Vector3.UnitY, turn);
+        axes[2] = N.Vector3.Transform(N.Vector3.UnitZ, turn);
+    }
+
+    /// <summary>One frame at the selected place, the entity turned by <paramref name="turn"/>. <paramref name="snap"/>: to whole centimetres (along its own axes: of the way moved), 5 degrees, tenths of the size.</summary>
+    public GizmoStep Update(EditorView view, N.Vector3 place, N.Quaternion turn, float mx, float my, bool pressed, bool down, bool snap)
+    {
+        Aim(turn);
         if (grip < 0)
         {
             over = Mode switch { GizmoMode.Move => HitArrows(view, place, mx, my), GizmoMode.Turn => HitRings(view, place, mx, my), _ => HitSize(view, place, mx, my) };
@@ -70,7 +85,7 @@ public sealed class EditorGizmo
         }
         else if (Mode == GizmoMode.Turn)
         {
-            var axis = Axes[over];
+            var axis = axes[over];
             slide = null;
             if (MathF.Abs(N.Vector3.Dot(axis, view.Ray(mx, my).Direction)) < Flat || AngleUnder(view, over, place, mx, my) is not { } angle)
             {
@@ -93,7 +108,14 @@ public sealed class EditorGizmo
     {
         if (Along(view, grip, Pivot, mx, my) is not { } now) return false;
         var to = now - offset;
-        if (snap)
+        if (snap && Own)
+        {
+            var way = to - Pivot;
+            to = Pivot;
+            for (int a = 0; a < 3; a++)
+                if (grip < 3 ? a == grip : a != grip - 3) to += axes[a] * (MathF.Round(N.Vector3.Dot(way, axes[a]) * 100) / 100);
+        }
+        else if (snap)
             for (int a = 0; a < 3; a++)
                 if (grip < 3 ? a == grip : a != grip - 3) to[a] = MathF.Round(to[a] * 100) / 100;
         if (to == Place) return false;
@@ -102,28 +124,28 @@ public sealed class EditorGizmo
     }
 
     /// <summary>Where the mouse's ray meets the axis' line or the plane through <paramref name="origin"/>; null when it looks along it.</summary>
-    static N.Vector3? Along(EditorView view, int part, N.Vector3 origin, float mx, float my)
+    N.Vector3? Along(EditorView view, int part, N.Vector3 origin, float mx, float my)
     {
         var (from, dir) = view.Ray(mx, my);
         if (part >= 3)
         {
-            var normal = Axes[part - 3];
+            var normal = axes[part - 3];
             float facing = N.Vector3.Dot(dir, normal);
             if (MathF.Abs(facing) < .02f) return null;
             float t = N.Vector3.Dot(origin - from, normal) / facing;
             return t > 0 ? from + dir * t : null;
         }
         // The point of the axis nearest the ray.
-        var axis = Axes[part];
+        var axis = axes[part];
         float b = N.Vector3.Dot(axis, dir), across = 1 - b * b;
         if (across < 1e-3f) return null;
         var w = origin - from;
         return origin + axis * ((b * N.Vector3.Dot(dir, w) - N.Vector3.Dot(axis, w)) / across);
     }
 
-    static (N.Vector3 U, N.Vector3 V) Plane(int across) => (Axes[(across + 1) % 3], Axes[(across + 2) % 3]);
+    (N.Vector3 U, N.Vector3 V) Plane(int across) => (axes[(across + 1) % 3], axes[(across + 2) % 3]);
 
-    static int HitArrows(EditorView view, N.Vector3 place, float mx, float my)
+    int HitArrows(EditorView view, N.Vector3 place, float mx, float my)
     {
         if (!view.Project(place, out _)) return -1;
         float unit = view.PixelAt(place);
@@ -131,13 +153,13 @@ public sealed class EditorGizmo
         for (int p = 0; p < 3; p++)
         {
             var (u, v) = Plane(p);
-            if (MathF.Abs(N.Vector3.Dot(Axes[p], view.Forward)) < .15f) continue;
+            if (MathF.Abs(N.Vector3.Dot(axes[p], view.Forward)) < .15f) continue;
             if (view.Project(place + (u + v) * (Square * 1.5f * unit), out var middle) && Vector2.Distance(middle, mouse) < Square * .6f) return 3 + p;
         }
         int best = -1; float nearest = Reach;
         for (int a = 0; a < 3; a++)
         {
-            if (!view.Project(place + Axes[a] * (12 * unit), out var from) || !view.Project(place + Axes[a] * ((Length + 14) * unit), out var to)) continue;
+            if (!view.Project(place + axes[a] * (12 * unit), out var from) || !view.Project(place + axes[a] * ((Length + 14) * unit), out var to)) continue;
             if (Vector2.DistanceSquared(from, to) < 100) continue;   // (seen end on)
             float d = Distance(mouse, from, to, out _);
             if (d < nearest) { nearest = d; best = a; }
@@ -166,12 +188,12 @@ public sealed class EditorGizmo
         float angle = snap ? MathF.Round(turned / TurnStep) * TurnStep : turned;
         if (angle == applied) return false;
         applied = angle;
-        Turn = N.Quaternion.CreateFromAxisAngle(Axes[grip], angle);
+        Turn = N.Quaternion.CreateFromAxisAngle(axes[grip], angle);
         return true;
     }
 
     /// <summary>The angle of the mouse round an axis through a place.</summary>
-    static float? AngleUnder(EditorView view, int axis, N.Vector3 place, float mx, float my)
+    float? AngleUnder(EditorView view, int axis, N.Vector3 place, float mx, float my)
     {
         if (Along(view, 3 + axis, place, mx, my) is not { } at) return null;
         var (u, v) = Plane(axis);
@@ -179,7 +201,7 @@ public sealed class EditorGizmo
         return MathF.Atan2(N.Vector3.Dot(at, v), N.Vector3.Dot(at, u));
     }
 
-    static N.Vector3 OnRing(int axis, int step)
+    N.Vector3 OnRing(int axis, int step)
     {
         var (u, v) = Plane(axis);
         float t = MathF.Tau * step / RingSteps;
@@ -228,8 +250,9 @@ public sealed class EditorGizmo
     }
 
     // ---------------------------------------------------------------- drawing
-    public void Draw(EditorView view, N.Vector3 place)
+    public void Draw(EditorView view, N.Vector3 place, N.Quaternion turn)
     {
+        Aim(turn);
         if (Mode == GizmoMode.Move) DrawArrows(view, place);
         else if (Mode == GizmoMode.Turn) DrawRings(view, place);
         else
@@ -278,7 +301,7 @@ public sealed class EditorGizmo
         for (int p = 0; p < 3; p++)
         {
             var (u, v) = Plane(p);
-            if (MathF.Abs(N.Vector3.Dot(Axes[p], view.Forward)) < .15f) continue;
+            if (MathF.Abs(N.Vector3.Dot(axes[p], view.Forward)) < .15f) continue;
             var color = over == 3 + p ? Color.Yellow : Colors[p] * .7f;
             float side = Square * unit;
             var a = place + (u + v) * side; var b = a + u * side; var c = b + v * side; var d = a + v * side;
@@ -286,7 +309,7 @@ public sealed class EditorGizmo
         }
         for (int a = 0; a < 3; a++)
         {
-            var axis = Axes[a];
+            var axis = axes[a];
             var color = over == a ? Color.Yellow : Colors[a];
             var tip = place + axis * (Length * unit);
             var side = N.Vector3.Cross(axis, view.Forward);
