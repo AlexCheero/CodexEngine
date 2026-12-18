@@ -37,7 +37,7 @@ A prefab is a tree of entities with components, in `<key>.prefab.json`:
 - `PrefabLibrary.Get(key)` keeps each prefab as live entities in `library.World`, read with the same `Get` and `ChildrenOf` as any. `Spawn(world, key)` copies it into a game's world;
   each copy has `FromPrefab`, the entity it came from. An entity with `PrefabOnly`, and what is below it, is not copied: for data every copy shares.
   A game can also say which component types are copied at all (`PrefabLibrary`'s `copied`: its live state, say); then an entity with none of them is not made. `Prefab.Give` adds a component
-  every copy starts with, worked out when the game loads the prefab; `Prefab.Spawn(world, root)` makes the copy on an entity that is there already.
+  every copy starts with, worked out when the game loads the prefab; `Prefab.Spawn(world, root)` makes the copy on an entity that is there already, `Prefab.Complete(world, id)` gives one only the components it lacks.
 - `Transforms.Update(world, root)` writes the `WorldTransform`s of a tree from its `LocalTransform`s. It is called where a tree has moved; no system runs it by itself.
 
 Fields are refined with `[Tooltip]`, `[Range]`, `[Degrees]` (kept in radians), `[AssetPath(".brm")]` (on a `Symbol`) and `[Sphere]` (a radius drawn in the view).

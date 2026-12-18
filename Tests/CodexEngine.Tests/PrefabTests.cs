@@ -125,6 +125,11 @@ static class PrefabTests
             world.Add(made, new Name { Value = Symbol.Of("mine") });
             lean.Spawn(world, made);
             Check.That(world.Get<LocalTransform>(made).Scale == 3 && world.Get<Name>(made).Value == Symbol.Of("mine"), "an entity that is there already becomes the root, with what copies are given, and keeps what it had");
+            int half = world.Create();
+            world.Add(half, new LocalTransform { Scale = 5 });
+            lean.Give(new Crate { Count = 4 });
+            lean.Complete(world, half);
+            Check.That(world.Get<LocalTransform>(half).Scale == 5 && world.Get<Crate>(half).Count == 4 && Below(world, half).Length == 0, "completing an entity keeps what it has and adds the root's rest");
             Check.That(Below(world, made).Length == 2 && !world.Have<Name>(Below(world, made)[0]) && !world.Have<FromPrefab>(made), "without what is not copied");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }

@@ -221,6 +221,19 @@ public sealed class Prefab
         Build(world, spawned, in below, ids, root);
     }
 
+    /// <summary>Gives an entity that is there the root's components it does not have, with the prefab's values; those it has keep theirs. Nothing below the root is made.</summary>
+    public void Complete(EcsWorld world, int id)
+    {
+        foreach (var d in spawned[0].Defaults)
+        {
+            if (world.Have(d.TypeId, id)) continue;
+            var one = new BitMask();
+            one.Set(d.TypeId);
+            world.AddComponents(id, in one);
+            d.Apply(world, id);
+        }
+    }
+
     /// <summary>How many entities a copy is.</summary>
     public int SpawnCount => spawned.Length;
 
