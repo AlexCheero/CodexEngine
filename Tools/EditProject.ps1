@@ -1,11 +1,14 @@
 # Opens a game's prefabs in the native editor (Editor/, Docs/Editor.md), building what it needs first.
-#   EditProject.ps1 -Project <folder with codex.project.json> [-DotNet <dotnet.exe>] [-NoOpen] [editor arguments...]
+#   EditProject.ps1 -Project <folder with codex.project.json> [-DotNet <dotnet.exe>] [-NoOpen] [-Publish <folder>] [editor arguments...]
 # The game's component assembly (codex.project.json: Build) is built into <project>/.codex/game, the editor into
 # <project>/.codex/editor, so neither touches the game's own builds. -NoOpen only builds.
+# -Publish puts a self-contained editor into that folder (under the project; what is there is replaced) and opens nothing:
+# its CodexEditor.exe finds the project above it. Run it again after the game's components or the editor change.
 param(
     [Parameter(Mandatory)][string]$Project,
     [string]$DotNet = 'dotnet',
     [switch]$NoOpen,
+    [string]$Publish,
     [Parameter(ValueFromRemainingArguments)][string[]]$EditorArguments
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +23,19 @@ function Build([string]$file, [string]$name) {
     if ($LASTEXITCODE -ne 0) { Write-Host "`n$file did not build. If the editor is open, close it first."; exit $LASTEXITCODE }
 }
 if ($settings.Build) { Build (Join-Path $Project $settings.Build) 'game' }
+if ($Publish) {
+    $out = [IO.Path]::GetFullPath((Join-Path $Project $Publish))
+    if (-not $out.StartsWith("$Project\", [StringComparison]::OrdinalIgnoreCase)) { throw "-Publish names a folder under $Project" }
+    if (Test-Path -LiteralPath $out) {
+        # (only a folder this made is replaced)
+        if (-not (Test-Path -LiteralPath (Join-Path $out 'CodexEditor.exe'))) { throw "$out is there and holds no editor" }
+        Remove-Item -LiteralPath $out -Recurse -Force
+    }
+    & $DotNet publish (Join-Path $engine 'Editor/CodexEngine.Editor.csproj') -c Release -o $out -p:NuGetAudit=false --nologo -v q
+    if ($LASTEXITCODE -ne 0) { Write-Host "`nThe editor did not publish."; exit $LASTEXITCODE }
+    Write-Host "$out\CodexEditor.exe"
+    exit 0
+}
 Build (Join-Path $engine 'Editor/CodexEngine.Editor.csproj') 'editor'
 if ($NoOpen) { exit 0 }
 $arguments = @('--project', "`"$Project`"") + @($EditorArguments | Where-Object { $_ } | ForEach-Object { "`"$_`"" })

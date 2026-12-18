@@ -59,6 +59,7 @@ To set a game up:
 1. Write `codex.project.json` in its root, with `Assemblies` naming `.codex/game/<assembly>.dll`.
 2. Put `.codex/` into its `.gitignore`.
 3. Run `Tools/EditProject.ps1 -Project <root>` (`-DotNet <dotnet.exe>` for a particular SDK). It builds both and opens the editor.
+   `-Publish Editor` makes a self-contained editor in `<root>/Editor` instead, opened by its `CodexEditor.exe`: it takes the project in the folders above it. Put that folder into `.gitignore` too.
 
 On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.
 

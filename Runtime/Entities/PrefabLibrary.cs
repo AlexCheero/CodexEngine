@@ -227,9 +227,7 @@ public sealed class Prefab
         foreach (var d in spawned[0].Defaults)
         {
             if (world.Have(d.TypeId, id)) continue;
-            var one = new BitMask();
-            one.Set(d.TypeId);
-            world.AddComponents(id, in one);
+            world.AddComponent(d.TypeId, id);
             d.Apply(world, id);
         }
     }

@@ -205,6 +205,13 @@ namespace CodexECS
                     ComponentMapping.GetDispatcher(componentId).AddDefault(this, id);
         }
 
+        /// <summary>The same for one component, by its type's id.</summary>
+        public void AddComponent(int componentId, int id)
+        {
+            if (!Have(componentId, id))
+                ComponentMapping.GetDispatcher(componentId).AddDefault(this, id);
+        }
+
         // Pages of a group looked at for a gap before a page of its own is taken: a spawn never walks a long list.
         private const int RunSearch = 16;
 
