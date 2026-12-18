@@ -116,6 +116,16 @@ static class PrefabTests
                 Check.That(world.Get<Crate>(below[0]).Count == 3 && world.Get<Crate>(below[1]).Radius == 9, "with the prefab's values");
                 Check.That(world.Get<FromPrefab>(below[1]).Source.Equals(library.World.GetById(lid)), "and the way back to it");
             }
+
+            // Only what a game calls its live state is copied; the rest, and entities of nothing else, stay in the prefab.
+            var lean = new PrefabLibrary(folder, library.Components, t => t == typeof(Crate)).Get("stack");
+            Check.That(lean.SpawnCount == 3, "an entity with nothing to copy is not made, one with it is, and those above it");
+            lean.Give(new LocalTransform { Scale = 3 });
+            int made = world.Create();
+            world.Add(made, new Name { Value = Symbol.Of("mine") });
+            lean.Spawn(world, made);
+            Check.That(world.Get<LocalTransform>(made).Scale == 3 && world.Get<Name>(made).Value == Symbol.Of("mine"), "an entity that is there already becomes the root, with what copies are given, and keeps what it had");
+            Check.That(Below(world, made).Length == 2 && !world.Have<Name>(Below(world, made)[0]) && !world.Have<FromPrefab>(made), "without what is not copied");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }

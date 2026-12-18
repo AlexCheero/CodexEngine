@@ -6,7 +6,7 @@ namespace CodexEngine.Runtime.Entities;
 /// The prefabs of a folder, by key (the file's path under it without the ending). A prefab is a tree of entities, and it is
 /// one in memory too: each, when first asked for, is made in <see cref="World"/>, a world of its own that nothing simulates,
 /// where its data is read with the same <c>Get</c>, <c>ChildrenOf</c> and <c>WorldTransform</c> as any entity's.
-/// <see cref="Spawn"/> copies it into a live world.
+/// <see cref="Prefab.Spawn(EcsWorld)"/> copies it into a live world.
 /// </summary>
 public sealed class PrefabLibrary
 {
@@ -15,7 +15,12 @@ public sealed class PrefabLibrary
     public readonly ComponentCatalog Components;
     public readonly EcsWorld World = new();
 
-    public PrefabLibrary(string folder, ComponentCatalog components) { Folder = Path.GetFullPath(folder); Components = components; }
+    /// <summary>Which component types a copy gets; the others are only read from the prefab. Null: all of them.</summary>
+    internal readonly Func<Type, bool> Copied;
+
+    /// <param name="copied">Which component types a spawned copy gets (a game's live state, say); the rest are only read from
+    /// the prefab, and an entity with nothing to copy, in it or below it, is not made. Null: everything is copied.</param>
+    public PrefabLibrary(string folder, ComponentCatalog components, Func<Type, bool> copied = null) { Folder = Path.GetFullPath(folder); Components = components; Copied = copied; }
 
     public string PathOf(string key) => Path.Combine(Folder, key.Replace('/', Path.DirectorySeparatorChar) + PrefabFile.Extension);
     public bool Has(string key) => loaded.ContainsKey(key) || File.Exists(PathOf(key));
@@ -155,15 +160,23 @@ public sealed class Prefab
         Root = Entities[0];
         Transforms.Update(library.World, Root);
 
-        // What becomes an entity when spawned: not the PrefabOnly ones, nor what is below them.
+        // What becomes an entity when spawned: not the PrefabOnly ones, nor what is below them, nor what has nothing to copy.
+        bool link = library.Copied?.Invoke(typeof(FromPrefab)) ?? true;
+        var holds = new bool[parts.Count];
+        for (int i = parts.Count - 1; i >= 0; i--)
+        {
+            if (library.Copied != null) values[i].RemoveAll(v => !library.Copied(v.Type.Type));
+            holds[i] |= library.Copied == null || values[i].Count > 0;
+            if (i > 0 && holds[i] && !library.World.Have<PrefabOnly>(Entities[i])) holds[parts[i].Parent] = true;
+        }
         var kept = new List<Part>();
         var to = new int[parts.Count];
         for (int i = 0; i < parts.Count; i++)
         {
-            bool skip = i > 0 && (to[parts[i].Parent] < 0 || library.World.Have<PrefabOnly>(Entities[i]));
+            bool skip = i > 0 && (!holds[i] || to[parts[i].Parent] < 0 || library.World.Have<PrefabOnly>(Entities[i]));
             to[i] = skip ? -1 : kept.Count;
             if (skip) continue;
-            values[i].Add((null, new FromPrefab { Source = library.World.GetById(Entities[i]) }));
+            if (link) values[i].Add((null, new FromPrefab { Source = library.World.GetById(Entities[i]) }));
             kept.Add(Make(values[i], i == 0 ? -1 : to[parts[i].Parent]));
         }
         spawned = kept.ToArray();
@@ -201,9 +214,32 @@ public sealed class Prefab
         return ids[0];
     }
 
-    static void Build(EcsWorld world, Part[] parts, in BitMask group, int[] ids)
+    /// <summary>The same, with an entity that is there already as the root: it gets the components it does not have, and those it has the prefab's values.</summary>
+    public void Spawn(EcsWorld world, int root)
     {
-        ids[0] = world.CreateWithComponents(in parts[0].Mask);
+        world.AddComponents(root, in spawned[0].Mask);
+        Build(world, spawned, in below, ids, root);
+    }
+
+    /// <summary>How many entities a copy is.</summary>
+    public int SpawnCount => spawned.Length;
+
+    /// <summary>
+    /// Every copy's root starts with this component too: for what a game works out from the prefab when it loads it. One the
+    /// prefab itself has stays as it is there. For load time.
+    /// </summary>
+    public void Give<T>(in T value) where T : struct, IComponent
+    {
+        ref var root = ref spawned[0];
+        if (root.Mask.Check(ComponentMeta<T>.Id)) return;
+        var mask = root.Mask;
+        mask.Set(ComponentMeta<T>.Id);
+        root = new Part([.. root.Defaults, new ComponentDefault<T>(value)], mask, -1);
+    }
+
+    static void Build(EcsWorld world, Part[] parts, in BitMask group, int[] ids, int root = 0)
+    {
+        ids[0] = root != 0 ? root : world.CreateWithComponents(in parts[0].Mask);
         world.CreateConsecutive(ids.AsSpan(1), in group);
         for (int i = 0; i < parts.Length; i++)
         {
