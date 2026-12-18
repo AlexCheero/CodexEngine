@@ -976,7 +976,7 @@ namespace CodexECS
             foreach (var eid in _delayedDeleteList)
             {
                 if (IsIdValid(eid))
-                    DestroyNow(eid);
+                    DestroyTree(eid);
             }
             _delayedDeleteList.Clear();
         }
@@ -1111,7 +1111,7 @@ namespace CodexECS
             if (!IsIdValid(eid))
                 return;
 #endif
-            DestroyNow(eid);
+            DestroyTree(eid);
         }
 
 #region Debug methods

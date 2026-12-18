@@ -1,0 +1,70 @@
+# Entity trees, prefabs and the editor
+
+## The tree (CodexECS, `EcsWorld.Hierarchy.cs`)
+
+There is one kind of child. `world.SetParent(child, parent)` makes one, `world.Detach(child)` undoes it, `world.ChildrenOf(id)` walks them in order,
+`world.DescendantsOf(id)` walks everything below (parents first), and `ParentOf`, `RootOf`, `ChildCount` and `IsWithin` answer the rest. Deleting an
+entity deletes what is below it. Walking allocates nothing.
+
+The links are a component, `Hierarchy`: the parent, the first and last child, the neighbours. It is unmanaged, so a game may capture
+it, roll it back and hash it like any other (`[SimulationState]` on an engine component: register it with `SimulationRegistry.Register<Hierarchy>()`).
+
+Where children lie decides how fast they are to walk. Component arrays are indexed by the entity's slot, so children with consecutive slots
+are read from consecutive memory. `CreateConsecutive` makes such entities, and a prefab's children are made with it. A child attached later is
+a link to wherever its slot is; nothing else about it differs.
+
+A component that holds a list object (`MultipleComponents<T>`) cannot be simulation state: a capture copies the component's bytes, so the snapshot and the live world
+would share one list, and rolling back would give back the changed list. Links between entities keep the data in the components.
+
+## Prefabs (`Runtime/Entities`)
+
+A prefab is a tree of entities with components, in `<key>.prefab.json`:
+
+```json
+{
+  "Version": 1,
+  "Nodes": [
+    {"Id": 1, "Components": {"Name": {"Value": "cart"}, "LocalTransform": {}, "MeshRef": {"Mesh": "Props/cart.brm"}}},
+    {"Id": 2, "Parent": "1", "Prefab": "Props/lantern", "Components": {"LocalTransform": {"Position": [0, 1.2, 0]}}, "Inside": {"3": {"Components": {"Glow": {"Radius": 4}}}}}
+  ]
+}
+```
+
+- Everything about an entity is in its components, name and transform too. `Parent` is the place in the tree. Fields left out have the component's default.
+- `Prefab` nests another one. `Components` then holds only the fields changed on its root, `Removed` the components taken off it, `Inside` the same for entities further in, by path.
+- Which components there are: every public unmanaged `IComponent` struct in the assemblies given to `ComponentCatalog`, by type name. Nothing is registered by hand.
+  `[NotAuthored]` leaves one out. `Entity` fields are not saved.
+- `PrefabLibrary.Get(key)` keeps each prefab as live entities in `library.World`, read with the same `Get` and `ChildrenOf` as any. `Spawn(world, key)` copies it into a game's world;
+  each copy has `FromPrefab`, the entity it came from. An entity with `PrefabOnly`, and what is below it, is not copied: for data every copy shares.
+- `Transforms.Update(world, root)` writes the `WorldTransform`s of a tree from its `LocalTransform`s. It is called where a tree has moved; no system runs it by itself.
+
+Fields are refined with `[Tooltip]`, `[Range]`, `[Degrees]` (kept in radians), `[AssetPath(".brm")]` (on a `Symbol`) and `[Sphere]` (a radius drawn in the view).
+
+## The editor (`Editor/`, CodexEditor.exe)
+
+It references the engine only. What it knows of a game is the game's `codex.project.json`:
+
+| Key | Meaning |
+| --- | --- |
+| `Name` | the window's title |
+| `Assemblies` | built assemblies with the game's components |
+| `Build` | the project that makes them, built by the launcher into `.codex/game` |
+| `Content`, `Prefabs` | the folders (default `Content`, `Content/Prefabs`) |
+| `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
+
+To set a game up:
+
+1. Write `codex.project.json` in its root, with `Assemblies` naming `.codex/game/<assembly>.dll`.
+2. Put `.codex/` into its `.gitignore`.
+3. Run `Tools/EditProject.ps1 -Project <root>` (`-DotNet <dotnet.exe>` for a particular SDK). It builds both and opens the editor.
+
+On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.
+
+- Add a component with ADD COMPONENT, take one off with its x. A change on an entity of a nested prefab is kept in the open file only and shows in amber; right click the component's title to go back.
+- `+ ENTITY`, `+ PREFAB` (then click one in the list), `COPY` (Ctrl+D), `DELETE` (Del). Drag an entity in the tree onto another to hang it there; it stays where it is in the view.
+- Left click picks, the arrows move, Alt+click puts the entity on the surface under the mouse. Right drag turns the view, the middle button slides it, F frames all, Shift+F the entity.
+- Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved`).
+- The entities that came with a nested prefab are moved or deleted in that prefab, not here.
+
+`--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
+Meshes are `.brm`, textures `.btex` or `.png`. The editor edits prefabs; it does not run a game's systems.

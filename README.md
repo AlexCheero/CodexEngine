@@ -6,9 +6,10 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 | --- | --- |
 | `CodexECS` | Entity storage, filters, systems and the pipeline, plus jobs, command buffers and pipeline assets |
 | `CodexNetworking` | Transport, serialization, snapshots and ECS synchronization |
-| `Runtime` | Pure entity presets, math, Jolt simulation primitives and the shared scene and mesh formats |
+| `Runtime` | Pure entity presets, prefabs (trees of entities in JSON files), math, Jolt simulation primitives and the shared scene and mesh formats |
 | `Framework` | The XNA-shaped framework (forked from FNA) over Vulkan, SDL3 and OpenAL: see `Docs/Vulkan-port.md` |
 | `Rendering` | Static and skinned mesh rendering, Forward+ clustered lights, GPU assets, Slang shader sources |
+| `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, with no game code in it (`Docs/Editor.md`) |
 | `Godot` | Editor-authored presets and components, content baking and integration with the consuming Godot project |
 | `ThirdParty` | Gum sources, plus BRUTAL notices and attribution |
 | `Ui` | Screens authored in the Gum tool, drawn by Gum's FNA runtime on `CodexEngine.Framework`: host, screen lookups, a standalone preview |
@@ -89,7 +90,11 @@ Work that one entity does to another in a fixed order cannot move into batches, 
 
 Making and removing moving bodies allocates nothing once warm: the collision world reuses a removed body's collider and node, a removed joint and a disposed `BodyCollisionGroup` (once its last body has gone) for later ones, after the next solver step, so anything still holding them within the step sees them as they were. A `RigidBody` copy kept past its body's removal is stale: its `Collider` reads null and what it does goes nowhere. Drop references to colliders, joints and groups you have disposed; they may stand for something else later. Query probe shapes are cached per thread by kind and size (128 sets of 4), so a few hundred sizes stay made.
 
-## Codex Editor
+## Prefabs and the native editor
+
+Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), whether the children came with a prefab or were attached in play. Prefabs are JSON files of such trees, edited with `Tools/EditProject.ps1 -Project <game>`. See `Docs/Editor.md`.
+
+## Codex Editor (Godot)
 
 Run `Edit.cmd` on Windows to open the standalone Godot .NET authoring project. The launcher installs the pinned upstream Godot .NET distribution and builds the editor scripts. The Codex editor customization lives under `Godot/addons/codex_engine` and includes the Entity Presets dock, the component inspector, and the content baking tools.
 

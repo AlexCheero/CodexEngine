@@ -182,7 +182,7 @@ namespace CodexECS
             int id = (p << Layout.PageShift) | local;
             Alive.Set(id);
             if ((used | (1UL << local)) == ulong.MaxValue)
-                Detach(p);
+                DetachPage(p);
             _live++;
             return id;
         }
@@ -204,7 +204,7 @@ namespace CodexECS
                     _pageInfo[0].Reserved = 1;
             }
             _pageInfo[p].Group = group;
-            Attach(p);
+            AttachPage(p);
             return p;
         }
 
@@ -223,7 +223,7 @@ namespace CodexECS
             {
                 // A page without live entities leaves its group and can serve any group; versions stay.
                 if (!wasFull)
-                    Detach(p);
+                    DetachPage(p);
                 page.Group = -1;
                 page.Previous = -1;
                 page.Next = _emptyPages;
@@ -233,11 +233,11 @@ namespace CodexECS
             }
             else if (wasFull)
             {
-                Attach(p);
+                AttachPage(p);
             }
         }
 
-        private void Attach(int p)
+        private void AttachPage(int p)
         {
             ref var page = ref _pageInfo[p];
             page.Previous = -1;
@@ -247,7 +247,7 @@ namespace CodexECS
             _groupHeads[page.Group] = p;
         }
 
-        private void Detach(int p)
+        private void DetachPage(int p)
         {
             ref var page = ref _pageInfo[p];
             if (page.Previous < 0)

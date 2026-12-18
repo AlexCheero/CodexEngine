@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CodexEditor.exe: edits any project's prefabs (Docs/Editor.md). It references the engine only. What a game adds, its
+       component types, it reads from the game's built assembly, named in the game's codex.project.json. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>CodexEditor</AssemblyName>
+    <RootNamespace>CodexEngine.Editor</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
+    <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
