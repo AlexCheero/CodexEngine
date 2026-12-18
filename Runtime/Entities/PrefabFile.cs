@@ -120,6 +120,8 @@ public sealed class PrefabPart
     public int Parent;
     /// <summary>The prefab this entity is the root of, where the file nests one, or null.</summary>
     public string Prefab;
+    /// <summary>That prefab and the ones its root is made from in turn, the nearest first.</summary>
+    public List<string> Bases = new();
     /// <summary>It belongs to a nested prefab (and is not its root).</summary>
     public bool Inside;
     public Dictionary<string, JsonObject> Components = new(StringComparer.Ordinal);

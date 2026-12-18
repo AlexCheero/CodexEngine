@@ -72,7 +72,7 @@ public sealed class PrefabLibrary
                 var p = inner[i];
                 parents.Add(i == 0 ? node.Parent : inner[p.Parent].Path);
                 // (paths are rewritten on the way: a parent comes before its children)
-                if (i == 0) { p.Path = path; p.Prefab = node.Prefab; p.Inside = false; }
+                if (i == 0) { p.Path = path; p.Prefab = node.Prefab; p.Bases.Insert(0, node.Prefab); p.Inside = false; }
                 else { p.Path = path + "/" + p.Path; p.Prefab = null; p.Inside = true; }
                 p.Base = PrefabPart.Copy(p.Components);
                 parts.Add(p);
@@ -115,6 +115,8 @@ public sealed class Prefab
     public readonly string Key;
     /// <summary>The prefab this one is made from: its root is that one's root with changes. Null for most.</summary>
     public readonly string Base;
+    /// <summary><see cref="Base"/>, what that is made from and so on, the nearest first.</summary>
+    public readonly string[] Bases;
     readonly Part[] spawned;
     // Everything below the root lies in one allocation group, apart from the roots: a root's big components then do not
     // leave gaps the size of them beside each child.
@@ -132,6 +134,7 @@ public sealed class Prefab
     {
         Key = key;
         Base = parts[0].Prefab;
+        Bases = parts[0].Bases.ToArray();
         World = library.World;
         var all = new Part[parts.Count];
         var values = new List<(ComponentType Type, object Value)>[parts.Count];
