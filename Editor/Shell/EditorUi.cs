@@ -147,6 +147,20 @@ public sealed class EditorUi : IDisposable
         if (Visible(r)) Write(text, r.X + 2, r.Y + 2, color ?? Dim, r.Width);
     }
 
+    /// <summary>Text over as many rows as it takes, broken between words.</summary>
+    public void Paragraph(string text, Color? color = null)
+    {
+        int most = Math.Max(8, (panel.Width - Pad * 2 - 4) / font.Advance);
+        for (int at = 0; at < text.Length;)
+        {
+            int end = Math.Min(text.Length, at + most);
+            if (end < text.Length && text.LastIndexOf(' ', end, end - at) is var space && space > at) end = space;
+            Label(text[at..end], color);
+            at = end;
+            while (at < text.Length && text[at] == ' ') at++;
+        }
+    }
+
     /// <summary>A section's title; clicked, it folds. True: its rows show.</summary>
     public bool Section(string title, Color? ink = null, string help = null) => Section(title, ink, help, [], out _);
 
@@ -233,6 +247,23 @@ public sealed class EditorUi : IDisposable
             int at = r.X + 8;
             if (dot is { } c) { Fill(new Rectangle(at, r.Y + r.Height / 2 - 4, 8, 8), c); at += 14; }
             Write(text, at, r.Y + 2, mark ? Amber : Ink, r.Right - at);
+        }
+        return over && Clicked;
+    }
+
+    /// <summary>A row of a list with words at its end, and a <paramref name="bar"/> at its left edge that joins it to neighbours of the same colour.</summary>
+    public bool Entry(string text, bool selected, Color ink, string end = "", Color? endInk = null, Color? bar = null, string help = null)
+    {
+        var r = Next();
+        bool over = IsOver(r);
+        if (over && help != null) tip = help;
+        if (Visible(r))
+        {
+            if (selected || over) Fill(r, selected ? On : Over);
+            if (bar is { } c) Fill(new Rectangle(r.X, r.Y, 4, Row), c);
+            int tail = Math.Min(end.Length * font.Advance, r.Width / 2);
+            Write(text, r.X + 8, r.Y + 2, ink, r.Width - 8 - (tail > 0 ? tail + font.Advance : 0));
+            if (tail > 0) Write(end, r.Right - 2 - tail, r.Y + 2, selected ? Ink : endInk ?? Dim, tail);
         }
         return over && Clicked;
     }

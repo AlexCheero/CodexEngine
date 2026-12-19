@@ -29,6 +29,9 @@ public sealed class EditorProject
     public readonly string Root, Name, Content;
     public readonly string[] Textures;
     public readonly ComponentCatalog Components;
+    /// <summary>The game's own assemblies, as the file lists them.</summary>
+    public readonly Assembly[] Assemblies;
+    readonly string[] assemblyFolders;
     public readonly PrefabLibrary Prefabs;
 
     public EditorProject(string path)
@@ -43,7 +46,7 @@ public sealed class EditorProject
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
-        var folders = file.Assemblies.Select(a => Path.GetDirectoryName(Path.Combine(Root, a))).Distinct().ToArray();
+        var folders = assemblyFolders = file.Assemblies.Select(a => Path.GetDirectoryName(Path.Combine(Root, a))).Distinct().ToArray();
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {
             foreach (var folder in folders)
@@ -53,15 +56,23 @@ public sealed class EditorProject
             }
             return null;
         };
-        Components = new ComponentCatalog(file.Assemblies.Select(a =>
+        Assemblies = file.Assemblies.Select(a =>
         {
             var dll = Path.Combine(Root, a);
             return File.Exists(dll) ? Load(dll) : throw new FileNotFoundException($"No {dll}: build the game first");
-        }).ToArray());
+        }).ToArray();
+        Components = new ComponentCatalog(Assemblies);
         Prefabs = new PrefabLibrary(Path.Combine(Root, file.Prefabs), Components);
     }
 
     static Assembly Load(string dll) => AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(File.ReadAllBytes(dll)));
+
+    /// <summary>The symbols built with an assembly, or null. Those read from memory have no place of their own: the game's folders.</summary>
+    public string SymbolsOf(Assembly assembly)
+    {
+        string[] folders = assembly.Location.Length > 0 ? [Path.GetDirectoryName(assembly.Location)] : assemblyFolders;
+        return folders.Select(f => Path.Combine(f, assembly.GetName().Name + ".pdb")).FirstOrDefault(File.Exists);
+    }
 
     /// <summary>Where changes not saved when the editor closed wait for its next start.</summary>
     public string Unsaved => Path.Combine(Root, ".codex", "unsaved");

@@ -7,6 +7,7 @@ public static class Program
 {
     const string Usage = """
         CodexEditor.exe [--project <folder or codex.project.json>] [--open Folder/prefab] [--select name] [--size 1600x900]
+                        [--pipeline [name]] the game's pipelines in place of the prefabs, at the one named (Pipeline.Build)
                         [--capture f.png]   one picture of the window, then out (saves nothing)
         Without --project: the first codex.project.json in the current folder or above it, then in the editor's own or above that.
         """;
@@ -26,7 +27,8 @@ public static class Program
             return 1;
         }
         var size = (Arg("--size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture")));
+        string pipeline = Arg("--pipeline") is { } name && !name.StartsWith("--") ? name : null;
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline));
         app.Run();
         return 0;
     }

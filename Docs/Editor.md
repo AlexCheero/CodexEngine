@@ -49,7 +49,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | Key | Meaning |
 | --- | --- |
 | `Name` | the window's title |
-| `Assemblies` | built assemblies with the game's components |
+| `Assemblies` | built assemblies with the game's components, systems and pipelines |
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
 | `Content`, `Prefabs` | the folders (default `Content`, `Content/Prefabs`) |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
@@ -89,3 +89,27 @@ The prefab files, with the box under the search for the name (`Folder/name`; wit
 
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
 Meshes are `.brm`, textures `.btex` or `.png`. The editor edits prefabs; it does not run a game's systems.
+
+### The pipelines
+
+`PIPELINES` (P) shows the game's pipelines in place of the prefabs, to look at only; P again goes back. `--pipeline [name]` starts there, with `--capture f.png` for a picture.
+
+Which there are is found, not listed (`Editor/PipelineCatalog.cs`):
+
+- every public static method of `Assemblies` that returns a `PipelineAsset` and needs no argument (optional ones keep their defaults);
+- one that needs only a `PipelineAsset` (the part a client predicts, say): it is given the first pipeline its class makes;
+- every `*.pipeline.json` under `Content`.
+
+A pipeline put together anywhere else (inside a method of the game's window, or in an assembly not listed) is not shown.
+
+- Left: the pipelines, and every component their systems name with how many do. Click a component to mark its systems; the others go dim, or away with `ONLY ITS SYSTEMS`. The end of a system's row then says what it does with it.
+- Middle: the systems by category, in the order they tick. A coloured bar joins batch systems that run as one parallel group (the two colours only tell neighbours apart). `jobs`: it declares its access and may run beside jobs. `off`, `ticks paused`: the entry's flags. Red: no loaded assembly has that system.
+- Right: the selected system: its summary and source line (click to open the file), how it runs, what gates it, its group, filters, components and services.
+
+A system is read from its compiled code, never constructed, so this is what its own methods name:
+
+- What the functions it calls do with components is not followed.
+- `sets` means a field of the component is assigned there (`=`, `+=`), or the whole of it. A `ref` handed to a function, or a change to a vector's X inside it, shows as `uses`.
+- A filter passed through a helper shows the helper's name (`+ Own()`), not what it adds. `may gate`: whether it gates is worked out when the system is made.
+- Filters made wholly by a shared helper are missing, so "it ticks every time" may be wrong for such a system.
+- Summaries and lines come from the source files as they are now; the rest is from the build. Start the editor again through `Tools/EditProject.ps1` after changing systems.

@@ -157,7 +157,8 @@ Rules that follow from the table:
    never in the same category list.
 9. The pipeline is built in code (`new PipelineAsset().Add<T>(category)...`) or loaded from `*.pipeline.json`; either
    way one place lists every system in order. When the list is a JSON asset, write `systems.json` from
-   `SystemCatalog.ExportJson()` so the editor's Pipeline dock can edit it.
+   `SystemCatalog.ExportJson()` so the Godot editor's Pipeline dock can edit it. Either kind can be looked at in the native
+   editor (`PIPELINES`, `Docs/Editor.md`); for that, build it in a public static method that returns the asset.
 10. A system that only the server runs (AI, spawning) and one that the predicting client also runs (movement of the
     owned avatar) are told apart by a game-side marker (an attribute or an interface), and the client's prediction
     pipeline is `asset.Where(type => marked)`.

@@ -8,11 +8,12 @@ using N = System.Numerics;
 
 namespace CodexEngine.Editor;
 
-public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture);
+public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null);
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
-/// middle, the selected one's components on the right. A tool: it allocates where that is simpler.
+/// middle, the selected one's components on the right; or in their place the project's pipelines (<see cref="PipelineView"/>).
+/// A tool: it allocates where that is simpler.
 /// </summary>
 public sealed class EditorApp : Game
 {
@@ -25,6 +26,9 @@ public sealed class EditorApp : Game
     Inspector inspector;
     MeshCache meshes;
     readonly EditorGizmo gizmo = new();
+    /// <summary>The pipelines, read when first looked at; whether they are shown in place of the prefabs.</summary>
+    PipelineView pipelines;
+    bool showPipelines;
     readonly HashSet<string> closed = new(StringComparer.Ordinal);   // folded entities: "key#path"
     /// <summary>The fields drawn as spheres, by component.</summary>
     readonly List<(ComponentType Type, FieldInfo Field)> spheres = new();
@@ -85,6 +89,15 @@ public sealed class EditorApp : Game
         else if (document == null && prefabs.Length > 0) Open(prefabs[0]);
         if (options.Select != null && document != null)
             foreach (int id in All()) if (document.Title(id) == options.Select) { document.Selected = document.NodeOf(id).Path; break; }
+        if (options.Pipelines) SwitchPipelines();
+    }
+
+    /// <summary>From the prefabs to the pipelines and back.</summary>
+    void SwitchPipelines()
+    {
+        showPipelines = !showPipelines;
+        moving = 0;
+        if (showPipelines) pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline);
     }
 
     void TakeUpUnsaved()
@@ -182,6 +195,30 @@ public sealed class EditorApp : Game
         var area = new Rectangle(left, bar, Math.Max(16, screen.Width - left - right), Math.Max(16, screen.Height - bar * 2));
 
         ui.Begin(mouse, lastMouse, keys, lastKeys);
+        if (!ui.Typing && !Ctrl && Pressed(Keys.P) && !gizmo.Dragging && !ui.Holding && !dragging) SwitchPipelines();
+        if (showPipelines) DrawPipelines(screen, area, bar);
+        else DrawPrefabs(screen, area, bar);
+
+        // A change is one step of undo once the hand lets go.
+        if (document != null && !ui.Holding && !ui.Typing && !gizmo.Dragging) document.Settle();
+        var title = $"{project.Name}: {(showPipelines ? pipelines.Title : (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""))} - Codex Editor";
+        if (Window.Title != title) Window.Title = title;
+        base.Draw(gameTime);
+        if (options.Capture != null && ++frames == 5) { Capture(options.Capture); Exit(); }
+    }
+
+    void DrawPipelines(Rectangle screen, Rectangle area, int bar)
+    {
+        GraphicsDevice.Clear(EditorUi.Edge);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        // (a thin line between the panels)
+        pipelines.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X + 2, bar, area.Width - 4, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawPrefabs(Rectangle screen, Rectangle area, int bar)
+    {
+        int left = area.X, right = screen.Width - area.Right;
         bool inView = area.Contains(mouse.X, mouse.Y) && !ui.Holding && !dragging;
         if (!ui.Typing && document != null) Shortcuts();
         Camera(inView);
@@ -205,13 +242,6 @@ public sealed class EditorApp : Game
         if (document != null) Try(() => inspector.Draw(document, Selected));
         ui.EndPanel();
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
-
-        // A change is one step of undo once the hand lets go.
-        if (document != null && !ui.Holding && !ui.Typing && !gizmo.Dragging) document.Settle();
-        var title = $"{project.Name}: {document?.Key ?? "no prefab"}{(document?.Dirty == true ? " *" : "")} - Codex Editor";
-        if (Window.Title != title) Window.Title = title;
-        base.Draw(gameTime);
-        if (options.Capture != null && ++frames == 5) { Capture(options.Capture); Exit(); }
     }
 
     bool Pressed(Keys k) => keys.IsKeyDown(k) && !lastKeys.IsKeyDown(k);
@@ -550,7 +580,13 @@ public sealed class EditorApp : Game
     // ---------------------------------------------------------------- the panels
     void TopBar(Rectangle at)
     {
-        ui.BeginPanel("top", at, EditorUi.Edge);
+        // (its own width: the word is longer than a column of the others)
+        int first = ui.Letter * 11;
+        ui.BeginPanel("top first", new Rectangle(at.X, at.Y, first, at.Height), EditorUi.Edge);
+        if (ui.Button("PIPELINES", showPipelines, showPipelines ? "Back to the prefabs (P)" : "The game's systems in the order they tick, in place of the prefabs (P)")) SwitchPipelines();
+        ui.EndPanel();
+        ui.BeginPanel("top", new Rectangle(at.X + first, at.Y, at.Width - first, at.Height), EditorUi.Edge);
+        if (showPipelines) { ui.EndPanel(); return; }
         ui.Columns(16);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes {project.Prefabs.PathOf(document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
@@ -678,6 +714,7 @@ public sealed class EditorApp : Game
         ui.BeginPanel("status", at, EditorUi.Edge);
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
+        else if (showPipelines) ui.Label("P: back to the prefabs   click a system: what it does   click a component: marks its systems   coloured bar: batch systems run as one parallel group");
         else ui.Label("W E R: move, turn, size (Ctrl: in steps)   X: own axes   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
         ui.EndPanel();
     }
