@@ -8,11 +8,13 @@ using N = System.Numerics;
 
 namespace CodexEngine.Editor;
 
-public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null);
+public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null, bool Particles = false, string Particle = null,
+    float[] At = null, bool OnCpu = false);
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
-/// middle, the selected one's components on the right; or in their place the project's pipelines (<see cref="PipelineView"/>).
+/// middle, the selected one's components on the right; or in their place the project's pipelines (<see cref="PipelineView"/>)
+/// or its particle effects (<see cref="ParticleView"/>).
 /// A tool: it allocates where that is simpler.
 /// </summary>
 public sealed class EditorApp : Game
@@ -29,6 +31,9 @@ public sealed class EditorApp : Game
     /// <summary>The pipelines, read when first looked at; whether they are shown in place of the prefabs.</summary>
     PipelineView pipelines;
     bool showPipelines;
+    /// <summary>The particle effects, read when first looked at.</summary>
+    ParticleView particles;
+    bool showParticles;
     readonly HashSet<string> closed = new(StringComparer.Ordinal);   // folded entities: "key#path"
     /// <summary>The fields drawn as spheres, by component.</summary>
     readonly List<(ComponentType Type, FieldInfo Field)> spheres = new();
@@ -49,7 +54,7 @@ public sealed class EditorApp : Game
     int moving;
     /// <summary>An entity pressed in the tree, where, and whether it is being dragged to a new parent, with the others selected.</summary>
     string pressed;
-    int pressedY, frames;
+    int pressedY, frames, shots;
     bool dragging;
     /// <summary>The one pressed is one of several selected: they stay so for a drag; let go without one, it alone is.</summary>
     bool pressedOfMany;
@@ -90,15 +95,31 @@ public sealed class EditorApp : Game
         if (options.Select != null && document != null)
             foreach (int id in All()) if (document.Title(id) == options.Select) { document.Selected = document.NodeOf(id).Path; break; }
         if (options.Pipelines) SwitchPipelines();
+        if (options.Particles) SwitchParticles();
     }
 
     /// <summary>From the prefabs to the pipelines and back.</summary>
     void SwitchPipelines()
     {
         showPipelines = !showPipelines;
+        if (showPipelines && showParticles) SwitchParticles();
         moving = 0;
         if (showPipelines) pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline);
     }
+
+    /// <summary>From the prefabs to the particle effects and back. Each has its own place for the camera.</summary>
+    void SwitchParticles()
+    {
+        showParticles = !showParticles;
+        if (showParticles) showPipelines = false;
+        moving = 0;
+        gizmo.Cancel();
+        (other, var mine) = ((view.Target, view.Yaw, view.Pitch, view.Distance), other);
+        if (mine is var (target, yaw, pitch, distance) && distance > 0) { view.Target = target; view.Yaw = yaw; view.Pitch = pitch; view.Distance = distance; }
+        if (showParticles) particles ??= new ParticleView(GraphicsDevice, project, ui, view, (line, bad) => Say(line, bad), options.Particle, options.OnCpu ? CodexEngine.Rendering.ParticleMode.Cpu : CodexEngine.Rendering.ParticleMode.Gpu);
+    }
+    /// <summary>The camera of the one not shown, prefabs or particles.</summary>
+    (N.Vector3 Target, float Yaw, float Pitch, float Distance) other;
 
     void TakeUpUnsaved()
     {
@@ -196,15 +217,27 @@ public sealed class EditorApp : Game
 
         ui.Begin(mouse, lastMouse, keys, lastKeys);
         if (!ui.Typing && !Ctrl && Pressed(Keys.P) && !gizmo.Dragging && !ui.Holding && !dragging) SwitchPipelines();
+        if (!ui.Typing && !Ctrl && Pressed(Keys.O) && !gizmo.Dragging && !ui.Holding && !dragging) SwitchParticles();
         if (showPipelines) DrawPipelines(screen, area, bar);
+        else if (showParticles) DrawParticles(screen, area, bar, (float)gameTime.ElapsedGameTime.TotalSeconds);
         else DrawPrefabs(screen, area, bar);
 
         // A change is one step of undo once the hand lets go.
         if (document != null && !ui.Holding && !ui.Typing && !gizmo.Dragging) document.Settle();
-        var title = $"{project.Name}: {(showPipelines ? pipelines.Title : (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""))} - Codex Editor";
+        if (!ui.Holding && !ui.Typing) particles?.Settle();
+        var title = $"{project.Name}: {(showPipelines ? pipelines.Title : showParticles ? particles.Title : (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""))} - Codex Editor";
         if (Window.Title != title) Window.Title = title;
         base.Draw(gameTime);
-        if (options.Capture != null && ++frames == 5) { Capture(options.Capture); Exit(); }
+        if (options.Capture == null) return;
+        frames++;
+        if (!showParticles || options.At == null) { if (frames == 5) { Capture(options.Capture); Exit(); } return; }
+        // Pictures of an effect at moments of its life, the same ones each run: a frame is 1/60 s.
+        while (shots < options.At.Length && frames >= Math.Max(2, (int)MathF.Round(options.At[shots] * 60)))
+        {
+            Capture(options.At.Length == 1 ? options.Capture : Path.ChangeExtension(options.Capture, null) + $"_{shots + 1}" + Path.GetExtension(options.Capture));
+            shots++;
+        }
+        if (shots == options.At.Length) Exit();
     }
 
     void DrawPipelines(Rectangle screen, Rectangle area, int bar)
@@ -213,6 +246,26 @@ public sealed class EditorApp : Game
         TopBar(new Rectangle(0, 0, screen.Width, bar));
         // (a thin line between the panels)
         pipelines.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X + 2, bar, area.Width - 4, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawParticles(Rectangle screen, Rectangle area, int bar, float dt)
+    {
+        bool inView = area.Contains(mouse.X, mouse.Y) && !ui.Holding;
+        if (!ui.Typing && !ui.Holding) particles.Shortcuts(Pressed, Ctrl, Shift);
+        Camera(inView);
+        view.Begin(area);
+        // (dispatches: before the frame's first drawing)
+        particles.Update(options.Capture != null ? 1f / 60 : dt);
+        GraphicsDevice.Clear(EditorUi.Edge);
+        var whole = GraphicsDevice.Viewport;
+        GraphicsDevice.Viewport = new Viewport(view.Area);
+        GraphicsDevice.Clear(ClearOptions.Target | ClearOptions.DepthBuffer, new Color(48, 51, 58), 1, 0);
+        particles.Scene();
+        GraphicsDevice.Viewport = whole;
+        ui.Words(view.Labels, view.Area);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        particles.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
     }
 
@@ -581,10 +634,13 @@ public sealed class EditorApp : Game
     void TopBar(Rectangle at)
     {
         // (its own width: the word is longer than a column of the others)
-        int first = ui.Letter * 11;
+        int first = ui.Letter * 24;
         ui.BeginPanel("top first", new Rectangle(at.X, at.Y, first, at.Height), EditorUi.Edge);
+        ui.Columns(2);
         if (ui.Button("PIPELINES", showPipelines, showPipelines ? "Back to the prefabs (P)" : "The game's systems in the order they tick, in place of the prefabs (P)")) SwitchPipelines();
+        if (ui.Button("PARTICLES", showParticles, showParticles ? "Back to the prefabs (O)" : "The game's particle effects, in place of the prefabs (O)")) SwitchParticles();
         ui.EndPanel();
+        if (showParticles) { particles.TopBar(new Rectangle(at.X + first, at.Y, at.Width - first, at.Height)); return; }
         ui.BeginPanel("top", new Rectangle(at.X + first, at.Y, at.Width - first, at.Height), EditorUi.Edge);
         if (showPipelines) { ui.EndPanel(); return; }
         ui.Columns(16);
@@ -715,6 +771,7 @@ public sealed class EditorApp : Game
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
         else if (showPipelines) ui.Label("P: back to the prefabs   click a system: what it does   click a component: marks its systems   coloured bar: batch systems run as one parallel group");
+        else if (showParticles) ui.Label("O: back to the prefabs   space: pause   R: restart   F: frame   up, down: emitters   right click on a number: its default   drag a number (Shift slower, Ctrl faster) or click and type   right drag: look round   wheel: nearer");
         else ui.Label("W E R: move, turn, size (Ctrl: in steps)   X: own axes   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
         ui.EndPanel();
     }
@@ -724,6 +781,8 @@ public sealed class EditorApp : Game
         int w = GraphicsDevice.PresentationParameters.BackBufferWidth, h = GraphicsDevice.PresentationParameters.BackBufferHeight;
         var pixels = new Color[w * h];
         GraphicsDevice.GetBackBufferData(pixels);
+        // (what is blended leaves its alpha there, which a window does not show and a picture would)
+        for (int i = 0; i < pixels.Length; i++) pixels[i].A = 255;
         using var texture = new Texture2D(GraphicsDevice, w, h);
         texture.SetData(pixels);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
@@ -746,11 +805,12 @@ public sealed class EditorApp : Game
         foreach (var d in open.Values)
             if (d.Pending() is { } text) Try(() => PrefabFile.Parse(text).Save(left.PathOf(d.Key)));
             else Drop(d.Key);
+        particles?.KeepUnsaved();
     }
 
     protected override void UnloadContent()
     {
-        meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
+        particles?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
         base.UnloadContent();
     }
 }

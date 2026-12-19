@@ -366,6 +366,45 @@ public sealed class EditorUi : IDisposable
         return changed;
     }
 
+    /// <summary>A row of colours side by side; returns the share of its width clicked, or -1.</summary>
+    public float Strip(ReadOnlySpan<Color> colors, string help = null)
+    {
+        var r = Next();
+        bool over = IsOver(r);
+        if (over && help != null) tip = help;
+        if (Visible(r))
+            for (int i = 0; i < colors.Length; i++)
+            {
+                int from = r.X + r.Width * i / colors.Length, to = r.X + r.Width * (i + 1) / colors.Length, half = r.Height / 2;
+                // (over light and dark, so what is seen through shows)
+                Fill(new Rectangle(from, r.Y, to - from, half), new Color(150, 150, 150));
+                Fill(new Rectangle(from, r.Y + half, to - from, r.Height - half), Edge);
+                Fill(new Rectangle(from, r.Y, to - from, r.Height), colors[i]);
+            }
+        return over && Clicked ? Math.Clamp((mouse.X - r.X) / (float)r.Width, 0, 1) : -1;
+    }
+
+    /// <summary>A graph of bars, the highest filling its <paramref name="rows"/>; returns the share of its width clicked, or -1.</summary>
+    public float Graph(ReadOnlySpan<float> values, int rows, Color ink, string help = null)
+    {
+        var r = new Rectangle(x, y, panel.Width - Pad * 2 - 4, Row * rows - 2);
+        rowCells = 0; y += Row * rows;
+        bool over = IsOver(r);
+        if (over && help != null) tip = help;
+        float most = 1e-6f;
+        foreach (float v in values) most = Math.Max(most, v);
+        if (Visible(r))
+        {
+            Fill(r, Well);
+            for (int i = 0; i < values.Length; i++)
+            {
+                int from = r.X + r.Width * i / values.Length, to = r.X + r.Width * (i + 1) / values.Length, high = (int)(r.Height * Math.Clamp(values[i] / most, 0, 1));
+                Fill(new Rectangle(from, r.Bottom - high, Math.Max(1, to - from - 1), high), ink);
+            }
+        }
+        return over && Clicked ? Math.Clamp((mouse.X - r.X) / (float)r.Width, 0, 1) : -1;
+    }
+
     /// <summary>A right click on the next <paramref name="rows"/> rows (asked before they are laid out): the shell's "back to fitted".</summary>
     public bool RightClickNext(int rows = 1) => RightClicked && held == null && panel.Contains(mouse.X, mouse.Y)
         && new Rectangle(x, y, panel.Width - Pad * 2, Row * rows).Contains(mouse.X, mouse.Y);

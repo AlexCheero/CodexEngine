@@ -51,7 +51,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Name` | the window's title |
 | `Assemblies` | built assemblies with the game's components, systems and pipelines |
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
-| `Content`, `Prefabs` | the folders (default `Content`, `Content/Prefabs`) |
+| `Content`, `Prefabs`, `Particles` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`) |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 
 To set a game up:
@@ -89,6 +89,11 @@ The prefab files, with the box under the search for the name (`Folder/name`; wit
 
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
 Meshes are `.brm`, textures `.btex` or `.png`. The editor edits prefabs; it does not run a game's systems.
+
+### The particle effects
+
+`PARTICLES` (O) shows the game's particle effects in place of the prefabs, to edit as they play; O again goes back. `--particles [Folder/effect]`
+starts there. `Docs/Particles.md` has the rest: the files, the fields, checking and picturing effects from the command line.
 
 ### The pipelines
 

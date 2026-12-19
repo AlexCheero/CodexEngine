@@ -22,11 +22,13 @@ public sealed class EditorProject
         public string Build { get; set; }
         public string Prefabs { get; set; } = "Content/Prefabs";
         public string Content { get; set; } = "Content";
+        /// <summary>The folder of its particle effects.</summary>
+        public string Particles { get; set; } = "Content/Particles";
         /// <summary>Folders with textures, besides a Textures folder next to a mesh's own.</summary>
         public string[] Textures { get; set; } = [];
     }
 
-    public readonly string Root, Name, Content;
+    public readonly string Root, Name, Content, Particles;
     public readonly string[] Textures;
     public readonly ComponentCatalog Components;
     /// <summary>The game's own assemblies, as the file lists them.</summary>
@@ -43,6 +45,7 @@ public sealed class EditorProject
         var file = JsonSerializer.Deserialize<FileJson>(File.ReadAllText(path), new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         Name = file.Name ?? Path.GetFileName(Root);
         Content = Path.Combine(Root, file.Content);
+        Particles = Path.Combine(Root, file.Particles);
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
@@ -76,6 +79,9 @@ public sealed class EditorProject
 
     /// <summary>Where changes not saved when the editor closed wait for its next start.</summary>
     public string Unsaved => Path.Combine(Root, ".codex", "unsaved");
+
+    /// <summary>Where particle effects not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedParticles => Path.Combine(Root, ".codex", "unsaved-particles");
 
     /// <summary>Where the files of prefabs deleted in the editor go.</summary>
     public string Deleted => Path.Combine(Root, ".codex", "deleted");

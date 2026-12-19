@@ -9,7 +9,7 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 | `Runtime` | Pure entity presets, prefabs (trees of entities in JSON files), math, Jolt simulation primitives and the shared scene and mesh formats |
 | `Framework` | The XNA-shaped framework (forked from FNA) over Vulkan, SDL3 and OpenAL: see `Docs/Vulkan-port.md` |
 | `Rendering` | Static and skinned mesh rendering, Forward+ clustered lights, GPU assets, Slang shader sources |
-| `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, and a viewer of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |
+| `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, an editor of particle effects (`Docs/Particles.md`) and a viewer of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |
 | `Godot` | Editor-authored presets and components, content baking and integration with the consuming Godot project |
 | `ThirdParty` | Gum sources, plus BRUTAL notices and attribution |
 | `Ui` | Screens authored in the Gum tool, drawn by Gum's FNA runtime on `CodexEngine.Framework`: host, screen lookups, a standalone preview |
