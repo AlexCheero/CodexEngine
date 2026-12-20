@@ -26,7 +26,7 @@ public sealed class TerrainRecord(Terrain terrain)
         before[(tile.X, tile.Z)] = new TerrainTile
         {
             X = tile.X, Z = tile.Z, Heights = (ushort[])tile.Heights.Clone(), Materials = tile.Materials, Weights = (byte[])tile.Weights?.Clone(),
-            Layers = Array.ConvertAll(tile.Layers, l => (byte[])l?.Clone()),
+            Layers = Array.ConvertAll(tile.Layers, l => (byte[])l?.Clone()), Detail = tile.Detail == null ? null : Array.ConvertAll(tile.Detail, d => (short[])d?.Clone()),
         };
     }
 
@@ -61,6 +61,11 @@ public sealed class TerrainRecord(Terrain terrain)
                 int side = terrain.Settings.LayerSide(i);
                 var old = was.Layers[i] ?? new byte[side * side];
                 if (Difference<byte>(old, now.Layers[i], side, 1) is { } cells) part.Layers.Add((i, cells, Cut<byte>(old, side, 1, cells)));
+            }
+            for (int i = 0; i < Math.Max(was.Detail?.Length ?? 0, now.Detail?.Length ?? 0); i++)
+            {
+                short[] old = was.Detail?[i], its = now.Detail?[i];
+                if (old == null != (its == null) || !old.AsSpan().SequenceEqual(its)) part.Blocks.Add((i, old));
             }
             if (part.Size > 0) parts.Add(part);
         }
@@ -102,10 +107,12 @@ sealed class TerrainPart
     public string[] Materials;
     public byte[] Weights;
     public readonly List<(int Layer, TileArea Area, byte[] Values)> Layers = new();
-    public long Size => (Heights?.Length ?? 0) * 2L + (Weights?.Length ?? 0) + (Materials != null ? 64 : 0) + Layers.Sum(l => (long)l.Values.Length);
+    /// <summary>The blocks whose finer ground changed, with all their offsets, or null for one that had none.</summary>
+    public readonly List<(int Block, short[] Offsets)> Blocks = new();
+    public long Size => Blocks.Sum(b => 16 + (b.Offsets?.Length ?? 0) * 2L) + (Heights?.Length ?? 0) * 2L + (Weights?.Length ?? 0) + (Materials != null ? 64 : 0) + Layers.Sum(l => (long)l.Values.Length);
 }
 
-/// <summary>A change to a terrain's heights, materials and layers: for each tile the rectangles that differ, with what stands there on the other side of the step.</summary>
+/// <summary>A change to a terrain's heights, materials, layers and finer ground: for each tile the rectangles that differ, with what stands there on the other side of the step.</summary>
 public sealed class TerrainStep : ISideStep
 {
     readonly Terrain terrain;
@@ -115,16 +122,30 @@ public sealed class TerrainStep : ISideStep
 
     public long Size => parts.Sum(p => p.Size);
 
-    /// <summary>Where heights changed: the least and greatest x and z of each rectangle, in metres.</summary>
+    /// <summary>Where the surface changed, also by how its cells are cut or by finer ground: the least and greatest x and z of each rectangle, in metres.</summary>
     public IEnumerable<(float X0, float Z0, float X1, float Z1)> Ground()
     {
         float spacing = terrain.Settings.Spacing; int cells = terrain.Settings.TileSamples - 1;
         foreach (var p in parts)
+        {
             if (p.Heights != null)
             {
                 float x = (p.X * cells + p.HeightArea.X) * spacing, z = (p.Z * cells + p.HeightArea.Z) * spacing;
                 yield return (x, z, x + (p.HeightArea.Width - 1) * spacing, z + (p.HeightArea.Height - 1) * spacing);
             }
+            foreach (var (layer, area, _) in p.Layers)
+                if (terrain.Settings.Layers[layer].Shape != null)
+                {
+                    float x = (p.X * cells + area.X) * spacing, z = (p.Z * cells + area.Z) * spacing;
+                    yield return (x, z, x + area.Width * spacing, z + area.Height * spacing);
+                }
+            foreach (var (block, _) in p.Blocks)
+            {
+                int side = terrain.Settings.BlockCells, across = terrain.Settings.BlocksAcross;
+                float x = (p.X * cells + block % across * side) * spacing, z = (p.Z * cells + block / across * side) * spacing;
+                yield return (x, z, x + side * spacing, z + side * spacing);
+            }
+        }
     }
 
     public void Swap()
@@ -148,12 +169,15 @@ public sealed class TerrainStep : ISideStep
             int side = terrain.Settings.LayerSide(layer);
             now.Layers.Add((layer, area, TerrainRecord.Cut<byte>(tile.Layers[layer] ?? new byte[side * side], side, 1, area)));
         }
+        // (the arrays themselves change hands: the terrain has no more to do with one it was given another for)
+        foreach (var (block, _) in part.Blocks) now.Blocks.Add((block, tile.Detail?[block]));
         return now;
     }
 
     void Write(TerrainPart part)
     {
         int cells = terrain.Settings.TileSamples - 1;
+        foreach (var (block, offsets) in part.Blocks) terrain.SetDetail(part.X, part.Z, block, offsets);
         if (part.Heights != null) terrain.SetSamples(part.X * cells + part.HeightArea.X, part.Z * cells + part.HeightArea.Z, part.HeightArea.Width, part.HeightArea.Height, part.Heights);
         if (part.Materials != null) terrain.SetMaterials(part.X, part.Z, part.Materials);
         if (part.Weights != null) terrain.SetWeights(part.X, part.Z, part.WeightArea.X, part.WeightArea.Z, part.WeightArea.Width, part.WeightArea.Height, part.Weights);

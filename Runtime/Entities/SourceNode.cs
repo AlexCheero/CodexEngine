@@ -28,6 +28,8 @@ public sealed class SourceNode
     /// nests that to keep changes to it. Null for all else.
     /// </summary>
     public string Layer;
+    /// <summary>On the topmost entities of a layer that is cut into cells: the file they are from. It stays theirs wherever they stand.</summary>
+    public string Part;
     /// <summary>Components no loaded assembly has, kept as they were read.</summary>
     public Dictionary<string, JsonObject> Unknown = new(StringComparer.Ordinal);
 

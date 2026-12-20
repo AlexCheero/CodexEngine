@@ -68,6 +68,12 @@ public sealed class ScenePanels
             if (ui.Button(hidden ? "HIDDEN" : "SHOWN", hidden, hidden ? "Shows it" : "Hides it")) document.Hide(name, !hidden);
             if (ui.Button(locked ? "LOCKED" : "FREE", locked, locked ? "Lets it be changed" : "Locks it: it is seen, and not clicked on or changed")) document.Lock(name, !locked);
             if (!document.IsGenerated(name)) continue;
+            if (document.IsInCells(name))
+            {
+                ui.Label("generated, in cells: select a thing of it to OVERRIDE its cell", EditorUi.Dim);
+                foreach (string part in document.PartsOverridden(name).ToArray()) if (!Overridden(part, locked)) return;
+                continue;
+            }
             if (!document.IsOverridden(name))
             {
                 ui.Columns(2);
@@ -75,16 +81,23 @@ public sealed class ScenePanels
                 if (ui.Button("OVERRIDE HERE", help: OverrideHelp, enabled: !locked)) document.Override(name);
                 continue;
             }
-            var deleted = document.DeletedOf(name);
-            ui.Columns(2);
-            if (ui.Button($"DELETED {deleted.Count}", showDeleted == name, "The entities of the layer that are deleted in this scene, to put back", enabled: deleted.Count > 0)) showDeleted = showDeleted == name ? null : name;
-            if (ui.Button("AS GENERATED", help: "Gives up all this scene changed and deleted in the layer (undo brings it back)", enabled: !locked)) { document.DropOverrides(name); say($"{name} is as its tool wrote it", false); return; }
-            if (showDeleted != name) continue;
-            foreach (string id in deleted.Take(MostShown)) if (ui.Item($"put back entity {id}", false)) { document.PutBack(name, id); return; }
+            if (!Overridden(name, locked)) return;
         }
         ui.Text("layer name", ref layer, "layer for new entities");
         if (ui.Button("MOVE TO LAYER", help: Target == null ? "Takes the selected out of their layer" : $"Puts the selected into {Target}"))
             say($"{document.MoveToLayer(layer)} moved {(Target == null ? "out of their layer" : "to the layer " + Target)}", false);
+
+        // False: the scene is another now.
+        bool Overridden(string name, bool locked)
+        {
+            var deleted = document.DeletedOf(name);
+            if (name.Contains('/')) ui.Label(name, EditorUi.Dim);
+            ui.Columns(2);
+            if (ui.Button($"DELETED {deleted.Count}", showDeleted == name, "The entities of the layer that are deleted in this scene, to put back", enabled: deleted.Count > 0)) showDeleted = showDeleted == name ? null : name;
+            if (ui.Button("AS GENERATED", help: "Gives up all this scene changed and deleted in the layer (undo brings it back)", enabled: !locked)) { document.DropOverrides(name); say($"{name} is as its tool wrote it", false); return false; }
+            if (showDeleted == name) foreach (string id in deleted.Take(MostShown)) if (ui.Item($"put back entity {id}", false)) { document.PutBack(name, id); return false; }
+            return true;
+        }
     }
 
     /// <summary>The layer whose deleted entities are listed.</summary>

@@ -20,7 +20,17 @@ public sealed class TerrainTile
     public byte[] Weights;
     /// <summary>A grid for each of the settings' layers, or null: all 0.</summary>
     public byte[][] Layers;
+    /// <summary>
+    /// Where the ground is finer: for each block of cells, row after row, its offsets from the coarse surface in the settings' steps
+    /// (<see cref="TerrainSettings.BlockSamples"/> squared), or null for a block that has none; null: no block has. On the edge of a block
+    /// beside one that has none they are 0.
+    /// </summary>
+    public short[][] Detail;
 
+    /// <summary>What each cell is (<see cref="GroundCell"/>), row after row; empty: all 0. As of when the tile was added or a layer that shapes the ground changed.</summary>
+    public ReadOnlySpan<byte> Cells => Cut;
+    internal byte[] Cut;
+    internal int[] DetailRevisions;
     /// <summary>Another number after each change to the heights.</summary>
     internal int Revision;
     /// <summary>The same for the weights and the list of materials.</summary>
@@ -29,11 +39,21 @@ public sealed class TerrainTile
 }
 
 /// <summary>
+/// The bits of a cell of the ground. Cut from sample (i, j) to (i + 1, j + 1) its first triangle is the one with (i + 1, j); turned, cut
+/// from (i + 1, j) to (i, j + 1), the one with (i, j). The second is the other.
+/// </summary>
+public static class GroundCell
+{
+    /// <summary>Hidden: not drawn, but there to stand on. Open: not there at all, and hidden too.</summary>
+    public const byte Turned = 1, FirstHidden = 2, SecondHidden = 4, FirstOpen = 8, SecondOpen = 16, Hidden = FirstHidden | SecondHidden, Open = FirstOpen | SecondOpen;
+}
+
+/// <summary>
 /// The ground's height, normal and layers, over the tiles that are loaded. A service: tiles are added and removed as they stream.
 /// Any number of threads may ask while none adds, removes or changes. Asking allocates nothing.
 /// <para>
-/// A cell of the surface is two triangles with the diagonal from sample (i, j) to (i + 1, j + 1). Whatever draws the ground or
-/// collides with it must cut its cells the same way.
+/// A cell of the surface is two triangles, cut along the diagonal <see cref="CellAt"/> tells, and where the ground is finer
+/// <see cref="TerrainSettings.Detail"/> squared cells cut along the same one. Whatever draws the ground or collides with it must cut it the same way.
 /// </para>
 /// </summary>
 public sealed class Terrain
@@ -77,8 +97,10 @@ public sealed class Terrain
                 if ((dx | dz) != 0 && Tile(tile.X + dx, tile.Z + dz) is { } beside) CheckEdge(tile, beside, dx, dz);
         tile.Layers ??= new byte[layers.Length][];
         tile.LayerRevisions ??= new int[layers.Length];
+        tile.Cut = CutOf(Settings, tile);
         tile.Revision = tile.MaterialRevision = ++changes;
         Array.Fill(tile.LayerRevisions, changes);
+        if (tile.Detail != null) Array.Fill(tile.DetailRevisions ??= new int[tile.Detail.Length], changes);
         tiles[(tile.X, tile.Z)] = tile;
     }
 
@@ -88,32 +110,61 @@ public sealed class Terrain
     public int Changes => changes;
 
     /// <summary>
-    /// A number that is another one after each change to a tile's heights, and after the tile is added anew: what is made from the
-    /// tile is made again then. 0 for a tile that is not loaded.
+    /// A number that is another one after each change to a tile's heights, to its finer ones or to how its cells are cut, and after the tile
+    /// is added anew: what is made from the tile is made again then. 0 for a tile that is not loaded.
     /// </summary>
     public int Revision(int tileX, int tileZ) => Tile(tileX, tileZ)?.Revision ?? 0;
 
-    /// <summary>The height of the surface in metres. False where no tile is loaded.</summary>
+    /// <summary>What a cell of the ground is (<see cref="GroundCell"/>); cell (0, 0) begins at the world's origin. 0 where no tile is loaded.</summary>
+    public byte CellAt(int cellX, int cellZ)
+    {
+        int tx = (int)NavMath.FloorDiv(cellX, cells), tz = (int)NavMath.FloorDiv(cellZ, cells);
+        return Tile(tx, tz)?.Cut is { } cut ? cut[(int)((cellZ - (long)tz * cells) * cells + cellX - (long)tx * cells)] : (byte)0;
+    }
+
+    /// <summary>The height of the surface in metres. False where no tile is loaded, and in an open hole.</summary>
     public bool TryHeight(float x, float z, out float height)
     {
         height = 0;
-        if (!Find(x, z, out var at)) return false;
-        double a = at.A, b = at.B;
-        double sample = a >= b ? at.H00 * (1 - a) + at.H10 * (a - b) + at.H11 * b : at.H00 * (1 - b) + at.H01 * (b - a) + at.H11 * a;
+        if (!Find(x, z, out var at) || at.Open) return false;
+        double sample = On(at.H00, at.H10, at.H01, at.H11, at.A, at.B, at.Turned);
+        if (at.Block is { } block)
+        {
+            var fine = Fine(in at, block);
+            sample += On(fine.H00, fine.H10, fine.H01, fine.H11, fine.A, fine.B, at.Turned);
+        }
         height = (float)(Settings.Base + sample * Settings.Step);
         return true;
     }
 
-    /// <summary>The normal of the triangle under a point. False where no tile is loaded.</summary>
+    /// <summary>Whether a tile is loaded at a point, in a hole too.</summary>
+    public bool Covers(float x, float z) => Find(x, z, out _);
+
+    /// <summary>The normal of the triangle under a point. False where no tile is loaded, and in an open hole.</summary>
     public bool TryNormal(float x, float z, out Vector3 normal)
     {
         normal = Vector3.UnitY;
-        if (!Find(x, z, out var at)) return false;
+        if (!Find(x, z, out var at) || at.Open) return false;
         float rise = Settings.Step * 1000 / spacing;
-        float alongX = at.A >= at.B ? at.H10 - at.H00 : at.H11 - at.H01, alongZ = at.A >= at.B ? at.H11 - at.H10 : at.H01 - at.H00;
+        var (alongX, alongZ) = at.Slope;
+        if (at.Block is { } block)
+        {
+            var (fineX, fineZ) = Fine(in at, block).Slope;
+            alongX += fineX * Settings.Detail; alongZ += fineZ * Settings.Detail;
+        }
         normal = Vector3.Normalize(new(-alongX * rise, 1, -alongZ * rise));
         return true;
     }
+
+    /// <summary>The height at a place in a cell (0 to 1), on its triangle there.</summary>
+    static double On(double h00, double h10, double h01, double h11, double a, double b, bool turned) =>
+        turned ? a + b <= 1 ? h00 * (1 - a - b) + h10 * a + h01 * b : h11 * (a + b - 1) + h01 * (1 - a) + h10 * (1 - b)
+        : a >= b ? h00 * (1 - a) + h10 * (a - b) + h11 * b : h00 * (1 - b) + h01 * (b - a) + h11 * a;
+
+    /// <summary>The same in whole numbers, times the cell's side <paramref name="s"/>: <paramref name="a"/> and <paramref name="b"/> are from 0 to it.</summary>
+    static long On(in Cell at, long a, long b, long s) =>
+        at.Turned ? a + b <= s ? at.H00 * (s - a - b) + at.H10 * a + at.H01 * b : at.H11 * (a + b - s) + at.H01 * (s - a) + at.H10 * (s - b)
+        : a >= b ? at.H00 * (s - a) + at.H10 * (a - b) + at.H11 * b : at.H00 * (s - b) + at.H01 * (b - a) + at.H11 * a;
 
     /// <summary>
     /// The height in steps above the base, rounded to the nearest (a half up), in integer arithmetic only: the same on every
@@ -127,7 +178,15 @@ public sealed class Terrain
         if (!Corners(i, j, a == 0, b == 0, out var at, out bool endX, out bool endZ)) return false;
         if (endX) a = s;
         if (endZ) b = s;
-        long sum = a >= b ? at.H00 * (s - a) + at.H10 * (a - b) + at.H11 * b : at.H00 * (s - b) + at.H01 * (b - a) + at.H11 * a;
+        if ((at.Flags & ((at.Turned ? a + b <= s : a >= b) ? GroundCell.FirstOpen : GroundCell.SecondOpen)) != 0) return false;
+        long sum = On(in at, a, b, s);
+        if (at.Block is { } block)
+        {
+            // (a fine cell's side divides the cell's: its share times the split is in the same parts)
+            int split = Settings.Detail;
+            long part = s / split, u = Math.Min(a / part, split - 1), v = Math.Min(b / part, split - 1);
+            sum += split * On(Fine(in at, block, (int)u, (int)v), a - u * part, b - v * part, part);
+        }
         steps = NavMath.FloorDiv(2 * sum + s, 2 * s);
         return true;
     }
@@ -246,7 +305,8 @@ public sealed class Terrain
     /// Where a ray first meets the surface, from above or below. <paramref name="direction"/> is of length 1. False when it meets none
     /// within the distance.
     /// </summary>
-    public bool TryRaycast(Vector3 from, Vector3 direction, float distance, out Vector3 at)
+    /// <param name="holes">It goes through open holes. False: it meets the ground that would be there, as a tool needs to fill them.</param>
+    public bool TryRaycast(Vector3 from, Vector3 direction, float distance, out Vector3 at, bool holes = true)
     {
         at = default;
         double size = spacing / 1000.0, u = from.X / size, v = from.Z / size, du = direction.X / size, dv = direction.Z / size;
@@ -260,18 +320,24 @@ public sealed class Terrain
             double end = Math.Min(distance, Math.Min(nextX, nextZ));
             if (Corners(i, j, false, false, out var cell, out _, out _))
             {
-                double best = double.MaxValue;
-                // Each triangle is a plane over the cell: height = h00 + a * alongX + b * alongZ.
-                for (int half = 0; half < 2; half++)
+                if (!holes) cell.Flags &= GroundCell.Turned;
+                double over = (from.Y - Settings.Base) / (double)Settings.Step, rise = direction.Y / (double)Settings.Step, best = double.MaxValue;
+                if (cell.Block is not { } block) best = Meet(Whole(in cell), u - i, v - j, du, dv, over, rise, t, end);
+                else
                 {
-                    double alongX = half == 0 ? cell.H10 - cell.H00 : cell.H11 - cell.H01, alongZ = half == 0 ? cell.H11 - cell.H10 : cell.H01 - cell.H00;
-                    double over = (from.Y - Settings.Base) / Settings.Step - cell.H00 - alongX * (u - i) - alongZ * (v - j);
-                    double closing = direction.Y / Settings.Step - alongX * du - alongZ * dv;
-                    if (closing == 0) continue;
-                    double hit = -over / closing;
-                    if (hit < t - 1e-6 || hit > end + 1e-6 || hit >= best) continue;
-                    double a = u + du * hit - i, b = v + dv * hit - j;
-                    if (half == 0 ? a >= b - 1e-6 : a <= b + 1e-6) best = hit;
+                    // (the same again over the fine cells in it)
+                    int split = Settings.Detail;
+                    double fu = (u - i) * split, fv = (v - j) * split, fdu = du * split, fdv = dv * split, s = t;
+                    int p = Math.Clamp((int)Math.Floor(fu + fdu * s), 0, split - 1), q = Math.Clamp((int)Math.Floor(fv + fdv * s), 0, split - 1);
+                    while (p >= 0 && q >= 0 && p < split && q < split)
+                    {
+                        double toX = fdu > 0 ? (p + 1 - fu) / fdu : fdu < 0 ? (p - fu) / fdu : double.MaxValue, toZ = fdv > 0 ? (q + 1 - fv) / fdv : fdv < 0 ? (q - fv) / fdv : double.MaxValue;
+                        double stop = Math.Min(end, Math.Min(toX, toZ));
+                        best = Meet(Whole(in cell, block, p, q), fu - p, fv - q, fdu, fdv, over, rise, s, stop);
+                        if (best <= distance || stop >= end) break;
+                        s = stop;
+                        if (toX <= toZ) p += Math.Sign(fdu); else q += Math.Sign(fdv);
+                    }
                 }
                 if (best <= distance) { at = from + direction * (float)Math.Max(0, best); return true; }
             }
@@ -283,6 +349,189 @@ public sealed class Terrain
         return false;
     }
 
+    /// <summary>A cell with its corners' heights in steps, which may be parts of one, and which of its triangles are not there.</summary>
+    struct Facet { public double H00, H10, H01, H11; public bool Turned, NoFirst, NoSecond; }
+
+    static Facet Whole(in Cell at) => new()
+    {
+        H00 = at.H00, H10 = at.H10, H01 = at.H01, H11 = at.H11, Turned = at.Turned, NoFirst = (at.Flags & GroundCell.FirstOpen) != 0, NoSecond = (at.Flags & GroundCell.SecondOpen) != 0,
+    };
+
+    /// <summary>A fine cell with its whole heights. Each of its triangles lies in one of the coarse cell's, and is gone when that is.</summary>
+    Facet Whole(in Cell at, short[] block, int p, int q)
+    {
+        int split = Settings.Detail;
+        var fine = Fine(in at, block, p, q);
+        var (first, second) = GroundDetail.InFirst(at.Turned, split, p, q);
+        return new()
+        {
+            H00 = Coarse(in at, p, q) + fine.H00, H10 = Coarse(in at, p + 1, q) + fine.H10, H01 = Coarse(in at, p, q + 1) + fine.H01, H11 = Coarse(in at, p + 1, q + 1) + fine.H11, Turned = at.Turned,
+            NoFirst = (at.Flags & (first ? GroundCell.FirstOpen : GroundCell.SecondOpen)) != 0, NoSecond = (at.Flags & (second ? GroundCell.FirstOpen : GroundCell.SecondOpen)) != 0,
+        };
+
+        double Coarse(in Cell c, int x, int z) => On(c.H00, c.H10, c.H01, c.H11, x / (double)split, z / (double)split, c.Turned);
+    }
+
+    /// <summary>How far along a ray it meets one of a cell's triangles, between two distances; the greatest number when it meets none. The ray begins at (u, v) from the cell's corner.</summary>
+    static double Meet(in Facet cell, double u, double v, double du, double dv, double over, double rise, double from, double to)
+    {
+        double best = double.MaxValue;
+        // Each triangle is a plane over the cell: height = corner + a * alongX + b * alongZ.
+        for (int half = 0; half < 2; half++)
+        {
+            bool first = half == 0;
+            if (first ? cell.NoFirst : cell.NoSecond) continue;
+            double alongX = first ? cell.H10 - cell.H00 : cell.H11 - cell.H01, alongZ = cell.Turned == first ? cell.H01 - cell.H00 : cell.H11 - cell.H10;
+            double corner = cell.Turned && !first ? cell.H10 + cell.H01 - cell.H11 : cell.H00;
+            double closing = rise - alongX * du - alongZ * dv;
+            if (closing == 0) continue;
+            double hit = (corner + alongX * u + alongZ * v - over) / closing;
+            if (hit < from - 1e-6 || hit > to + 1e-6 || hit >= best) continue;
+            double a = u + du * hit, b = v + dv * hit, past = cell.Turned ? 1 - a - b : a - b;
+            if (first ? past >= -1e-6 : past <= 1e-6) best = hit;
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- how the cells are cut
+    /// <summary>What the layers that shape the ground make of a tile's cells; null: all 0.</summary>
+    internal static byte[] CutOf(TerrainSettings settings, TerrainTile tile)
+    {
+        bool any = settings.Turned;
+        for (int l = 0; l < settings.Layers.Length; l++) any |= settings.Layers[l].Shape != null && tile.Layers?[l] != null;
+        if (!any) return null;
+        int side = settings.TileSamples - 1;
+        var cut = new byte[side * side];
+        for (int i = 0; i < cut.Length; i++) cut[i] = CutOf(settings, tile, i);
+        return cut;
+    }
+
+    static byte CutOf(TerrainSettings settings, TerrainTile tile, int cell)
+    {
+        bool turned = settings.Turned;
+        int gone = 0;
+        for (int l = 0; l < settings.Layers.Length; l++)
+        {
+            if (settings.Layers[l].Shape is not { } shape || tile.Layers?[l] is not { } grid) continue;
+            if (shape == TerrainLayerSettings.Diagonals) turned ^= grid[cell] != 0; else gone |= grid[cell];
+        }
+        int open = (gone >> 2) & 3;
+        return (byte)((turned ? GroundCell.Turned : 0) | (((gone & 3) | open) << 1) | (open << 3));
+    }
+
+    /// <summary>A layer's grid in a tile was changed, at one cell or (-1) anywhere.</summary>
+    internal void Reshape(TerrainTile tile, int layer, int cell)
+    {
+        if (Settings.Layers[layer].Shape == null) return;
+        if (cell < 0 || tile.Cut == null) tile.Cut = CutOf(Settings, tile); else tile.Cut[cell] = CutOf(Settings, tile, cell);
+        tile.Revision = changes;
+    }
+
+    // ---------------------------------------------------------------- the finer ground
+    // Fine samples and blocks are numbered over the whole world, as the samples are: fine sample (0, 0) and block (0, 0) are at its origin.
+    TerrainTile TileOfBlock(int blockX, int blockZ, out int block)
+    {
+        int across = Settings.BlocksAcross, tx = (int)NavMath.FloorDiv(blockX, across), tz = (int)NavMath.FloorDiv(blockZ, across);
+        block = (blockZ - tz * across) * across + blockX - tx * across;
+        return Tile(tx, tz);
+    }
+
+    /// <summary>Whether a block of the ground is finer.</summary>
+    public bool HasDetail(int blockX, int blockZ) => TileOfBlock(blockX, blockZ, out int block)?.Detail?[block] != null;
+
+    /// <summary>The block a fine sample is in, or with a step back the one before it. False: the sample is not on that one's edge.</summary>
+    bool BlockOf(int fineX, int fineZ, int backX, int backZ, out int blockX, out int blockZ, out int at)
+    {
+        int span = Settings.BlockSamples - 1;
+        blockX = (int)NavMath.FloorDiv(fineX, span); blockZ = (int)NavMath.FloorDiv(fineZ, span);
+        int i = fineX - blockX * span, j = fineZ - blockZ * span;
+        at = (backZ == 1 ? span : j) * (span + 1) + (backX == 1 ? span : i);
+        blockX -= backX; blockZ -= backZ;
+        return (backX == 0 || i == 0) && (backZ == 0 || j == 0);
+    }
+
+    /// <summary>How far the ground is above the coarse surface at a fine sample, in steps; 0 where it is not finer.</summary>
+    public short Offset(int fineX, int fineZ)
+    {
+        if (Settings.Detail == 0) return 0;
+        for (int k = 0; k < 4; k++)
+            if (BlockOf(fineX, fineZ, k & 1, k >> 1, out int bx, out int bz, out int at) && TileOfBlock(bx, bz, out int block)?.Detail?[block] is { } offsets) return offsets[at];
+        return 0;
+    }
+
+    /// <summary>The height in metres at a fine sample, in a hole too. False where no tile is loaded.</summary>
+    public bool TryFine(int fineX, int fineZ, out float height)
+    {
+        height = 0;
+        int split = Settings.Detail;
+        if (split == 0) return false;
+        long i = NavMath.FloorDiv(fineX, split), j = NavMath.FloorDiv(fineZ, split);
+        double a = (fineX - i * split) / (double)split, b = (fineZ - j * split) / (double)split;
+        if (!Corners(i, j, a == 0, b == 0, out var at, out bool endX, out bool endZ)) return false;
+        height = (float)(Settings.Base + (On(at.H00, at.H10, at.H01, at.H11, endX ? 1 : a, endZ ? 1 : b, at.Turned) + Offset(fineX, fineZ)) * Settings.Step);
+        return true;
+    }
+
+    /// <summary>Makes a block finer: its offsets are 0 until they are set. False: no tile is loaded there, or it was finer already.</summary>
+    public bool AddDetail(int blockX, int blockZ)
+    {
+        if (Settings.Detail == 0) throw new InvalidOperationException("the terrain's settings allow no finer ground (Detail)");
+        if (TileOfBlock(blockX, blockZ, out int block) is not { } tile || tile.Detail?[block] != null) return false;
+        PutDetail(tile, block, new short[Settings.BlockSamples * Settings.BlockSamples]);
+        return true;
+    }
+
+    /// <summary>Makes a block as coarse as it was. What its finer neighbours have on their edge with it becomes 0.</summary>
+    public bool RemoveDetail(int blockX, int blockZ)
+    {
+        if (TileOfBlock(blockX, blockZ, out int block) is not { Detail: { } blocks } tile || blocks[block] == null) return false;
+        PutDetail(tile, block, null);
+        int span = Settings.BlockSamples - 1, x0 = blockX * span, z0 = blockZ * span;
+        for (int k = 0; k <= span; k++) { SetOffset(x0 + k, z0, 0); SetOffset(x0 + k, z0 + span, 0); SetOffset(x0, z0 + k, 0); SetOffset(x0 + span, z0 + k, 0); }
+        return true;
+    }
+
+    /// <summary>
+    /// Sets how far the ground is above the coarse surface at a fine sample, in every block that has it. On an edge with ground that is
+    /// not finer it stays 0, or there would be a crack. False when no block has it.
+    /// </summary>
+    public bool SetOffset(int fineX, int fineZ, short offset)
+    {
+        if (Settings.Detail == 0) return false;
+        bool found = false, all = true;
+        for (int k = 0; k < 4; k++)
+            if (BlockOf(fineX, fineZ, k & 1, k >> 1, out int bx, out int bz, out _)) { bool there = HasDetail(bx, bz); found |= there; all &= there; }
+        if (!found) return false;
+        if (!all) offset = 0;
+        for (int k = 0; k < 4; k++)
+            if (BlockOf(fineX, fineZ, k & 1, k >> 1, out int bx, out int bz, out int at) && TileOfBlock(bx, bz, out int block) is { Detail: { } blocks } tile && blocks[block] is { } offsets && offsets[at] != offset)
+            {
+                offsets[at] = offset;
+                tile.Revision = tile.DetailRevisions[block] = ++changes;
+            }
+        return true;
+    }
+
+    /// <summary>Puts a block's offsets in place of those a loaded tile has; the array is kept, null for none. Its neighbours' edges are the caller's to fit.</summary>
+    public void SetDetail(int tileX, int tileZ, int block, short[] offsets)
+    {
+        if (offsets != null && offsets.Length != Settings.BlockSamples * Settings.BlockSamples) throw new ArgumentException($"{offsets.Length} offsets, not {Settings.BlockSamples} squared");
+        PutDetail(Loaded(tileX, tileZ), block, offsets);
+    }
+
+    void PutDetail(TerrainTile tile, int block, short[] offsets)
+    {
+        int blocks = Settings.BlocksAcross * Settings.BlocksAcross;
+        tile.Detail ??= new short[blocks][];
+        tile.DetailRevisions ??= new int[blocks];
+        tile.Detail[block] = offsets;
+        tile.Revision = tile.DetailRevisions[block] = ++changes;
+        if (offsets == null && !Array.Exists(tile.Detail, d => d != null)) tile.Detail = null;
+    }
+
+    /// <summary>Another number after each change to a block's offsets, and after its tile is added anew; 0 for one that never had any.</summary>
+    public int DetailRevision(int tileX, int tileZ, int block) => Tile(tileX, tileZ)?.DetailRevisions?[block] ?? 0;
+
     /// <summary>A layer by its name in the settings. Keep it: it is the same object for as long as the terrain is.</summary>
     public TerrainLayer Layer(string name) =>
         Settings.LayerIndex(name) is >= 0 and var i ? layers[i] : throw new ArgumentException($"the terrain has no layer {name}");
@@ -290,7 +539,40 @@ public sealed class Terrain
     internal int NextChange() => ++changes;
 
     /// <summary>The corners of the cell a point is in, and where in the cell it is (0 to 1).</summary>
-    struct Cell { public long H00, H10, H01, H11; public double A, B; }
+    struct Cell
+    {
+        public long H00, H10, H01, H11;
+        public double A, B;
+        /// <summary>The bits of <see cref="GroundCell"/>.</summary>
+        public byte Flags;
+        /// <summary>The offsets of the block it is in, or null, and its place in the block.</summary>
+        public short[] Block;
+        public int InX, InZ;
+
+        public readonly bool Turned => (Flags & GroundCell.Turned) != 0;
+        /// <summary>The point is in its first triangle.</summary>
+        public readonly bool First => Turned ? A + B <= 1 : A >= B;
+        public readonly bool Open => (Flags & GroundCell.Open) != 0 && (Flags & (First ? GroundCell.FirstOpen : GroundCell.SecondOpen)) != 0;
+        /// <summary>How far the triangle under the point rises over the cell, along x and z.</summary>
+        public readonly (float X, float Z) Slope => (First ? H10 - H00 : H11 - H01, First == Turned ? H01 - H00 : H11 - H10);
+    }
+
+    /// <summary>The fine cell under the point of a cell: its corners are offsets.</summary>
+    Cell Fine(in Cell at, short[] block)
+    {
+        int split = Settings.Detail;
+        double a = at.A * split, b = at.B * split;
+        int u = Math.Min((int)a, split - 1), v = Math.Min((int)b, split - 1);
+        var fine = Fine(in at, block, u, v);
+        fine.A = a - u; fine.B = b - v;
+        return fine;
+    }
+
+    Cell Fine(in Cell at, short[] block, int u, int v)
+    {
+        int split = Settings.Detail, n = Settings.BlockSamples, first = (at.InZ * split + v) * n + at.InX * split + u;
+        return new() { H00 = block[first], H10 = block[first + 1], H01 = block[first + n], H11 = block[first + n + 1], Flags = (byte)(at.Flags & GroundCell.Turned) };
+    }
 
     bool Find(float x, float z, out Cell at)
     {
@@ -327,9 +609,16 @@ public sealed class Terrain
             {
                 if (!tiles.TryGetValue(((int)tx - backX, (int)tz - backZ), out var tile)) continue;
                 endX = backX == 1; endZ = backZ == 1;
-                int n = cells + 1, first = (endZ ? cells - 1 : lj) * n + (endX ? cells - 1 : li);
+                int n = cells + 1, ci = endX ? cells - 1 : li, cj = endZ ? cells - 1 : lj, first = cj * n + ci;
                 var h = tile.Heights;
                 at.H00 = h[first]; at.H10 = h[first + 1]; at.H01 = h[first + n]; at.H11 = h[first + n + 1];
+                if (tile.Cut != null) at.Flags = tile.Cut[cj * cells + ci];
+                if (tile.Detail != null)
+                {
+                    int side = Settings.BlockCells;
+                    at.Block = tile.Detail[cj / side * Settings.BlocksAcross + ci / side];
+                    at.InX = ci % side; at.InZ = cj % side;
+                }
                 return true;
             }
         return false;
@@ -357,6 +646,12 @@ public sealed class Terrain
             int side = settings.LayerSide(i);
             Need(tile.Layers[i] == null || tile.Layers[i].Length == side * side, $"has {tile.Layers[i]?.Length} cells of {settings.Layers[i].Name}, not {side * side}");
         }
+        if (tile.Detail != null)
+        {
+            Need(settings.Detail > 0, "is finer in places, which the settings do not allow (Detail)");
+            Need(tile.Detail.Length == settings.BlocksAcross * settings.BlocksAcross, $"has {tile.Detail.Length} blocks, not {settings.BlocksAcross} squared");
+            foreach (var block in tile.Detail) Need(block == null || block.Length == settings.BlockSamples * settings.BlockSamples, $"has a block of {block?.Length} offsets, not {settings.BlockSamples} squared");
+        }
 
         void Need(bool right, string otherwise) { if (!right) throw new InvalidDataException($"tile {tile.X}_{tile.Z} {otherwise}"); }
     }
@@ -371,6 +666,12 @@ public sealed class Terrain
                 int mine = tile.Heights[j * n + i], other = beside.Heights[(j - dz * cells) * n + i - dx * cells];
                 if (mine != other) throw new InvalidDataException($"tiles {tile.X}_{tile.Z} and {beside.X}_{beside.Z} do not meet: their shared sample {tile.X * (long)cells + i}, {tile.Z * (long)cells + j} is {mine} in one and {other} in the other");
             }
+        if (tile.Detail == null && beside.Detail == null) return;
+        int fine = cells * Settings.Detail;
+        for (int j = dz > 0 ? fine : 0; j <= (dz < 0 ? 0 : fine); j++)
+            for (int i = dx > 0 ? fine : 0; i <= (dx < 0 ? 0 : fine); i++)
+                if (GroundDetail.OffsetIn(Settings, tile, i, j) != GroundDetail.OffsetIn(Settings, beside, i - dx * fine, j - dz * fine))
+                    throw new InvalidDataException($"tiles {tile.X}_{tile.Z} and {beside.X}_{beside.Z} do not meet: their finer ground is not the same at fine sample {i}, {j} of the first");
     }
 }
 
@@ -422,6 +723,7 @@ public sealed class TerrainLayer
         if (grid[at] == value) return true;
         grid[at] = value;
         tile.LayerRevisions[index] = terrain.NextChange();
+        terrain.Reshape(tile, index, at);
         return true;
     }
 
@@ -434,6 +736,7 @@ public sealed class TerrainLayer
         if (grid == null ? was == null || !was.AsSpan().ContainsAnyExcept((byte)0) : was == null ? !grid.AsSpan().ContainsAnyExcept((byte)0) : was.AsSpan().SequenceEqual(grid)) return false;
         tile.Layers[index] = grid;
         tile.LayerRevisions[index] = terrain.NextChange();
+        terrain.Reshape(tile, index, -1);
         return true;
     }
 

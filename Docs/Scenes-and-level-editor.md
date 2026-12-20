@@ -5,7 +5,7 @@ terrain are stored and edited, and how a game turns them into what it loads. Sec
 Read at engine commit `8aa4c13` (2026-12-19); what exists today is described in `Docs/Editor.md`.
 
 Contents: 1 what it has to serve, 2 the choice, 3 the scene graph at run time, 4 scene files, 5 terrain,
-6 the bake, 7 the editor, 8 the three games on it, 9 work packages, 10 open decisions.
+6 the bake, 7 the editor, 8 the three games on it, 9 work packages, 10 open decisions, 11 the compact bake.
 
 The work order written from this note is `Docs/Handoff-1-pipeline-frame-scenes.md`: its parts C to F are S1 to S12
 with files, signatures and tests, and its part B adds the camera this note leaves out. Where they differ, the
@@ -96,6 +96,7 @@ Content/Scenes/<name>/
   scene.json                 the root, the settings, what has no place; the id counter
   cells/<x>_<z>.scene.json   the entities standing in that source cell (only for a scene with a cell size)
   layers/<layer>.scene.json  a layer kept apart: generated content, a mission's set dressing
+  layers/<layer>/<x>_<z>.scene.json  a generated layer its tool cut into the cells, loaded with them
   terrain/                   section 5
 ```
 
@@ -143,12 +144,12 @@ neither is editor-only (a folder in the tree). What only names and places an ent
 Terrain is read-only bulk data: a service, not components (playbook 3, first row). A scene entity holds a
 `TerrainRef`: the terrain folder, whose `terrain.json` has the sample spacing, height step and base. A scene without one
 has no terrain. Built: the data, the queries, the files, the bodies, the picture (`README.md`, "Terrain") and the brushes
-(`Docs/Editor.md`, "The terrain"). Not yet: the `Hole` layer cuts nothing out, and water.
+(`Docs/Editor.md`, "The terrain"). Not yet: water.
 
 - **Heights** are 16-bit integers on a square grid: `height = Base + sample * Step`. Integers in the file and in
   memory, so an integer simulation reads them exactly and a float one derives from the same numbers.
 - **One definition of the surface.** A cell is two triangles with the diagonal from sample `(i, j)` to
-  `(i + 1, j + 1)`. The drawn mesh, the collision height field and the height query all use it. MassFrontier's
+  `(i + 1, j + 1)`, or the other one where the settings or a layer say so (section 11). The drawn mesh, the collision and the height query all use it. MassFrontier's
   `MapData.Height` is this query in integer arithmetic; in the engine it is `Terrain.TryHeightSteps`, with a
   float twin that gives the same triangle.
 - **Tiles.** Heights are stored in square tiles of `2^n + 1` samples (edges shared), so a streamed game loads
@@ -165,7 +166,7 @@ has no terrain. Built: the data, the queries, the files, the bodies, the picture
   "Layers": [
     {"Name": "Cover", "Cell": 2.0, "Values": {"None": 0, "Light": 1, "Heavy": 2}},
     {"Name": "Passable", "Cell": 2.0, "Values": {"Blocked": 0, "Open": 1}, "Derived": true},
-    {"Name": "Hole", "Cell": 2.0, "Values": {"Ground": 0, "Hole": 1}}
+    {"Name": "Hole", "Cell": 2.0, "Shape": "Holes", "Values": {"Covered": 3, "Open": 12}}
   ]
 }
 ```
@@ -182,6 +183,7 @@ terrain/terrain.json
 terrain/h_<x>_<z>.r16         heights: raw little-endian 16-bit, TileSamples squared
 terrain/w_<x>_<z>.png         material weights
 terrain/<layer>_<x>_<z>.png   one 8-bit image per declared layer and tile
+terrain/detail_<x>_<z>.fine   the finer blocks of a tile that has some (section 11)
 ```
 
 Raw 16-bit and PNG because grids do not belong in JSON (MassFrontier's maps show the cost) and every terrain tool
@@ -216,7 +218,7 @@ jobs over tiles.
   the editor re-seat it after a height edit (`GroundSeat`), and the bake checks it.
 - **Undo** keeps the changed rectangle's values before and after, not tiles.
 
-Not in the first version: holes for tunnels beyond the `Hole` layer cutting triangles, erosion, roads that shape
+Not in the first version: erosion, roads that shape
 the ground (a `[Path]` with a width that flattens under it: its own package), terrain that changes in play.
 
 ## 6. The bake
@@ -228,8 +230,8 @@ The editor writes source. A game's own tool turns source into what the game load
    `TerrainRef` names is read with `TerrainFiles`. It hands out entities with their stable ids, components and world transforms, and says which are
    scenery (4.3).
 2. **The stock bake** (`SceneBake`, built: `README.md`, "The bake and the run-time cells"), for a game that streams: per
-   run-time cell it writes the scenery as draw items (mesh, transform, bounds) for `VisibilityGrid`, one
-   collision mesh of the still geometry, the list of entities to spawn (prefab key, transform, changed fields,
+   run-time cell it writes the scenery as draw items (mesh, transform, bounds) for `VisibilityGrid`, which
+   shapes it collides with and where (section 11), the game's own blocks, the list of entities to spawn (prefab key, transform, changed fields,
    stable id), and the terrain tiles. `SceneCells` is the `ICellSource<T>` that loads them: `Load` on the
    streamer's workers, `Activate` adds bodies and spawns. A game loaded whole uses it with one cell. Level
    thresholds are to come with meshes that have coarser levels: a `.brm` has one.
@@ -315,6 +317,13 @@ Sizes are relative (S, M, L). Each ends with its docs: `Docs/Editor.md` for what
 | S11 (built) | Generated layers | a tool-written layer nested read-only, hand changes kept in `Inside`, orphans listed | M | S4 |
 | S12 | The stock frame in the editor | the editor's view is `Docs/Modularity.md` M7 | - | M7 |
 | S13 (built) | Several scenes together | the editor shows, picks in and saves several, `MOVE HERE` between them; `SceneSet`: several baked scenes in one world | M | S4, S5 |
+| S14 (built) | Diagonal per cell | each cell of the ground is cut along either diagonal; queries, rays, bodies and the picture read the same bit | S | S5, S6 |
+| S15 (built) | Holes | triangles left undrawn (a road's mesh stands in for them) or taken out altogether (a tunnel's mouth) | M | S14 |
+| S16 (built) | The compact bake | section 11: a district of repeated props bakes to the size of its source, not to hundreds of times that | L | S3, S14, S15 |
+| S17 (built) | Finer patches | blocks of cells with finer heights of their own, with no cracks round them | L | S16 |
+| S18 (built) | Far cells | coarser levels of cells with the larger scenery and a ground of fewer samples; nothing is drawn twice | M | S16 |
+| S19 (built) | Generated layers by cell | a tool's layer in one file per cell, loaded with the cell, overridden by cell | M | S11 |
+| S20 (built) | Cells without a scene | `SceneWriter` and `SceneReader`: a game's own tool writes the format, its own loader reads it (GTA-Like's city) | S | S18 |
 
 A first useful slice for an RTS map: S2, S5, S6, S7, S8, then a game-side bake. For a streamed city: S1 to S4, S9,
 S10, S11. S1 serves any game with attached parts and needs none of the rest.
@@ -330,3 +339,52 @@ S10, S11. S1 serves any game with attached parts and needs none of the rest.
 | Does `WorldTransform` become simulation state in a game that reads it in predicted systems? | no: recomputed after a restore (3.2, rule 5); revisit if the recompute shows in a profile |
 | In-editor simulation | not in the first version (7.2) |
 | Who converts frames and units for an integer simulation | the game's bake; the editor works in the render frame (metres, Y up) only |
+
+## 11. The compact bake
+
+Why: GTA-Like's district `petrograd` (5,356 things, 40 cells of 192 m) was 1 MB in the game's own cells and 483 MB in the first
+stock bake, which wrote every prop's triangles anew at each place it stands. The stock format should cost about what a format
+made for one game costs, and still hold anything a scene can.
+
+1. **A thing that repeats is written once.** Scenery is a list of kinds (mesh, tint, opacity, bounds, solid or not) and, for
+   each thing, its kind and place. A turn about the vertical, a size of 1 and no turn at all take less room than the full form.
+   All of it comes back to the bit.
+2. **A mesh things collide with is one file** (`shapes/`), called by what is in it. A cell names the shapes and where they stand;
+   the solver's tree of a mesh is built once and shared by every cell that has it. A cell's body is a compound of them.
+3. **Ground is stored as heights.** A tile is one packed file (heights as differences, weights, layers, finer patches). Its
+   picture is made by the renderer and its body on the streamer's worker, as the tile is read.
+4. **The game's own data goes along in named blocks.** `SceneBakeOptions.Blocks` is called with the sorted scene and puts bytes
+   under a name into any cell, or into the scene as a whole; `SceneCell.Block(name)` gives them back. The engine does not
+   know what they mean: walk costs, crowd directions, traffic spots.
+5. **Files are deflated**, and written in columns, which deflate better.
+
+Measured on `petrograd` (2026-12-20, one thread, the whole district loaded):
+
+| | first stock bake | this one |
+|---|---|---|
+| On disk | 483 MB | 4.9 MB: 4.5 MB the shapes of 142 meshes, 0.15 MB cells, 0.18 MB ground; 0.3 MB more with the game's walk costs, crowd fields and parking as blocks |
+| Loading all of it | 43-45 s | 1.0 s, the slowest cell 74 ms |
+| Memory | 1.2 GB | 76 MB |
+
+### Far cells (S18)
+
+A level's cells are `Factor` times as wide as those of the level before and come as much farther out. A far cell has the scenery
+that is large enough, each piece with the nearest cell it stands in (its home), and the ground at `Factor` times the spacing, on
+the same tiles. A piece is drawn while neither its home nor any level's cell between is there; a ground tile while no nearer
+ground has it. So cells may come in any order, and nothing is missing or drawn twice. Where a triangle of the ground is hidden
+under a mesh, the far sample is the lowest near it, so a road still lies on top; deeper skirts hide the step between two levels.
+
+Not in it: meshes with fewer triangles for far away, and anything the game spawns (it is not seen from a far cell).
+
+### The ground's cells and patches (S14, S15, S17)
+
+- A layer of `terrain.json` with `"Shape": "Diagonals"` says which cells are cut along the other diagonal than the terrain's
+  own (`"Turned"`); one with `"Shape": "Holes"` takes triangles away: bit 1 and 2 leave the first and second undrawn, bit 4 and 8 take
+  them out of the collision and the queries too. They are layers like others: painted, undone, saved, baked, or a bake's own.
+- A cell's **first** triangle is the one with the corner (i, j) when the cell is turned, else the one along x; the second is the other.
+- A body of ground with one diagonal all over is a height field; one with mixed diagonals, open holes or finer patches is a mesh.
+- A patch of the picture with something undrawn is drawn in full detail at any distance: coarser triangles cannot follow a
+  road's edge. Its ground costs at most 2,048 triangles.
+- **Finer patches** are blocks of 8 x 8 cells, each cell split 2, 4 or 8 times (`"Detail"`). They hold offsets from the coarse surface, which is
+  linear on each fine triangle, so shaping the coarse ground carries the fine along, and an offset of 0 on the edge of a
+  block beside plain ground leaves no crack.

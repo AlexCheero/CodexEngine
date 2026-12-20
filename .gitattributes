@@ -3,3 +3,6 @@
 *.fxb binary
 *.png binary
 *.r16 binary
+*.fine binary
+*.tile binary
+*.shape binary

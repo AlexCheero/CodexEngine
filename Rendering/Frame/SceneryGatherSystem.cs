@@ -8,7 +8,7 @@ namespace CodexEngine.Rendering.Frame;
 /// <summary>
 /// Puts the scenery of a baked scene that the main camera sees, or that may cast a shadow into its view, into the
 /// <see cref="FrameContext"/>'s lists, beside what <see cref="MeshGatherSystem"/> put there. Each of the
-/// <see cref="SceneSet"/>'s scenes' cells has a <see cref="VisibilityGrid"/>, made when the cell comes. Nothing to do in a world
+/// <see cref="SceneSet"/>'s scenes' cells has a <see cref="VisibilityGrid"/>, made when the cell comes. A far cell's scenery is left out where a nearer cell is in. Nothing to do in a world
 /// without a scene.
 /// </summary>
 [System(ESystemCategory.LateUpdate)]
@@ -22,6 +22,10 @@ public sealed class SceneryGatherSystem : EcsSystem
         /// <summary>As they are drawn; a mesh is looked up when its item is first seen.</summary>
         public DrawItem[] Items;
         public bool[] Known;
+        /// <summary>A far cell's: whose each item is, by the place of that one in the cell's homes, and which homes a nearer cell shows now.</summary>
+        public int[] Home;
+        public bool[] Covered;
+        public bool IsCovered(int item) => Home != null && Covered[Home[item]];
     }
 
     readonly FrameContext frame;
@@ -63,7 +67,7 @@ public sealed class SceneryGatherSystem : EcsSystem
                 foreach (int i in grid.SeenIn(c))
                 {
                     ref var item = ref shown.Items[i];
-                    if (!Find(shown, i, ref item)) continue;
+                    if (shown.IsCovered(i) || !Find(shown, i, ref item)) continue;
                     if (item.Opacity >= 1) frame.Opaque.Add() = item;
                     if (item.Opacity < 1 || item.Mesh.HasBlended) frame.Blended.Add() = item;
                     Seen++;
@@ -71,7 +75,7 @@ public sealed class SceneryGatherSystem : EcsSystem
                 foreach (int i in grid.CastersIn(c))
                 {
                     ref var item = ref shown.Items[i];
-                    if (!Find(shown, i, ref item)) continue;
+                    if (shown.IsCovered(i) || !Find(shown, i, ref item)) continue;
                     frame.Casters.Add() = item;
                     Casting++;
                 }
@@ -94,6 +98,10 @@ public sealed class SceneryGatherSystem : EcsSystem
         cells.RemoveAll(s => s.Revision != s.Cell.Revision || !now.All.Any(scene => scene.Active.Contains(s.Cell)));
         foreach (var scene in now.All) foreach (var cell in scene.Active)
             if (cell.Scenery.Length > 0 && !cells.Exists(s => s.Cell == cell)) cells.Add(Make(cell));
+        foreach (var scene in now.All) foreach (var shown in cells)
+            if (shown.Home != null && scene.Active.Contains(shown.Cell))
+                for (int h = 0; h < shown.Covered.Length; h++)
+                    shown.Covered[h] = shown.Cell.Homes[h] is var home && scene.HasNearer(shown.Cell.Key.Level, home.X, home.Z);
     }
 
     static Shown Make(SceneCell cell)
@@ -113,6 +121,12 @@ public sealed class SceneryGatherSystem : EcsSystem
                 World = Matrix.CreateScale(item.At.Scale) * Matrix.CreateFromQuaternion(item.At.Rotation.ToFramework()) * Matrix.CreateTranslation(item.At.Position.ToFramework()),
             };
         }
-        return new(cell) { Grid = new VisibilityGrid(bounds), Items = items, Known = new bool[items.Length] };
+        var made = new Shown(cell) { Grid = new VisibilityGrid(bounds), Items = items, Known = new bool[items.Length] };
+        if (cell.Homes.Length == 0) return made;
+        made.Home = new int[items.Length];
+        made.Covered = new bool[cell.Homes.Length];
+        int at = 0;
+        for (int h = 0; h < cell.Homes.Length; h++) for (int k = 0; k < cell.Homes[h].Count; k++) made.Home[at++] = h;
+        return made;
     }
 }

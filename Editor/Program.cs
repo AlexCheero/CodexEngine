@@ -19,8 +19,9 @@ public static class Program
         CodexEditor.exe --particle-fields                          every field of an effect's file, its default and what it does (no window)
         CodexEditor.exe --check-particles [name begins] [--project ...]  reads and plays the effects, prints what each does; 1 when one is bad (no window)
         CodexEditor.exe --check-pipelines [name begins] [--project ...]  prints what is wrong with the order of the pipelines' systems; 1 when one could not be built (no window)
-        CodexEditor.exe --bake [scene] [--out folder] [--cell metres] [--project ...]  the stock bake of one scene, or of all: cells for SceneCells,
-                        written under Baked/Scenes in the content folder; the cells are the scene's own unless --cell says
+        CodexEditor.exe --bake [scene] [--out folder] [--cell metres] [--far metres,...] [--project ...]  the stock bake of one scene, or of all: cells for SceneCells,
+                        written under Baked/Scenes in the content folder; the cells are the scene's own unless --cell says;
+                        --far 8,30 adds two levels of coarser cells with what is at least 8 and 30 m in radius
                         how large (0: one); 1 when something is wrong with a scene (no window)
         Without --project: the first codex.project.json in the current folder or above it, then in the editor's own or above that.
         """;
@@ -43,7 +44,7 @@ public static class Program
         }
         if (args.Contains("--check-particles")) return ParticleTools.Check(project.Particles, Value("--check-particles"));
         if (args.Contains("--check-pipelines")) return PipelineTools.Check(new PipelineCatalog(project), Value("--check-pipelines"));
-        if (args.Contains("--bake")) return BakeTools.Bake(project, Value("--bake"), Value("--out"), Value("--cell") is { } metres ? float.Parse(metres) : null);
+        if (args.Contains("--bake")) return BakeTools.Bake(project, Value("--bake"), Value("--out"), Value("--cell") is { } metres ? float.Parse(metres) : null, Value("--far")?.Split(',').Select(float.Parse).ToArray());
         var size = (Arg("--size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
         string pipeline = Arg("--pipeline") is { } name && !name.StartsWith("--") ? name : null;
         bool scenes = args.Contains("--scene");

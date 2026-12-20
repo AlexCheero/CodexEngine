@@ -7,7 +7,7 @@ namespace CodexEngine.Runtime.Scenes;
 
 /// <summary>
 /// A scene's folder, read and written with no device and no window: scene.json (the root, its settings and what has no other
-/// place), cells/x_z.scene.json and layers/name.scene.json, each a <see cref="PrefabFile"/> whose topmost entities hang under
+/// place), cells/x_z.scene.json and layers/name.scene.json, or layers/name/x_z.scene.json for a layer a tool cut into cells, each a <see cref="PrefabFile"/> whose topmost entities hang under
 /// the scene's root. What is loaded is live entities in <see cref="World"/>, a world of the scene's own that nothing
 /// simulates; change them there and <see cref="Save"/>. For tools and bakes: a game loads what its bake makes of it.
 /// </summary>
@@ -47,6 +47,11 @@ public sealed class SceneSource
     readonly HashSet<int> lost = new();
     readonly List<(int X, int Z)> cells = new();
     readonly List<string> layers = new();
+    /// <summary>The cells that have a file of their own; the others have only parts of layers.</summary>
+    readonly HashSet<(int X, int Z)> own = new();
+    /// <summary>The files of layers cut into cells, by the cell, and the names of these layers.</summary>
+    readonly Dictionary<(int X, int Z), List<string>> cut = new();
+    readonly SortedSet<string> cutLayers = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The cell size the files on disk are cut by.</summary>
     float cutBy;
     /// <summary>The root's path, for other threads too.</summary>
@@ -57,10 +62,15 @@ public sealed class SceneSource
     public string Name { get; }
     /// <summary>The side of a source cell (<see cref="SceneGrid"/> on the root), 0 for a scene without cells.</summary>
     public float CellSize => World.Have<SceneGrid>(Root) && World.Get<SceneGrid>(Root).CellSize is > 0 and var size ? size : 0;
-    /// <summary>The cells that have a file, loaded or not, by X and then Z.</summary>
+    /// <summary>The cells that have a file, of their own or a part of a layer, loaded or not, by X and then Z.</summary>
     public IReadOnlyList<(int X, int Z)> Cells => cells;
-    /// <summary>The layers that have a file, loaded or not.</summary>
+    /// <summary>The layers that have a file, loaded or not. Those cut into cells are in <see cref="LayersInCells"/>.</summary>
     public IReadOnlyList<string> Layers => layers;
+    /// <summary>
+    /// The layers a tool cut into cells: layers/name/x_z.scene.json, each with <see cref="GeneratedMember"/>. They come and go with the cells. The part
+    /// of one in a cell is called name/x_z, and is what <see cref="Override"/> and the like take.
+    /// </summary>
+    public IReadOnlyCollection<string> LayersInCells => cutLayers;
     /// <summary>The cell size the files on disk are cut by: another one than <see cref="CellSize"/> until that is saved.</summary>
     public float CellSizeOfFiles => cutBy;
     public EcsWorld World { get; } = new();
@@ -117,15 +127,26 @@ public sealed class SceneSource
         foreach (string sub in new[] { "cells", "layers" })
             if (Directory.Exists(Path.Combine(folder, sub)))
                 files.AddRange(Directory.GetFiles(Path.Combine(folder, sub), "*" + Extension).Select(f => sub + "/" + Path.GetFileName(f)).Order(StringComparer.Ordinal));
+        if (Directory.Exists(Path.Combine(folder, "layers")))
+            foreach (string layer in Directory.GetDirectories(Path.Combine(folder, "layers")).Order(StringComparer.Ordinal))
+                files.AddRange(Directory.GetFiles(layer, "*" + Extension).Select(f => "layers/" + Path.GetFileName(layer) + "/" + Path.GetFileName(f)).Order(StringComparer.Ordinal));
         return files;
     }
 
     void FindFiles()
     {
-        cells.Clear(); layers.Clear();
+        cells.Clear(); layers.Clear(); own.Clear(); cut.Clear(); cutLayers.Clear();
         foreach (string file in FilesOf(folder))
-            if (CellIn(file) is { } cell) cells.Add(cell);
+            if (CellIn(file) is { } cell) own.Add(cell);
+            else if (PartIn(file) is { } part)
+            {
+                if (!cut.TryGetValue(part, out var list)) cut[part] = list = new();
+                list.Add(file);
+                cutLayers.Add(WholeLayer(LayerIn(file)));
+            }
             else if (LayerIn(file) is { } layer) layers.Add(layer);
+        if (layers.Find(cutLayers.Contains) is { } twice) throw new InvalidDataException($"{PathOf(LayerFile(twice))}: the layer is there in cells too, in the folder layers/{twice}");
+        cells.AddRange(own.Union(cut.Keys));
         cells.Sort();
         layers.Sort(StringComparer.Ordinal);
     }
@@ -134,10 +155,24 @@ public sealed class SceneSource
     (int X, int Z)? CellIn(string file)
     {
         if (!file.StartsWith("cells/", StringComparison.Ordinal)) return null;
-        var numbers = file["cells/".Length..^Extension.Length].Split('_');
-        return numbers.Length == 2 && int.TryParse(numbers[0], CultureInfo.InvariantCulture, out int x) && int.TryParse(numbers[1], CultureInfo.InvariantCulture, out int z) && CellFile(x, z) == file
-            ? (x, z) : throw new InvalidDataException($"{PathOf(file)}: a cell's file is called <x>_<z>{Extension}");
+        return Numbers(file["cells/".Length..^Extension.Length]) ?? throw new InvalidDataException($"{PathOf(file)}: a cell's file is called <x>_<z>{Extension}");
     }
+
+    /// <summary>The cell a part of a layer is for, or null: the file is no such part.</summary>
+    (int X, int Z)? PartIn(string file)
+    {
+        if (LayerIn(file) is not { } layer || layer.IndexOf('/') is var cut && cut < 0) return null;
+        return Numbers(layer[(cut + 1)..]) ?? throw new InvalidDataException($"{PathOf(file)}: the file of a layer's cell is called <x>_<z>{Extension}");
+    }
+
+    static (int X, int Z)? Numbers(string name)
+    {
+        var numbers = name.Split('_');
+        return numbers.Length == 2 && int.TryParse(numbers[0], CultureInfo.InvariantCulture, out int x) && int.TryParse(numbers[1], CultureInfo.InvariantCulture, out int z) && CellFile(x, z) == $"cells/{name}{Extension}" ? (x, z) : null;
+    }
+
+    /// <summary>The name of the layer that <paramref name="layer"/> is a part of; itself for one that is whole.</summary>
+    public static string WholeLayer(string layer) => layer?.IndexOf('/') is > 0 and var cut ? layer[..cut] : layer;
 
     static string LayerIn(string file) => file.StartsWith("layers/", StringComparison.Ordinal) ? file["layers/".Length..^Extension.Length] : null;
 
@@ -156,6 +191,8 @@ public sealed class SceneSource
     /// <summary>The file of a cell or a layer, by its name under the scene's folder, and back: null for any other.</summary>
     public static string FileOfCell(int x, int z) => CellFile(x, z);
     public static string FileOfLayer(string name) => LayerFile(name);
+    /// <summary>The file of a layer's part in a cell, for a tool that cuts its layer into cells.</summary>
+    public static string FileOfLayer(string name, int x, int z) => LayerFile(string.Create(CultureInfo.InvariantCulture, $"{name}/{x}_{z}"));
     public static string LayerOf(string file) => LayerIn(file);
     public (int X, int Z)? CellOfFile(string file) => CellIn(file);
 
@@ -163,7 +200,8 @@ public sealed class SceneSource
     /// <summary>A cell's or a layer's file read, its prefabs opened out and its components worked out: all but the entities, which <see cref="Take"/> makes.</summary>
     public sealed class Reading
     {
-        internal string File, OnDisk, Text, Root;
+        public string File { get; internal init; }
+        internal string OnDisk, Text, Root;
         internal int Version;
         internal PrefabFile Nodes;
         internal List<Group> Groups;
@@ -171,8 +209,20 @@ public sealed class SceneSource
         public int Count => Nodes.Nodes.Count;
     }
 
-    /// <summary>Makes a cell's entities and returns the topmost. One that is loaded stays as it is, and none are returned; one with no file is an error.</summary>
-    public IReadOnlyList<int> LoadCell(int x, int z) => LoadFile(CellFile(x, z));
+    /// <summary>Makes a cell's entities, with those layers have in it, and returns the topmost. What is loaded stays as it is, and is not returned; one with no file is an error.</summary>
+    public IReadOnlyList<int> LoadCell(int x, int z)
+    {
+        var tops = new List<int>();
+        foreach (string file in FilesIn(x, z)) tops.AddRange(LoadFile(file));
+        return tops;
+    }
+
+    /// <summary>A cell's files: its own, if it has one or there is nothing else, and the parts of layers in it.</summary>
+    public IReadOnlyList<string> FilesIn(int x, int z)
+    {
+        var parts = cut.GetValueOrDefault((x, z));
+        return parts == null ? [CellFile(x, z)] : own.Contains((x, z)) || this.parts.ContainsKey(CellFile(x, z)) ? [CellFile(x, z), .. parts] : parts;
+    }
     public IReadOnlyList<int> LoadLayer(string name) => LoadFile(LayerFile(name));
     public void LoadAll()
     {
@@ -180,11 +230,31 @@ public sealed class SceneSource
         foreach (string layer in layers) LoadLayer(layer);
     }
 
-    public bool IsLoaded(int x, int z) => parts.ContainsKey(CellFile(x, z));
+    /// <summary>All of a cell is loaded.</summary>
+    public bool IsLoaded(int x, int z)
+    {
+        bool mine = parts.ContainsKey(CellFile(x, z));
+        if (cut.GetValueOrDefault((x, z)) is not { } list) return mine;
+        if (!mine && own.Contains((x, z))) return false;
+        foreach (string file in list) if (!parts.ContainsKey(file)) return false;
+        return true;
+    }
+    /// <summary>Something of a cell is loaded.</summary>
+    public bool IsPartlyLoaded(int x, int z)
+    {
+        if (parts.ContainsKey(CellFile(x, z))) return true;
+        if (cut.GetValueOrDefault((x, z)) is { } list) foreach (string file in list) if (parts.ContainsKey(file)) return true;
+        return false;
+    }
+    /// <summary>One of the scene's files is loaded.</summary>
+    public bool IsFileLoaded(string file) => parts.ContainsKey(file);
+    /// <summary>The scene has this file of a cell or a layer, loaded or not.</summary>
+    public bool HasFile(string file) => CellIn(file) is { } cell ? own.Contains(cell) : PartIn(file) is { } part ? cut.GetValueOrDefault(part)?.Contains(file, StringComparer.OrdinalIgnoreCase) == true
+        : LayerIn(file) is { } layer && layers.Contains(layer, StringComparer.OrdinalIgnoreCase);
     public bool IsLoaded(string layer) => parts.ContainsKey(LayerFile(layer));
 
-    /// <summary>The slow half of <see cref="LoadCell"/>, from any thread: the scene is not touched.</summary>
-    public Reading ReadCell(int x, int z) => Read(CellFile(x, z));
+    /// <summary>The slow half of <see cref="LoadFile"/>, from any thread: the scene is not touched.</summary>
+    public Reading ReadFile(string file) => Read(file);
 
     Reading Read(string name)
     {
@@ -236,9 +306,10 @@ public sealed class SceneSource
         }
     }
 
-    IReadOnlyList<int> LoadFile(string name) => parts.ContainsKey(name) ? [] : Take(Read(name));
+    /// <summary>Makes the entities of one of the scene's files, by its name under the folder, and returns the topmost; none if it is loaded.</summary>
+    public IReadOnlyList<int> LoadFile(string name) => parts.ContainsKey(name) ? [] : Take(Read(name));
 
-    /// <summary>The quick half of <see cref="LoadCell"/>: makes the entities of a file read. One that has changed since is read again.</summary>
+    /// <summary>The quick half of <see cref="LoadFile"/>: makes the entities of a file read. One that has changed since is read again.</summary>
     public IReadOnlyList<int> Take(Reading read)
     {
         if (parts.ContainsKey(read.File)) return [];
@@ -246,6 +317,7 @@ public sealed class SceneSource
         About(read.File, () =>
         {
             bool generated = LayerIn(read.File) != null && IsGenerated(read.Nodes);
+            CheckPart(read.File, read.Nodes);
             foreach (var n in read.Nodes.Nodes)
             {
                 if (n.Id >= NextId && !generated) throw NotBelow(n.Id, NextId);
@@ -263,6 +335,9 @@ public sealed class SceneSource
         parts[read.File] = new Part { File = read.File, Cell = CellIn(read.File), Members = read.Nodes.Members, OnDisk = read.OnDisk, Text = read.Text, Nodes = LayerIn(read.File) == null ? null : read.Nodes };
         return tops;
     }
+
+    /// <summary>A part of a layer is a tool's: by hand an entity goes to the cell it stands in.</summary>
+    void CheckPart(string file, PrefabFile nodes) { if (!IsGenerated(nodes) && PartIn(file) != null) throw new InvalidDataException($"only a generated layer can be cut into cells: it does not say \"{GeneratedMember}\": true"); }
 
     static InvalidDataException NotBelow(int id, int next) => new($"entity {id}: ids go from 1 to below the scene's NextId, {next}");
     static InvalidDataException Taken(int id, string by) => new($"entity {id}: the id is taken by one of {by}");
@@ -338,7 +413,10 @@ public sealed class SceneSource
     public bool IsOverridable(int id) => nodes[id] is { Inside: true, Layer: not null } node && OwnId(node) != 0;
 
     /// <summary>A layer that is loaded and that a tool writes (<see cref="GeneratedMember"/>). Nothing here writes its file.</summary>
-    public bool IsGenerated(string layer) => parts.TryGetValue(LayerFile(layer), out var part) && part.Generated;
+    public bool IsGenerated(string layer) => parts.TryGetValue(LayerFile(layer), out var part) ? part.Generated : cutLayers.Contains(WholeLayer(layer));
+
+    /// <summary>The parts of a layer cut into cells that the scene has changes to.</summary>
+    public IEnumerable<string> PartsOverridden(string layer) => nests.Keys.Select(LayerIn).Where(l => l.Contains('/') && WholeLayer(l).Equals(layer, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal);
 
     /// <summary>The entity that nests a layer, with the scene's changes to it; 0: none does.</summary>
     public int OverrideOf(string layer) => nests.GetValueOrDefault(LayerFile(layer));
@@ -473,6 +551,7 @@ public sealed class SceneSource
             {
                 var file = files[name] = text == null ? new PrefabFile() : PrefabFile.Parse(text);
                 if (name == MainFile) next = NextIdIn(file);
+                if (text != null) CheckPart(name, file);
             });
 
         // The layers scene.json nests are made there. One that is now and was not, or the other way, goes along.
@@ -594,8 +673,9 @@ public sealed class SceneSource
         read = prefabs.Resolve(file, name, known);
         // (a tool need not write the layer on each: the file says it)
         if (read.Count > 1 && LayerIn(name) is { } layer && !read[1].Components.ContainsKey(nameof(SceneLayer)))
-            read[1].Components[nameof(SceneLayer)] = new JsonObject { [nameof(SceneLayer.Name)] = layer };
+            read[1].Components[nameof(SceneLayer)] = new JsonObject { [nameof(SceneLayer.Name)] = WholeLayer(layer) };
         var made = read.ConvertAll(p => SourceNode.Of(p, prefabs.Components));
+        if (made.Count > 1 && PartIn(name) != null) made[1].Part = name;
         if (name == MainFile)
         {
             var layers = made.Where(n => !n.Inside && n.Prefab?.EndsWith(Extension, StringComparison.Ordinal) == true).ToDictionary(n => n.Path, n => n.Prefab);
@@ -620,15 +700,19 @@ public sealed class SceneSource
     }
 
     /// <summary>
-    /// Takes a cell's entities out of the world. Refused when something in it is not saved. A caller that knows there is
-    /// nothing gives the topmost entities that go to the cell: they are not looked for and compared then.
+    /// Takes a cell's entities out of the world, but for the parts of layers that scene.json nests. Refused when something in it is not saved.
     /// </summary>
-    public void Unload(int x, int z, IReadOnlyList<int> saved = null)
+    public void Unload(int x, int z) { foreach (string file in FilesIn(x, z).ToArray()) if (!nests.ContainsKey(file)) Unload(file); }
+
+    /// <summary>
+    /// The same for one file of a cell. A caller that knows there is nothing that is not saved gives the topmost entities that go to it: they are
+    /// not looked for and compared then.
+    /// </summary>
+    public void Unload(string name, IReadOnlyList<int> saved = null)
     {
-        string name = CellFile(x, z);
         if (!parts.TryGetValue(name, out var part)) return;
         var tops = saved ?? Sorted().GetValueOrDefault(name) ?? [];
-        if (saved == null && TextOf(part, tops) != part.Text) throw new InvalidOperationException($"{Name}: cell {x}, {z} has changes that are not saved");
+        if (saved == null && TextOf(part, tops) != part.Text) throw new InvalidOperationException($"{Name}: {name} has changes that are not saved");
         foreach (int id in tops) Delete(id);
         parts.Remove(name);
     }
@@ -725,11 +809,13 @@ public sealed class SceneSource
         while (World.ParentOf(id) is var up && up != Root) id = up != 0 ? up : throw new InvalidOperationException($"{Name}: entity {id} is not under the scene's root");
         // (a root that is a nested prefab has that one's entities under it too)
         if (nodes[id].Inside || nodes[id].Layer != null) return MainFile;
+        if (nodes[id].Part is { } part) return part;
         if (World.Have<SceneLayer>(id) && World.Get<SceneLayer>(id).Name is { IsEmpty: false } layer)
         {
             string name = layer.ToString();
             if (LayerName(name) != name)
                 throw new InvalidDataException($"{Name}, entity {nodes[id].Path}: a layer is a file's name, \"{name}\" cannot be one");
+            if (cutLayers.Contains(name)) throw new InvalidDataException($"{Name}, entity {nodes[id].Path}: the layer {name} is generated: what is put in it would be lost");
             return LayerFile(name);
         }
         return CellOf(id) is { } cell ? CellFile(cell.X, cell.Z) : MainFile;
@@ -914,7 +1000,7 @@ public sealed class SceneSource
     {
         version++;
         var there = FilesOf(folder);
-        if (!all) there.RemoveAll(f => CellIn(f) != null && !parts.ContainsKey(f));
+        if (!all) there.RemoveAll(f => (CellIn(f) ?? PartIn(f)) != null && !parts.ContainsKey(f));
         if (!there.Contains(MainFile)) throw new FileNotFoundException($"no {PathOf(MainFile)}", PathOf(MainFile));
         var texts = there.Union(parts.Keys, StringComparer.OrdinalIgnoreCase).ToDictionary(f => f, Disk, StringComparer.OrdinalIgnoreCase);
         foreach (string file in there) CellIn(file);
@@ -985,8 +1071,9 @@ public sealed class SceneSource
             part.Text = part.OnDisk = text;
             if (part.Cell is { } cell)
             {
-                if (text == null) cells.Remove(cell);
-                else if (cells.BinarySearch(cell) is < 0 and var at) cells.Insert(~at, cell);
+                if (text == null) { own.Remove(cell); if (!cut.ContainsKey(cell)) cells.Remove(cell); continue; }
+                own.Add(cell);
+                if (cells.BinarySearch(cell) is < 0 and var at) cells.Insert(~at, cell);
             }
             else if (part.File != MainFile)
             {

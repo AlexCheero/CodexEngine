@@ -54,7 +54,7 @@ public sealed partial class SceneDocument : EntityDocument
         var tops = new List<int>();
         foreach (int id in World.ChildrenOf(Root)) tops.Add(id);
         Took(SceneSource.MainFile, tops);
-        foreach (string layer in source.Layers.ToArray()) Load(SceneSource.FileOfLayer(layer));
+        foreach (string layer in source.Layers.Concat(source.LayersInCells.SelectMany(source.PartsOverridden)).ToArray()) Load(SceneSource.FileOfLayer(layer));
         if (!Streams) LoadCells(source.Cells.ToArray());
         settled = Revision;
         if (unsaved != null)
@@ -242,7 +242,7 @@ public sealed partial class SceneDocument : EntityDocument
         ref var layer = ref World.Get<SceneLayer>(id).Name;
         string name = layer.ToString(), tidy = SceneSource.LayerName(name);
         // (in a file a tool writes it would be lost)
-        if (source.IsGenerated(tidy) && home.GetValueOrDefault(id) != SceneSource.FileOfLayer(tidy)) { World.Remove<SceneLayer>(id); return; }
+        if (source.IsGenerated(tidy) && (home.GetValueOrDefault(id) is not { } file || !tidy.Equals(SceneSource.WholeLayer(SceneSource.LayerOf(file)), StringComparison.OrdinalIgnoreCase))) { World.Remove<SceneLayer>(id); return; }
         if (tidy != name) layer = tidy;
     }
 

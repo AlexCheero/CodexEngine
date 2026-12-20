@@ -23,6 +23,7 @@ public sealed class TerrainTools
         (BrushKind.Cliff, "CLIFF", 5, "Steepens the border between two levels"),
         (BrushKind.Material, "MATERIAL", 6, "Paints the material chosen below"),
         (BrushKind.Layer, "LAYER", 1, "Paints the value of a layer chosen below, shown as colours"),
+        (BrushKind.Plain, "PLAIN", 8, "Takes the finer ground away again, down to the coarse samples under it"),
     ];
 
     readonly EditorProject project;
@@ -88,7 +89,7 @@ public sealed class TerrainTools
             if (input.Pressed(Keys.Escape)) rampFrom = null;
         }
         var (from, way) = view.Ray(input.Mouse.X, input.Mouse.Y);
-        bool hit = (inView || Busy) && terrain.TryRaycast(from, way, 8000, out var found);
+        bool hit = (inView || Busy) && terrain.TryRaycast(from, way, 8000, out var found, holes: false);
         var at = hit ? Flat(found = Place(terrain, from, way)) : default;
         if (inView && input.LeftPressed && hit)
         {
@@ -105,7 +106,7 @@ public sealed class TerrainTools
         if (rampFrom != null) view.Corner("the ramp's other end   Esc: no ramp");
     }
 
-    static N.Vector3 Place(Terrain terrain, N.Vector3 from, N.Vector3 way) { terrain.TryRaycast(from, way, 8000, out var at); return at; }
+    static N.Vector3 Place(Terrain terrain, N.Vector3 from, N.Vector3 way) { terrain.TryRaycast(from, way, 8000, out var at, holes: false); return at; }
     static N.Vector2 Flat(N.Vector3 at) => new(at.X, at.Z);
     void Resize(float by) => brush = brush with { Radius = Math.Clamp(brush.Radius * MathF.Exp(by * 1.6f), .25f, 500) };
 
@@ -192,6 +193,10 @@ public sealed class TerrainTools
             if (i % 3 == 0) ui.Columns(3);
             if (ui.Button(Brushes[i].Name, brush.Kind == Brushes[i].Kind, Brushes[i].Help)) Use(Brushes[i].Kind);
         }
+        int detail = terrain.Settings.Detail;
+        if (brush.Kind is not (BrushKind.Material or BrushKind.Layer or BrushKind.Plain)
+            && ui.Button("FINE", brush.Fine && detail > 0, detail > 0 ? $"The brush shapes samples {terrain.Settings.Spacing / detail:0.###} m apart; only the blocks it touches get them" : "terrain.json says no Detail: the ground is nowhere finer", enabled: detail > 0))
+            brush = brush with { Fine = !brush.Fine };
         float height = brush.Height, grain = brush.Grain;
         if (brush.Kind == BrushKind.Height && ui.Number("terrain height", "height (m)", ref height, .05f, -9000, 9000, "0.00")) brush = brush with { Height = height };
         if (brush.Kind == BrushKind.Noise && ui.Number("terrain grain", "apart (m)", ref grain, .1f, .1f, 1000, "0.0")) brush = brush with { Grain = grain };
@@ -238,6 +243,14 @@ public sealed class TerrainTools
     {
         if (!ui.Section("LAYERS", help: "Grids the game declares in terrain.json")) return;
         if (terrain.Settings.Layers.Length == 0) ui.Label("none in terrain.json");
+        if (terrain.Settings.Layers.Any(l => l.Shape == TerrainLayerSettings.Diagonals && !l.Derived)
+            && ui.Button("FIT DIAGONALS", help: "Cuts every cell of the terrain along the diagonal that follows its ridges and valleys best"))
+        {
+            var record = new TerrainRecord(terrain.Terrain);
+            record.KeepAll();
+            int changed = GroundDetail.FitDiagonals(terrain.Terrain), seated = document.Stroke(record.End());
+            say($"{changed} cells cut the other way" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
+        }
         foreach (var declared in terrain.Settings.Layers)
         {
             if (ui.Item($"{declared.Name}  ({declared.Cell:0.##} m{(declared.Derived ? ", baked" : "")})", layer == declared.Name && brush.Kind == BrushKind.Layer)) { layer = declared.Name; Use(BrushKind.Layer); }
@@ -322,7 +335,18 @@ public sealed class TerrainTools
         if (across > 64) { say($"{across} x {across} tiles are too many: more cells a tile, or a wider spacing", true); return; }
         Try(() =>
         {
-            document.NewTerrain(new TerrainSettings { Spacing = spacing, Step = .01f, Base = -200, TileSamples = cells + 1, Materials = [new() { Name = "ground", Scale = 4 }] }, across);
+            var settings = new TerrainSettings
+            {
+                Spacing = spacing, Step = .01f, Base = -200, TileSamples = cells + 1, Materials = [new() { Name = "ground", Scale = 4 }],
+                // (grids that nobody paints take no room)
+                Layers =
+                [
+                    new() { Name = "Hole", Cell = spacing, Shape = TerrainLayerSettings.Holes, Values = new() { ["Covered"] = 3, ["Open"] = 12 } },
+                    new() { Name = "Diagonal", Cell = spacing, Shape = TerrainLayerSettings.Diagonals, Values = new() { ["Other"] = 1 } },
+                ],
+            };
+            settings.Detail = settings.SpacingMillimetres % 4 == 0 ? 4 : settings.SpacingMillimetres % 2 == 0 ? 2 : 0;
+            document.NewTerrain(settings, across);
             say("flat ground: its levels, materials and brushes are on the right", false);
         });
     }

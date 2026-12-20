@@ -3,6 +3,7 @@ using System.Text;
 using CodexECS;
 using CodexEngine.Runtime.Entities;
 using CodexEngine.Runtime.Terrains;
+using CodexEngine.Streaming;
 using Foundry.Content;
 
 namespace CodexEngine.Runtime.Scenes;
@@ -26,27 +27,78 @@ public sealed class SceneBakeOptions
     public Func<EcsWorld, int, bool> Solid;
     /// <summary>How far an entity with a <see cref="GroundSnap"/> may be from its place on the ground, in metres.</summary>
     public float GroundSlack = .05f;
+    /// <summary>
+    /// Called once the scene is sorted into cells, when nothing is wrong with it: the game puts data of its own into them, which
+    /// <see cref="SceneCell.Block"/> and <see cref="SceneCells.Block"/> give back. The same scene must give the same bytes.
+    /// </summary>
+    public Action<SceneBlocks> Blocks;
+    /// <summary>What is seen from farther than the cells reach, or null: nothing.</summary>
+    public SceneFar Far;
+}
+
+/// <summary>
+/// The levels of coarser cells a bake makes besides the nearest: in each the scenery that is large enough to be seen from there and a
+/// coarser ground. Nothing in them collides or is spawned. What the game spawns is not in them.
+/// </summary>
+public sealed class SceneFar
+{
+    /// <summary>How many cells of one level a cell of the next is wide: 2, 4 or 8.</summary>
+    public int Factor = 4;
+    /// <summary>One number for each level, the nearer first: the radius in metres from which on a piece of scenery is in it.</summary>
+    public float[] Smallest = [8];
+    /// <summary>The game's say in it, by the entity in the scene's world, the level from 1 on and the radius. Null: <see cref="Smallest"/> alone.</summary>
+    public Func<EcsWorld, int, int, float, bool> Shown;
+}
+
+/// <summary>Where a game puts its own data into a scene being baked: bytes under a name, which the engine keeps and does not read.</summary>
+public sealed class SceneBlocks
+{
+    internal SceneBlocks(SceneSource source, Terrain ground, float cellSize, Action<(int, int)?, string, byte[]> put, Action<string> error)
+    {
+        Source = source; Ground = ground; CellSize = cellSize; this.put = put; this.error = error;
+    }
+
+    readonly Action<(int, int)?, string, byte[]> put;
+    readonly Action<string> error;
+
+    /// <summary>The scene, all of it loaded, with its world and where everything in it stands.</summary>
+    public SceneSource Source { get; }
+    /// <summary>Its ground, every tile loaded, or null.</summary>
+    public Terrain Ground { get; }
+    /// <summary>The side of a cell in metres; 0: the scene is one cell, 0, 0.</summary>
+    public float CellSize { get; }
+    /// <summary>The cells that have something in them so far.</summary>
+    public IReadOnlyList<(int X, int Z)> Cells { get; internal init; }
+
+    /// <summary>Puts a block into a cell, which is made if there was nothing in it.</summary>
+    public void Put(int cellX, int cellZ, string name, byte[] bytes) => put((cellX, cellZ), name, bytes);
+    /// <summary>Puts a block into the scene as a whole.</summary>
+    public void Put(string name, byte[] bytes) => put(null, name, bytes);
+    /// <summary>Something is wrong with the scene: nothing is written then.</summary>
+    public void Error(string what) => error(what);
 }
 
 /// <summary>What a bake did, or with <see cref="Errors"/> what is wrong with the scene: then nothing was written.</summary>
 public sealed class SceneBakeReport
 {
     public readonly List<string> Errors = new();
-    /// <summary>In the scene: what is spawned, entities below others not counted; meshes of the scenery; triangles things collide with.</summary>
-    public int Cells, Spawns, Scenery, Triangles, Tiles;
+    /// <summary>In the scene: what is spawned, entities below others not counted; meshes of the scenery; triangles things collide with, and the shapes they are of.</summary>
+    public int Cells, FarCells, Spawns, Scenery, Triangles, Shapes, Tiles;
+    /// <summary>What all the files take.</summary>
+    public long Bytes;
     /// <summary>Files that were not as they are now: written, and deleted.</summary>
     public int Written, Deleted;
     public bool Done => Errors.Count == 0;
     public override string ToString() => Done
-        ? $"{Cells} cells, {Spawns} spawns, {Scenery} meshes of scenery, {Triangles} triangles to collide with, {Tiles} terrain tiles; {Written} files written, {Deleted} deleted"
+        ? $"{Cells} cells, {(FarCells > 0 ? $"{FarCells} to see from far away, " : "")}{Spawns} spawns, {Scenery} meshes of scenery, {Triangles} triangles to collide with in {Shapes} shapes, {Tiles} terrain tiles, {Bytes / 1024:N0} kB; {Written} files written, {Deleted} deleted"
         : $"{Errors.Count} errors, nothing written";
 }
 
 /// <summary>
 /// The stock bake: a scene's files made into run-time cells <see cref="SceneCells"/> loads. For each cell its scenery as a flat
-/// list, one mesh to collide with, what to spawn, and the terrain tiles it lies on. The same scene gives the same bytes, and
-/// only files that differ are written. No device, no window. A game that wants something else writes a bake of its own over
-/// <see cref="SceneSource"/>.
+/// list, the shapes things collide with and where they stand, what to spawn, the terrain tiles it lies on and the game's own blocks.
+/// A mesh's shape is one file however often it stands. The same scene gives the same bytes, and only files that differ are
+/// written. No device, no window. A game that wants something else writes a bake of its own over <see cref="SceneSource"/>.
 /// </summary>
 public static class SceneBake
 {
@@ -54,6 +106,7 @@ public static class SceneBake
     public static SceneBakeReport Bake(SceneSource source, string output, SceneBakeOptions options)
     {
         if (options.Content == null) throw new ArgumentException($"no {nameof(SceneBakeOptions.Content)} folder");
+        if (options.Far is { } far && (options.CellSize == 0 || far.Factor is not (2 or 4 or 8) || far.Smallest.Length is < 1 or > 8)) throw new ArgumentException("far levels: one to eight, each 2, 4 or 8 cells wide, in a scene with cells");
         if (!(options.CellSize >= 0)) throw new ArgumentException($"the cell size is {options.CellSize}");
         if (File.Exists(Path.Combine(output, SceneSource.MainFile))) throw new ArgumentException($"{output} is a scene's own folder: a bake goes into another");
         return new Baking(source, output, options).Run();
@@ -71,25 +124,34 @@ public static class SceneBake
         catch (Exception e) when (e is IOException or InvalidDataException) { return null; }
     }
 
-    /// <summary>A mesh's corners, each once, and a ball round it.</summary>
-    sealed record Solid(Vector3[] Corners, int[] Indices, Vector3 Center, float Radius);
+    /// <summary>A mesh's shape as a file, what that is called, and a ball round it.</summary>
+    sealed record Solid(byte[] File, string Name, int Triangles, Vector3 Center, float Radius);
 
     /// <summary>A cell being filled.</summary>
     sealed class Filling
     {
         public readonly List<SceneryItem> Scenery = new();
-        public readonly List<float> Positions = new();
-        public readonly List<int> Indices = new();
+        public readonly List<SceneryKind> Kinds = new();
+        public readonly SortedDictionary<string, byte[]> Blocks = new(StringComparer.Ordinal);
         public readonly List<BakedSpawn> Spawns = new();
         public readonly SortedDictionary<string, string> Prefabs = new(StringComparer.Ordinal);
         public readonly List<(int X, int Z)> Tiles = new();
+    }
+
+    /// <summary>A far cell being filled.</summary>
+    sealed class Distant
+    {
+        public readonly List<(SceneryItem Item, SceneryKind Kind, (int X, int Z) Home)> Scenery = new();
     }
 
     sealed class Baking(SceneSource source, string output, SceneBakeOptions options)
     {
         readonly SceneBakeReport report = new();
         readonly SortedDictionary<(int X, int Z), Filling> cells = new();
+        readonly SortedDictionary<(int Level, int X, int Z), Distant> distant = new();
         readonly Dictionary<int, Solid> meshes = new();
+        /// <summary>The shapes something stands for, by their names.</summary>
+        readonly SortedDictionary<string, byte[]> shapes = new(StringComparer.Ordinal);
         readonly EcsWorld world = source.World;
         /// <summary>The components that make an entity more than scenery.</summary>
         readonly Func<Type, bool> live = options.Copied ?? (type => type != typeof(MeshRef));
@@ -98,7 +160,7 @@ public static class SceneBake
 
         public SceneBakeReport Run()
         {
-            foreach (var (x, z) in source.Cells.ToArray()) Load(SceneSource.FileOfCell(x, z), () => source.LoadCell(x, z));
+            foreach (var (x, z) in source.Cells.ToArray()) foreach (string file in source.FilesIn(x, z).ToArray()) Load(file, () => source.LoadFile(file));
             foreach (string layer in source.Layers.ToArray()) Load(SceneSource.FileOfLayer(layer), () => source.LoadLayer(layer));
             Transforms.Update(world, source.Root);
             OpenGround();
@@ -116,8 +178,18 @@ public static class SceneBake
             foreach (int id in Tree(source.Root)) Check(id);
 
             if (ground != null) foreach (var tile in ground.Tiles.OrderBy(t => (t.X, t.Z))) Lay(tile);
+            if (report.Errors.Count == 0 && options.Blocks != null)
+                options.Blocks(new SceneBlocks(source, ground, options.CellSize, Put, report.Errors.Add) { Cells = cells.Keys.ToArray() });
             if (report.Errors.Count == 0) Write(root);
             return report;
+
+            void Put((int, int)? cell, string name, byte[] bytes)
+            {
+                if (string.IsNullOrEmpty(name) || bytes == null) throw new ArgumentException("a block has a name and bytes");
+                if (options.CellSize == 0 && cell is { } at && at != (0, 0)) throw new ArgumentException($"the scene is one cell, 0, 0: there is no {at}");
+                var blocks = cell is { } key ? CellAt(key).Blocks : (root ??= new BakedCell()).Blocks;
+                if (!blocks.TryAdd(name, bytes)) throw new ArgumentException($"there is a block {name} in {(cell is { } there ? $"cell {there}" : "the scene")} already");
+            }
         }
 
         void Load(string file, Action load)
@@ -146,7 +218,11 @@ public static class SceneBake
             bool own = world.ParentOf(id) is var up && (up == source.Root ? source.NodeOf(id).Layer == null : source.NodeOf(up) is { Layer: not null, Inside: false }), snaps = world.Have<GroundSnap>(id);
             if (!own && !snaps) return;
             var seat = at;
-            if (!GroundSeat.TrySeat(ground, snaps ? world.Get<GroundSnap>(id) : default, ref seat)) Error(id, string.Create(CultureInfo.InvariantCulture, $"it stands at {at.Position.X:0.##}, {at.Position.Z:0.##}, outside the terrain"));
+            if (!GroundSeat.TrySeat(ground, snaps ? world.Get<GroundSnap>(id) : default, ref seat) && ground.Covers(at.Position.X, at.Position.Z))
+            {
+                if (snaps) Error(id, string.Create(CultureInfo.InvariantCulture, $"it stands on the ground, which has a hole at {at.Position.X:0.##}, {at.Position.Z:0.##}"));
+            }
+            else if (!ground.Covers(at.Position.X, at.Position.Z)) Error(id, string.Create(CultureInfo.InvariantCulture, $"it stands at {at.Position.X:0.##}, {at.Position.Z:0.##}, outside the terrain"));
             else if (snaps && MathF.Abs(seat.Position.Y - at.Position.Y) > options.GroundSlack)
                 Error(id, string.Create(CultureInfo.InvariantCulture, $"it stands on the ground, and is {MathF.Abs(seat.Position.Y - at.Position.Y):0.##} m {(at.Position.Y > seat.Position.Y ? "above" : "below")} its place there"));
         }
@@ -169,15 +245,18 @@ public static class SceneBake
         }
 
         // ------------------------------------------------------------ sorting what there is
-        Filling CellAt(Vector3 at)
+        (int X, int Z) KeyAt(Vector3 at) => options.CellSize > 0 ? ((int)MathF.Floor(at.X / options.CellSize), (int)MathF.Floor(at.Z / options.CellSize)) : (0, 0);
+        Filling CellAt(Vector3 at) => CellAt(KeyAt(at));
+
+        /// <summary>The far cell over one of the nearest.</summary>
+        Distant FarCellAt(int level, (int X, int Z) near)
         {
-            var key = options.CellSize > 0 ? ((int)MathF.Floor(at.X / options.CellSize), (int)MathF.Floor(at.Z / options.CellSize)) : (0, 0);
-            return CellAt(key);
+            var key = (level, X: near.X, Z: near.Z);
+            for (int i = 0; i < level; i++) key = (level, (int)Math.Floor(key.X / (double)options.Far.Factor), (int)Math.Floor(key.Z / (double)options.Far.Factor));
+            return distant.TryGetValue(key, out var cell) ? cell : distant[key] = new Distant();
         }
 
         Filling CellAt((int, int) key) => cells.TryGetValue(key, out var cell) ? cell : cells[key] = new Filling();
-
-        Vector3 Corner((int X, int Z) key) => new(key.X * options.CellSize, 0, key.Z * options.CellSize);
 
         /// <summary>One of the topmost entities with all below it.</summary>
         /// <param name="nodes">What it is in the files, if that is known.</param>
@@ -259,26 +338,23 @@ public static class SceneBake
                 Mesh = mesh.Mesh, At = at, Tint = mesh.Tint, Opacity = mesh.Opacity, Center = center, Radius = solid.Radius * MathF.Abs(at.Scale), StableId = source.StableIdOf(id),
             });
             report.Scenery++;
-            if (options.Solid?.Invoke(world, id) == false) return;
-            var corner = options.CellSize > 0 ? Corner(((int)MathF.Floor(center.X / options.CellSize), (int)MathF.Floor(center.Z / options.CellSize))) : default;
-            int first = cell.Positions.Count / 3;
-            foreach (var p in solid.Corners)
+            // (one of no size has nothing to run into)
+            bool collides = solid.Triangles > 0 && at.Scale != 0 && options.Solid?.Invoke(world, id) != false;
+            cell.Kinds.Add(new(mesh.Mesh.ToString(), mesh.Tint, mesh.Opacity, solid.Center, solid.Radius, collides ? solid.Name : null));
+            if (options.Far is { } far)
             {
-                var q = On(in at, p) - corner;
-                cell.Positions.Add(q.X); cell.Positions.Add(q.Y); cell.Positions.Add(q.Z);
+                float radius = solid.Radius * MathF.Abs(at.Scale);
+                var home = KeyAt(center);
+                for (int level = 1; level <= far.Smallest.Length; level++)
+                    if (radius >= far.Smallest[level - 1] && far.Shown?.Invoke(world, id, level, radius) != false)
+                        FarCellAt(level, home).Scenery.Add((cell.Scenery[^1], cell.Kinds[^1] with { Shape = null }, home));
             }
-            // (turned inside out, its triangles face the other way)
-            bool mirrored = at.Scale < 0;
-            for (int i = 0; i + 2 < solid.Indices.Length; i += 3)
-            {
-                cell.Indices.Add(first + solid.Indices[i]);
-                cell.Indices.Add(first + solid.Indices[i + (mirrored ? 2 : 1)]);
-                cell.Indices.Add(first + solid.Indices[i + (mirrored ? 1 : 2)]);
-            }
-            report.Triangles += solid.Indices.Length / 3;
+            if (!collides) return;
+            shapes[solid.Name] = solid.File;
+            report.Triangles += solid.Triangles;
         }
 
-        static Vector3 On(in WorldTransform at, Vector3 p) => at.Position + Vector3.Transform(p * at.Scale, at.Rotation);
+        static Vector3 On(in WorldTransform at, Vector3 p) => BakedCell.On(in at, p);
 
         /// <summary>A mesh's shape, or null: there is none to read, which is said of the first entity that has it.</summary>
         Solid MeshOf(int id, Symbol mesh)
@@ -302,7 +378,9 @@ public static class SceneBake
                 min = Vector3.Min(min, p); max = Vector3.Max(max, p);
                 if (!found.TryGetValue(p, out to[i])) { found[p] = to[i] = corners.Count; corners.Add(p); }
             }
-            return meshes[mesh.Id] = corners.Count == 0 ? null : new(corners.ToArray(), Array.ConvertAll(read.Indices, i => to[i]), (min + max) / 2, Vector3.Distance(min, max) / 2);
+            if (corners.Count == 0) return meshes[mesh.Id] = null;
+            var file = new BakedShape { Corners = corners.ToArray(), Indices = Array.ConvertAll(read.Indices, i => to[i]) }.ToBytes();
+            return meshes[mesh.Id] = new(file, BakedScene.HashOf(file), read.Indices.Length / 3, (min + max) / 2, Vector3.Distance(min, max) / 2);
         }
 
         // ------------------------------------------------------------ the terrain
@@ -320,52 +398,37 @@ public static class SceneBake
         // ------------------------------------------------------------ the files
         void Write(BakedCell root)
         {
-            var scene = new BakedScene { Scene = source.Name, CellSize = options.CellSize };
-            var there = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { BakedScene.File };
-            bool again = File.Exists(Path.Combine(output, BakedScene.File));
-            // (the list last: it says that the others are all there)
-            if (groundFiles != null) Ground(scene, there);
-            if (root != null) scene.Root = Put(BakedScene.RootFile, root.ToBytes());
+            var writer = new SceneWriter(output, source.Name, options.CellSize, default, options.Far?.Smallest.Length ?? 0, options.Far?.Factor ?? 4);
+            if (groundFiles != null)
+            {
+                writer.Ground(ground.Settings);
+                foreach (var tile in ground.Tiles) writer.Tile(tile);
+            }
+            if (root != null) writer.Root(root);
+            foreach (var (name, file) in shapes) writer.Shape(name, file);
+            report.Shapes = shapes.Count;
             foreach (var (at, cell) in cells)
-            {
-                var baked = new BakedCell
+                writer.Cell(new(at.X, at.Z, 0), new()
                 {
-                    Corner = Corner(at), Scenery = cell.Scenery.ToArray(), Positions = cell.Positions.ToArray(), Indices = cell.Indices.ToArray(),
-                    Prefabs = cell.Prefabs, Spawns = cell.Spawns.ToArray(), Tiles = cell.Tiles.ToArray(),
-                };
-                string key = BakedScene.Key(at.X, at.Z);
-                scene.CellFiles[key] = Put($"{BakedScene.Cells}/{key}{BakedScene.CellEnding}", baked.ToBytes());
-            }
+                    Scenery = cell.Scenery.ToArray(), Prefabs = cell.Prefabs, Spawns = cell.Spawns.ToArray(), Tiles = cell.Tiles.ToArray(), Blocks = cell.Blocks,
+                }, cell.Kinds);
             report.Cells = cells.Count;
-            Put(BakedScene.File, Encoding.UTF8.GetBytes(scene.ToText()));
-            foreach (string sub in new[] { "", BakedScene.Cells, BakedScene.Terrain })
-                if (again && Directory.Exists(Path.Combine(output, sub)))
-                    foreach (string path in Directory.GetFiles(Path.Combine(output, sub)))
-                        if (!there.Contains((sub == "" ? "" : sub + "/") + Path.GetFileName(path)) && (sub == BakedScene.Terrain || path.EndsWith(BakedScene.CellEnding, StringComparison.OrdinalIgnoreCase)))
-                        { File.Delete(path); report.Deleted++; }
-
-            string Put(string name, byte[] bytes)
+            // (a far cell for each with ground too)
+            if (options.Far != null && ground != null)
+                foreach (var (at, cell) in cells) if (cell.Tiles.Count > 0) for (int level = 1; level <= options.Far.Smallest.Length; level++) FarCellAt(level, at);
+            foreach (var (at, cell) in distant)
             {
-                there.Add(name);
-                if (BakedScene.Write(Path.Combine(output, name.Replace('/', Path.DirectorySeparatorChar)), bytes)) report.Written++;
-                return BakedScene.HashOf(bytes);
-            }
-
-            void Ground(BakedScene scene, HashSet<string> there)
-            {
-                // The terrain's folder as it is. A tile is known by its files, and by its materials, which are in the list of all.
-                var files = Directory.GetFiles(groundFiles.Folder).Where(f => !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal);
-                var tiles = new SortedDictionary<string, StringBuilder>(StringComparer.Ordinal);
-                foreach (var tile in ground.Tiles) tiles[BakedScene.Key(tile.X, tile.Z)] = new StringBuilder(string.Join('|', tile.Materials));
-                foreach (string path in files)
+                var key = new CellKey(at.X, at.Z, at.Level);
+                var sorted = cell.Scenery.OrderBy(s => (s.Home.Z, s.Home.X)).ToArray();
+                writer.Cell(key, new()
                 {
-                    string name = Path.GetFileName(path), stem = Path.GetFileNameWithoutExtension(name);
-                    string hash = Put($"{BakedScene.Terrain}/{name}", BakedScene.ReadAll(path));
-                    if (name == TerrainFiles.SettingsFile) scene.Ground = hash;
-                    else if (stem.Split('_') is { Length: > 2 } words && tiles.TryGetValue($"{words[^2]}_{words[^1]}", out var of)) of.Append('|').Append(name).Append(hash);
-                }
-                foreach (var (key, text) in tiles) scene.Tiles[key] = BakedScene.HashOf(Encoding.UTF8.GetBytes(text.ToString()));
+                    Scenery = Array.ConvertAll(sorted, s => s.Item), Homes = SceneWriter.Homes(sorted.Select(s => s.Home)),
+                    Ground = ground == null ? [] : writer.TilesUnder(key).Select(t => ground.Tile(t.X, t.Z)).Where(t => t != null).Select(t => FarGround.Tile(ground, writer.FarGroundSettings(at.Level), t)).ToArray(),
+                }, Array.ConvertAll(sorted, s => s.Kind));
             }
+            report.FarCells = distant.Count;
+            writer.Finish();
+            (report.Bytes, report.Written, report.Deleted) = (writer.Bytes, writer.Written, writer.Deleted);
         }
     }
 }

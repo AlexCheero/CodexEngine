@@ -147,6 +147,8 @@ A layer that a tool writes, not a hand:
 4. `DELETED` lists the layer's entities deleted here, to put back. `AS GENERATED` gives up all changes to the layer. Right click on an amber component gives up one.
 5. When a run leaves out an entity that was changed here, the change is listed under `LOST OVERRIDES`. It stays in `scene.json`, and works again when the entity is back, until `LET GO`. Until then a bake calls it an error.
 
+A large layer can be cut into the scene's cells, so that only the part near the view is loaded: the tool writes `layers/<name>/<x>_<z>.scene.json` for each cell, every one with `"Generated": true`, and no `layers/<name>.scene.json`. `LAYERS` shows it once, and hides and locks it whole. It is overridden a cell at a time: select a thing of it, then `OVERRIDE HERE`. That part is then always loaded, and has its own `DELETED` and `AS GENERATED`. An entity the tool moves to another cell loses its changes (`LOST OVERRIDES`).
+
 Not possible in an overridden layer: copying its entities, hanging others under them, moving the layer as a whole. `GroundSnap` entities of a layer that is not overridden do not follow the terrain brushes: the tool puts them on the new ground.
 
 #### Placing
@@ -162,7 +164,7 @@ An image has a `SymmetryOf` that names the first of its group. It is turned as a
 #### Baking and playing
 
 - `BAKE`, beside `NEW`, runs the project's `Bake` with `{scene}` (the scene's name) and `{at}` (where the view stands, as `--at` takes it: x,y,z,yaw,pitch) filled in, on the files as they are saved. Its output shows over the foot of the view, `x` stops it and then closes the panel. It went well when it ends with 0; the terrain's layers marked `"Derived": true` are then read again.
-- A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written.
+- A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written. On the command line `--far 8,30` adds coarser cells for far away (`README.md`, "The bake and the run-time cells").
 - `BAKED CELLS` beside `LOAD ALL` draws the borders of the cells the stock bake made, in violet.
 - `PLAY HERE` saves, bakes and, when that went well, starts `Play`. The game is left to itself: it runs on when the editor closes.
 - To see a change in a game that is already running, the game calls `SceneCells.Watch()` (`README.md`, "The bake and the run-time cells"); then `SAVE` and `BAKE` are enough.
@@ -177,7 +179,7 @@ The work is in `Editor/SceneLoading.cs` (cells, layers, generated ones), `SceneF
 
 To make a map's ground from nothing:
 
-1. `NEW` scene, T. Give the size (the whole's side in metres), the spacing (metres from height to height) and the cells of a tile's side, then `NEW TERRAIN`: flat ground at height 0 with its middle at the origin. It is named on the scene's root and written with `SAVE` into the scene's `terrain` folder. Heights reach from -200 m to 455 m in steps of a centimetre.
+1. `NEW` scene, T. Give the size (the whole's side in metres), the spacing (metres from height to height) and the cells of a tile's side, then `NEW TERRAIN`: flat ground at height 0 with its middle at the origin, with the layers `Hole` and `Diagonal` and finer ground allowed (below). It is named on the scene's root and written with `SAVE` into the scene's `terrain` folder. Heights reach from -200 m to 455 m in steps of a centimetre.
 2. Under `LEVELS` add the heights plateaus lie on. They are `"Levels"` in `terrain.json`.
 3. Choose the symmetry with `SYM` in the top bar: off, mirrored in X, in Z, in both, or turned about the origin (how often: `TURNS` beside it). Every brush then works at all images at once, to the same numbers.
 4. Shape it with the brushes, `SAVE`.
@@ -196,9 +198,14 @@ The brushes; `SIZE`, `PUSH` (strength) and `SOFT` (the share of the size over wh
 | `CLIFF` | steepens what lies between two levels |
 | `MATERIAL` | paints the material chosen. A tile takes four; a fifth is refused with a message until one of them is painted away |
 | `LAYER` | paints a value of the layer chosen, with the layer shown as colours. A layer with `"Derived": true` is shown, not painted |
+| `PLAIN` | takes finer ground away again, down to the coarse samples under it |
 
 - Materials: `+ MATERIAL` adds one by its name and its picture's path under the content. Its normal map (`"Normal"`) and the metres one repeat covers (`"Scale"`, 4) are set in `terrain.json`, as layers are; `RELOAD` reads them.
 - `PICTURE`: `EXPORT` writes the whole terrain as one 16-bit grey PNG, `IMPORT` gives it the heights of one of the same size in samples.
+- **Finer ground.** `FINE` lets every brush that shapes the ground work on samples 2, 4 or 8 times as close together. Only the blocks of 8 x 8 cells it changes get them (about four times as many triangles for a split of 2, 16 for 4, 64 for 8). The coarse brushes (`FINE` off) carry the fine ground along. The brush reaches 160 fine samples at most. Needs `"Detail": 2`, `4` or `8` in `terrain.json`, which has to divide the spacing into whole millimetres.
+- **Holes.** With `LAYER`, paint the layer with `"Shape": "Holes"`: `Covered` (3) leaves the ground undrawn where a mesh of your own lies on it, a road, and it is still there to stand on; `Open` (12) takes it out altogether: a cellar, a tunnel's mouth. 1 and 2, 4 and 8 are the two triangles of a cell alone. Brushes work over holes too, to close them again.
+- **Diagonals.** A square of the ground is two triangles, and on a ridge or in a ditch it matters along which diagonal they meet. `FIT DIAGONALS`, under `LAYERS`, chooses for every square; by hand, paint the layer with `"Shape": "Diagonals"` (1: the other way than the terrain's own). Fit again after larger changes to the heights.
+- To give a terrain made earlier these, add to its `terrain.json`: `"Detail": 4`, and under `"Layers"` `{"Name": "Hole", "Cell": <Spacing>, "Shape": "Holes", "Values": {"Covered": 3, "Open": 12}}` and `{"Name": "Diagonal", "Cell": <Spacing>, "Shape": "Diagonals", "Values": {"Other": 1}}`; then `RELOAD`.
 - A stroke is one step of undo, among those of the entities. It keeps the rectangles that changed.
 - Entities with a `GroundSnap` where the ground changed are put back on it when the stroke ends, in the same step.
 - `SAVE` writes the tiles that changed. A file of the folder that changed outside is named first, as with a scene's. `RELOAD` reads the folder again, and undo brings back what was here. Tiles not saved when the window closes wait with the scene.

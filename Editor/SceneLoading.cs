@@ -20,32 +20,33 @@ public sealed class SceneLooks
 public sealed partial class SceneDocument
 {
     /// <summary>Reads cells on the streamer's threads and hands them to the document. What is taken out again the document decides itself.</summary>
-    sealed class Cells(SceneDocument document) : ICellSource<(SceneSource.Reading Read, string Problem)>
+    sealed class Cells(SceneDocument document) : ICellSource<(SceneSource.Reading[] Read, string Problem)>
     {
         public bool Exists(CellKey key) => document.source.Cells is List<(int X, int Z)> all && all.BinarySearch((key.X, key.Z)) >= 0 && !document.source.IsLoaded(key.X, key.Z);
 
-        public (SceneSource.Reading, string) Load(CellKey key, CancellationToken cancel)
+        public (SceneSource.Reading[], string) Load(CellKey key, CancellationToken cancel)
         {
-            try { return (document.source.ReadCell(key.X, key.Z), null); }
+            // (what is loaded already is left alone when it is taken up)
+            try { return (document.source.FilesIn(key.X, key.Z).Select(document.source.ReadFile).ToArray(), null); }
             catch (Exception e) when (Expected(e)) { return (null, e.Message); }
         }
 
-        public int Activate(CellKey key, (SceneSource.Reading Read, string Problem) cell)
+        public int Activate(CellKey key, (SceneSource.Reading[] Read, string Problem) cell)
         {
-            if (cell.Read != null) document.TakeCell(key.X, key.Z, () => document.source.Take(cell.Read));
+            if (cell.Read != null) document.TakeCell(key.X, key.Z, cell.Read);
             else document.problems[(key.X, key.Z)] = cell.Problem;
             return 1;
         }
 
-        public void Deactivate(CellKey key, (SceneSource.Reading Read, string Problem) cell) => document.problems.Remove((key.X, key.Z));
-        public void Discard(CellKey key, (SceneSource.Reading Read, string Problem) cell) { }
+        public void Deactivate(CellKey key, (SceneSource.Reading[] Read, string Problem) cell) => document.problems.Remove((key.X, key.Z));
+        public void Discard(CellKey key, (SceneSource.Reading[] Read, string Problem) cell) { }
     }
 
     static bool Expected(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException or System.Text.Json.JsonException;
 
     /// <summary>All cells stay loaded.</summary>
     readonly bool everything;
-    WorldStreamer<(SceneSource.Reading, string)> streamer;
+    WorldStreamer<(SceneSource.Reading[], string)> streamer;
     /// <summary>The cells that could not be read, and why.</summary>
     readonly Dictionary<(int X, int Z), string> problems = new();
     readonly StreamingFocus[] foci = new StreamingFocus[2];
@@ -88,25 +89,27 @@ public sealed partial class SceneDocument
     void Load(string file)
     {
         if (file == SceneSource.MainFile || current.ContainsKey(file)) return;
-        if (source.CellOfFile(file) is { } cell) { if (source.Cells.Contains(cell) && !source.IsLoaded(cell.X, cell.Z)) Took(file, source.LoadCell(cell.X, cell.Z)); }
-        else if (SceneSource.LayerOf(file) is { } layer && source.Layers.Contains(layer, StringComparer.OrdinalIgnoreCase) && !source.IsLoaded(layer)) Took(file, source.LoadLayer(layer));
+        if (source.HasFile(file) && !source.IsFileLoaded(file)) Took(file, source.LoadFile(file));
     }
 
     protected override void Need(IEnumerable<string> parts) { foreach (string part in parts) Load(part); }
 
     /// <summary>Loads cells now, without waiting for the view to come near. They stay while something in them is selected or not saved, or near the view.</summary>
-    public void LoadCells(IEnumerable<(int X, int Z)> cells) { foreach (var (x, z) in cells) Load(SceneSource.FileOfCell(x, z)); }
+    public void LoadCells(IEnumerable<(int X, int Z)> cells) { foreach (var (x, z) in cells) foreach (string file in source.FilesIn(x, z).ToArray()) Load(file); }
 
     /// <summary>Loads the cell a place is in.</summary>
-    public void LoadAt(N.Vector3 at) { if (CellSize > 0) Load(SceneSource.FileOfCell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize))); }
+    public void LoadAt(N.Vector3 at) { if (CellSize > 0) LoadCells([((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize))]); }
 
     /// <summary>Loads the file an entity is in, by its own id in the scene.</summary>
     public void LoadFile(string file) => Load(file);
 
-    void TakeCell(int x, int z, Func<IReadOnlyList<int>> take)
+    void TakeCell(int x, int z, SceneSource.Reading[] read)
     {
-        if (source.IsLoaded(x, z)) return;
-        try { Took(SceneSource.FileOfCell(x, z), take()); problems.Remove((x, z)); }
+        try
+        {
+            foreach (var file in read) if (!source.IsFileLoaded(file.File)) Took(file.File, source.Take(file));
+            problems.Remove((x, z));
+        }
         catch (Exception e) when (Expected(e)) { problems[(x, z)] = e.Message; }
     }
 
@@ -133,20 +136,25 @@ public sealed partial class SceneDocument
     void LetGo(N.Vector3 eye, N.Vector3 target, float far)
     {
         HashSet<string> held = null;
-        foreach (string file in current.Keys)
+        foreach (var cell in source.Cells)
         {
-            if (!file.StartsWith("cells/", StringComparison.Ordinal) || Unsaved.Contains(file) || source.CellOfFile(file) is not { } cell) continue;
-            if (!source.IsLoaded(cell.X, cell.Z) || Math.Min(Away(cell, eye), Away(cell, target)) <= far) continue;
+            if (!source.IsPartlyLoaded(cell.X, cell.Z) || Math.Min(Away(cell, eye), Away(cell, target)) <= far) continue;
+            // (a part of a layer the scene has changes to stays)
+            var loaded = source.FilesIn(cell.X, cell.Z).Where(f => source.IsFileLoaded(f) && (SceneSource.LayerOf(f) is not { } part || source.OverrideOf(part) == 0)).ToArray();
+            if (loaded.Length == 0 || loaded.Any(Unsaved.Contains)) continue;
             if (held == null)
             {
                 held = new(StringComparer.OrdinalIgnoreCase);
                 foreach (int id in Picked()) if (TopOf(id) is not 0 and var top && home.TryGetValue(top, out string its)) held.Add(its);
             }
-            if (held.Contains(file)) continue;
-            var tops = Files()[file];
-            foreach (int id in tops) home.Remove(id);
-            source.Unload(cell.X, cell.Z, tops);
-            Forget(file);
+            if (loaded.Any(held.Contains)) continue;
+            foreach (string file in loaded)
+            {
+                var tops = Files().GetValueOrDefault(file) ?? [];
+                foreach (int id in tops) home.Remove(id);
+                source.Unload(file, tops);
+                Forget(file);
+            }
             grouped = -1;
             Looks();
             return;
@@ -171,13 +179,17 @@ public sealed partial class SceneDocument
         return id;
     }
 
-    /// <summary>The layers there are, loaded with the scene.</summary>
-    public IEnumerable<string> Layers => Files().Keys.Select(SceneSource.LayerOf).Where(l => l != null);
-    /// <summary>The layer an entity is in, or null.</summary>
+    /// <summary>The layers there are: those in one file, loaded with the scene, and those a tool cut into cells, which come with the cells.</summary>
+    public IEnumerable<string> Layers => Files().Keys.Select(SceneSource.LayerOf).Where(l => l != null && !l.Contains('/')).Concat(source.LayersInCells);
+    /// <summary>The layer is cut into cells: what is said of changes to it is for each of its parts by itself.</summary>
+    public bool IsInCells(string layer) => source.LayersInCells.Contains(layer);
+    /// <summary>The parts of such a layer that the scene keeps changes to.</summary>
+    public IEnumerable<string> PartsOverridden(string layer) => source.PartsOverridden(layer);
+    /// <summary>The layer an entity is in, or its part of one cut into cells (name/x_z), or null.</summary>
     public string LayerOf(int id) => TopOf(id) is not 0 and var top && (NodeOf(top).Layer ?? home.GetValueOrDefault(top)) is { } file ? SceneSource.LayerOf(file) : null;
 
-    public bool IsHidden(string layer) => looks.Hidden.Contains(layer);
-    public bool IsLocked(string layer) => looks.Locked.Contains(layer);
+    public bool IsHidden(string layer) => looks.Hidden.Contains(SceneSource.WholeLayer(layer));
+    public bool IsLocked(string layer) => looks.Locked.Contains(SceneSource.WholeLayer(layer));
     public void Hide(string layer, bool on) => Mark(looks.Hidden, layer, on);
     public void Lock(string layer, bool on) => Mark(looks.Locked, layer, on);
 
@@ -187,7 +199,7 @@ public sealed partial class SceneDocument
         KeepLooks();
         Looks();
         // (what is hidden or locked is not left in the hand)
-        if (on) Select(Selection.Where(p => Find(p) is not 0 and var id && !string.Equals(LayerOf(id), layer, StringComparison.OrdinalIgnoreCase)).ToArray());
+        if (on) Select(Selection.Where(p => Find(p) is not 0 and var id && !string.Equals(SceneSource.WholeLayer(LayerOf(id)), layer, StringComparison.OrdinalIgnoreCase)).ToArray());
     }
 
     public override string Locked(int id) => LayerOf(id) is not { } layer ? null

@@ -17,7 +17,7 @@ public sealed class SceneCell
     internal SceneCell(CellKey key) => Key = key;
     public readonly CellKey Key;
     internal CellContents Now;
-    internal CollisionNode Body;
+    internal readonly List<CollisionNode> Bodies = new();
     internal bool InWorld, Released;
     /// <summary>What is in its file, as of what was read last (a hash).</summary>
     internal string Hash;
@@ -25,20 +25,42 @@ public sealed class SceneCell
 
     /// <summary>What is in it to look at: drawn by <c>SceneryGatherSystem</c>.</summary>
     public ReadOnlySpan<SceneryItem> Scenery => Now.Cell.Scenery;
+    /// <summary>A far cell's (<see cref="CellKey.Level"/> above 0): whose the pieces of its scenery are, in their order. Empty for the nearest cells.</summary>
+    public ReadOnlySpan<SceneryHome> Homes => Now.Cell.Homes;
+    /// <summary>The tiles of the ground it lies on.</summary>
+    public ReadOnlySpan<(int X, int Z)> Tiles => Now.Cell.Tiles;
+    /// <summary>A far cell's own ground, coarser than what one stands on.</summary>
+    public ReadOnlySpan<TerrainTile> FarTiles => Now.Cell.Ground;
     /// <summary>Another number after it was replaced by another bake's (<see cref="SceneCells.Watch"/>).</summary>
     public int Revision { get; internal set; }
     /// <summary>The topmost entities it spawned, also those the game has deleted since.</summary>
     public IReadOnlyList<Entity> Spawned => Roots;
+    /// <summary>The bytes the game's bake put into the cell under a name (<see cref="SceneBlocks"/>); empty: there are none.</summary>
+    public ReadOnlyMemory<byte> Block(string name) => Now.Cell.Blocks.GetValueOrDefault(name);
 }
 
 /// <summary>A cell's file read and made ready, on a worker.</summary>
 sealed class CellContents(BakedCell cell) : IDisposable
 {
     public readonly BakedCell Cell = cell;
-    public PreparedShape Shape;
+    /// <summary>What there is to collide with, the meshes it is put together from in <see cref="Parts"/>. Taken by the bodies when it comes into the world.</summary>
+    public readonly List<PreparedShape> Shapes = new();
+    /// <summary>The shapes it has, held so that the next cell finds them made.</summary>
+    public ShapeSlot[] Parts = [];
     public readonly List<PrefabLibrary.Reading> Prefabs = new();
     public TileSlot[] Tiles = [];
-    public void Dispose() => Shape?.Dispose();
+    public void Dispose() { foreach (var shape in Shapes) shape.Dispose(); Shapes.Clear(); }
+}
+
+/// <summary>A mesh's shape, made once for all the cells that have it.</summary>
+sealed class ShapeSlot(string name)
+{
+    public readonly string Name = name;
+    public readonly object Gate = new();
+    /// <summary>Null when made: the mesh has nothing to collide with.</summary>
+    public PreparedShape Shape;
+    public bool Made;
+    public int Held;
 }
 
 /// <summary>A terrain tile, read once for all the cells that lie on it.</summary>
@@ -47,6 +69,9 @@ sealed class TileSlot(int x, int z)
     public readonly int X = x, Z = z;
     public readonly object Gate = new();
     public TerrainTile Tile;
+    /// <summary>The tile's collision, made with it on the worker, until the ground's bodies take it.</summary>
+    public PreparedShape Ground;
+    public bool GroundMade;
     public string Hash;
     /// <summary>The cells that are loaded and lie on it, and those of them that are in the world.</summary>
     public int Held, Shown;
@@ -64,7 +89,8 @@ sealed class TileSlot(int x, int z)
 /// streamer.Dispose(); cells.Dispose();    // in this order
 /// </code>
 /// It puts itself into the world's <see cref="SceneSet"/>, for the system that draws its scenery, and a <see cref="Terrain"/> when the
-/// scene has one and the world has none. A world may have several scenes, each with such a pair; the first is the world's
+/// scene has one and the world has none. Where the bake made far cells too (<see cref="SceneFar"/>) the same streamer brings them: their scenery
+/// is drawn while no nearer cell is there for it, and their ground is in <see cref="FarGrounds"/>. A world may have several scenes, each with such a pair; the first is the world's
 /// <see cref="SceneCells"/> service too. Everything but <see cref="Load"/> is for the thread that ticks the world.
 /// </summary>
 public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
@@ -78,15 +104,21 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     readonly SceneSet set;
     readonly int number;
     readonly List<SceneCell> active = new();
+    readonly HashSet<CellKey> shown = new();
     readonly List<Entity> root = new();
 
     // Shared with the workers.
     readonly object gate = new();
     readonly HashSet<SceneCell> held = new();
     readonly Dictionary<(int X, int Z), TileSlot> tiles = new();
+    readonly Dictionary<string, ShapeSlot> shapes = new(StringComparer.Ordinal);
     readonly HashSet<string> prepared = new(StringComparer.Ordinal);
     volatile BakedScene scene;
-    volatile TerrainFiles terrainFiles;
+    readonly TerrainSettings terrainSettings;
+    readonly Terrain[] farGrounds = [];
+    readonly TerrainSettings[] farSettings = [];
+    /// <summary>How many far cells in the world have a tile of a far ground: those on their borders have the same ones.</summary>
+    readonly Dictionary<(int Level, int X, int Z), int> farTiles = new();
 
     /// <param name="folder">Where the bake wrote it.</param>
     /// <param name="prefabs">The game's prefabs, with the same choice of copied components the bake was told.</param>
@@ -102,10 +134,14 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
         set.CheckGround(scene);
         if (scene.Ground != null)
         {
-            terrainFiles = new TerrainFiles(Path.Combine(folder, BakedScene.Terrain));
-            if (!world.TryService(out Terrain there)) world.SetService(there = new Terrain(terrainFiles.Settings));
+            string path = Path.Combine(folder, BakedScene.Terrain, TerrainFiles.SettingsFile);
+            try { terrainSettings = TerrainSettings.Parse(File.ReadAllText(path)); }
+            catch (InvalidDataException e) { throw new InvalidDataException($"{path}: {e.Message}", e); }
+            if (!world.TryService(out Terrain there)) world.SetService(there = new Terrain(terrainSettings));
             Terrain = there;
             if (collision != null) ground = set.Ground(collision, there, layer);
+            farSettings = scene.FarGrounds(terrainSettings);
+            farGrounds = Array.ConvertAll(farSettings, s => new Terrain(s));
         }
         if (!world.TryService(out SceneCells _)) world.SetService(this);
         set.Add(this);
@@ -119,44 +155,66 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     public float CellSize => scene.CellSize;
     /// <summary>The ground the tiles go to, or null: the scene has none.</summary>
     public Terrain Terrain { get; }
+    /// <summary>The bytes the game's bake put into the scene as a whole under a name (<see cref="SceneBlocks"/>); empty: there are none.</summary>
+    public ReadOnlyMemory<byte> Block(string name) => blocks?.GetValueOrDefault(name);
+    SortedDictionary<string, byte[]> blocks;
     /// <summary>The entity the scene's root became, or a dead one: it has nothing for the game.</summary>
     public Entity Root => root.Count > 0 ? root[0] : default;
     /// <summary>The cells that are in the world, in the order they came.</summary>
     public IReadOnlyList<SceneCell> Active => active;
+    /// <summary>
+    /// The coarser grounds of the far cells that are in the world, the nearer level first. Where <see cref="Terrain"/> has a tile, or a nearer one
+    /// of these, it is not to be drawn: <c>TerrainRenderer.Under</c> is for that. Nothing asks them for heights.
+    /// </summary>
+    public IReadOnlyList<Terrain> FarGrounds => farGrounds;
+
+    /// <summary>A nearer cell than one of this level, over the nearest one given, is in the world: what is there is not drawn from the far cell.</summary>
+    public bool HasNearer(int level, int homeX, int homeZ)
+    {
+        int factor = scene.FarFactor;
+        for (int i = 0; i < level; i++)
+        {
+            if (shown.Contains(new(homeX, homeZ, i))) return true;
+            homeX = (int)Navigation.NavMath.FloorDiv(homeX, factor); homeZ = (int)Navigation.NavMath.FloorDiv(homeZ, factor);
+        }
+        return false;
+    }
     /// <summary>Another number after each cell that came, went or was replaced.</summary>
     public int Revision { get; private set; }
     void Changed() { Revision++; set.Revision++; }
 
     /// <summary>Settings for a streamer over this scene. A scene of one cell is always near enough.</summary>
     /// <param name="budget">What <see cref="Activate"/> may spend in one update, about the entities spawned.</param>
-    public StreamingSettings Streaming(float load, float unload, int budget = 200)
+    /// <param name="far">How near each far level comes; null: each as many times farther as its cells are wider. Levels after the last one given are not loaded.</param>
+    public StreamingSettings Streaming(float load, float unload, int budget = 200, (float Load, float Unload)[] far = null)
     {
         const float whole = 1 << 20;
-        return CellSize > 0 ? new() { Levels = [new(CellSize, load, unload)], ActivationBudget = budget }
+        var list = scene;
+        var levels = new StreamingLevel[CellSize > 0 ? 1 + Math.Min(list.Far.Count, far?.Length ?? int.MaxValue) : 1];
+        for (int i = 0; i < levels.Length; i++) levels[i] = new(list.SizeOf(i), i == 0 ? load : far?[i - 1].Load ?? load * list.Wide(i), i == 0 ? unload : far?[i - 1].Unload ?? unload * list.Wide(i));
+        return CellSize > 0 ? new() { Levels = levels, Origin = new(list.OriginX, list.OriginZ), ActivationBudget = budget }
             : new() { Levels = [new(whole, load, unload)], Origin = new(-whole / 2, -whole / 2), ActivationBudget = budget };
     }
 
     // ---------------------------------------------------------------- reading, on the workers
-    static string NameOf(CellKey key) => BakedScene.Key(key.X, key.Z);
-
-    public bool Exists(CellKey key) => key.Level == 0 && scene.CellFiles.ContainsKey(NameOf(key));
+    public bool Exists(CellKey key) => scene.HashFor(key) != null;
 
     public SceneCell Load(CellKey key, CancellationToken cancel)
     {
         var cell = new SceneCell(key);
-        cell.Now = ReadContents(BakedScene.Cells + "/" + NameOf(key) + BakedScene.CellEnding, out cell.Hash);
+        cell.Now = ReadContents(BakedScene.FileOf(key), out cell.Hash, key.Level);
         lock (gate) held.Add(cell);
         return cell;
     }
 
     CellContents ReadContents(string file) => ReadContents(file, out _);
 
-    CellContents ReadContents(string file, out string hash)
+    CellContents ReadContents(string file, out string hash, int level = 0)
     {
         string path = Path.Combine(folder, file.Replace('/', Path.DirectorySeparatorChar));
         var bytes = BakedScene.ReadAll(path);
         hash = BakedScene.HashOf(bytes);
-        return Ready(BakedCell.Parse(bytes, path));
+        return Ready(BakedCell.Parse(bytes, path, level > 0 && farSettings.Length > 0 ? farSettings[level - 1] : null));
     }
 
     /// <summary>All of a cell's slow work: its prefabs read, its collision built, its tiles loaded.</summary>
@@ -173,11 +231,74 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
                 try { contents.Prefabs.Add(prefabs.Read(spawn.Prefab, spawn.Made ? PrefabFile.Parse(cell.Prefabs[spawn.Prefab]) : null, known)); }
                 catch { lock (gate) prepared.Remove(spawn.Prefab); throw; }
             }
-            if (collision != null && cell.Indices.Length > 0) contents.Shape = PreparedShape.Mesh(cell.Positions, cell.Indices);
-            contents.Tiles = Array.ConvertAll(cell.Tiles, Hold);
+            if (collision != null) Solidify(contents);
+            // (one by one: those that are held are let go again when the next cannot be read)
+            contents.Tiles = new TileSlot[cell.Tiles.Length];
+            for (int i = 0; i < cell.Tiles.Length; i++) contents.Tiles[i] = Hold(cell.Tiles[i]);
             return contents;
         }
         catch { LetGo(contents); throw; }
+    }
+
+    /// <summary>Puts a cell's collision together from its meshes' shapes.</summary>
+    void Solidify(CellContents contents)
+    {
+        var cell = contents.Cell;
+        contents.Parts = new ShapeSlot[cell.Shapes.Length];
+        for (int i = 0; i < cell.Shapes.Length; i++) contents.Parts[i] = Hold(cell.Shapes[i]);
+        var places = new List<ShapePlace>();
+        for (int i = 0; i < cell.Scenery.Length; i++)
+        {
+            if (cell.ShapeOf[i] < 0 || contents.Parts[cell.ShapeOf[i]].Shape is not { } shape) continue;
+            ref readonly var at = ref cell.Scenery[i].At;
+            places.Add(new() { Shape = shape, Position = at.Position - cell.Corner, Rotation = at.Rotation, Scale = at.Scale });
+            if (places.Count == PreparedShape.MostPlaced) Make();
+        }
+        if (places.Count > 0) Make();
+
+        void Make()
+        {
+            contents.Shapes.Add(PreparedShape.Placed(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(places)));
+            places.Clear();
+        }
+    }
+
+    ShapeSlot Hold(string name)
+    {
+        ShapeSlot slot;
+        lock (gate)
+        {
+            if (!shapes.TryGetValue(name, out slot)) shapes[name] = slot = new ShapeSlot(name);
+            slot.Held++;
+        }
+        try
+        {
+            lock (slot.Gate)
+                if (!slot.Made)
+                {
+                    string path = Path.Combine(folder, BakedScene.Shapes, name + BakedShape.Ending);
+                    slot.Shape = BakedShape.Load(BakedScene.ReadAll(path), path);
+                    slot.Made = true;
+                }
+            return slot;
+        }
+        catch { LetGo(slot); throw; }
+    }
+
+    void LetGo(ShapeSlot slot)
+    {
+        if (slot == null) return;
+        // (made anew by whoever asks next: none has it any more)
+        lock (gate) { if (--slot.Held > 0) return; shapes.Remove(slot.Name); }
+        slot.Shape?.Dispose();
+    }
+
+    TerrainTile ReadTile(int x, int z, out string hash)
+    {
+        string path = Path.Combine(folder, BakedScene.Terrain, BakedScene.Key(x, z) + BakedTile.Ending);
+        var bytes = BakedScene.ReadAll(path);
+        hash = BakedScene.HashOf(bytes);
+        return BakedTile.Parse(terrainSettings, x, z, bytes, path);
     }
 
     TileSlot Hold((int X, int Z) at)
@@ -193,20 +314,28 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
             lock (slot.Gate)
                 if (slot.Tile == null)
                 {
-                    slot.Hash = scene.Tiles.GetValueOrDefault(BakedScene.Key(at.X, at.Z));
-                    slot.Tile = terrainFiles.Load(at.X, at.Z);
+                    var tile = ReadTile(at.X, at.Z, out slot.Hash);
+                    if (collision != null) { slot.Ground = GroundDetail.Shape(terrainSettings, tile); slot.GroundMade = true; }
+                    slot.Tile = tile;
                 }
             return slot;
         }
         catch { LetGo(slot); throw; }
     }
 
-    void LetGo(TileSlot slot) { lock (gate) if (--slot.Held == 0) tiles.Remove((slot.X, slot.Z)); }
+    void LetGo(TileSlot slot)
+    {
+        if (slot == null) return;
+        lock (gate) { if (--slot.Held > 0) return; tiles.Remove((slot.X, slot.Z)); }
+        slot.Ground?.Dispose();
+        slot.Ground = null;
+    }
 
     void LetGo(CellContents contents)
     {
         foreach (var slot in contents.Tiles) LetGo(slot);
         contents.Dispose();
+        foreach (var part in contents.Parts) LetGo(part);
         // (what was read and never taken up is read again by the next that needs it)
         lock (gate) foreach (var read in contents.Prefabs) prepared.Remove(read.Key);
     }
@@ -216,6 +345,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     {
         Put(cell);
         active.Add(cell);
+        shown.Add(key);
         Changed();
         return 1 + cell.Roots.Count + cell.Now.Tiles.Length;
     }
@@ -224,6 +354,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     {
         Take(cell);
         active.Remove(cell);
+        shown.Remove(key);
         Changed();
         Release(cell);
     }
@@ -239,18 +370,25 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     void Put(SceneCell cell)
     {
         var baked = cell.Now.Cell;
-        if (cell.Now.Shape is { } shape)
+        foreach (var shape in cell.Now.Shapes)
         {
-            cell.Body = collision.CreateNode("scene");
-            cell.Body.layer = layer;
-            cell.Body.position = new(baked.Corner.X, baked.Corner.Y, baked.Corner.Z);
-            cell.Body.Add(shape);
-            // (the body has it now)
-            shape.Dispose();
-            cell.Now.Shape = null;
+            var body = collision.CreateNode("scene");
+            body.layer = layer;
+            body.position = new(baked.Corner.X, baked.Corner.Y, baked.Corner.Z);
+            body.Add(shape);
+            cell.Bodies.Add(body);
         }
+        // (the bodies have them now)
+        cell.Now.Dispose();
         foreach (var slot in cell.Now.Tiles) if (slot.Shown++ == 0) Show(slot);
         ground?.Update();
+        foreach (var tile in baked.Ground)
+        {
+            var key = (cell.Key.Level, tile.X, tile.Z);
+            farTiles[key] = farTiles.GetValueOrDefault(key) + 1;
+            // (there already from the cell beside it: the same, but when this one was baked anew)
+            if (farTiles[key] == 1 || cell.Revision > 0) Add(farGrounds[cell.Key.Level - 1], tile);
+        }
         Spawn(cell.Now, cell.Roots);
         cell.InWorld = true;
     }
@@ -259,15 +397,32 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     {
         cell.InWorld = false;
         Delete(cell.Roots);
-        cell.Body?.Dispose();
-        cell.Body = null;
+        foreach (var body in cell.Bodies) body.Dispose();
+        cell.Bodies.Clear();
         foreach (var slot in cell.Now.Tiles) if (--slot.Shown == 0) Terrain.Remove(slot.X, slot.Z);
         ground?.Update();
+        foreach (var tile in cell.Now.Cell.Ground)
+        {
+            var key = (cell.Key.Level, tile.X, tile.Z);
+            if (--farTiles[key] > 0) continue;
+            farTiles.Remove(key);
+            farGrounds[cell.Key.Level - 1].Remove(tile.X, tile.Z);
+        }
     }
 
     void Show(TileSlot slot)
     {
-        try { Terrain.Add(slot.Tile); }
+        if (slot.GroundMade)
+        {
+            ground?.Offer(slot.Tile, slot.Ground);
+            slot.Ground = null; slot.GroundMade = false;
+        }
+        Add(Terrain, slot.Tile);
+    }
+
+    void Add(Terrain to, TerrainTile tile)
+    {
+        try { to.Add(tile); }
         // (caught between two bakes: it does not fit its neighbours until they are read anew)
         catch (InvalidDataException e) when (watching != null) { Trace.TraceWarning($"{Scene}: {e.Message}"); }
     }
@@ -301,6 +456,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     void SpawnRoot(CellContents contents)
     {
         Spawn(contents, root);
+        blocks = contents.Cell.Blocks;
         LetGo(contents);
     }
 
@@ -339,7 +495,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
             foreach (var (slot, _) in change.Tiles) if (slot.Shown > 0) Terrain.Remove(slot.X, slot.Z);
             foreach (var (slot, tile) in change.Tiles)
             {
-                lock (slot.Gate) slot.Tile = tile;
+                lock (slot.Gate) { slot.Tile = tile; slot.Ground?.Dispose(); slot.Ground = null; slot.GroundMade = false; }
                 if (slot.Shown > 0) Show(slot);
             }
             if (change.Tiles.Count > 0) ground?.Update();
@@ -356,7 +512,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
                 Changed();
                 replaced++;
             }
-            if (change.NoRoot || change.Root != null) Delete(root);
+            if (change.NoRoot || change.Root != null) { Delete(root); blocks = null; }
             if (change.Root != null) SpawnRoot(change.Root);
         }
         return replaced;
@@ -377,8 +533,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
                     if (!toldGround) Trace.TraceWarning($"{Scene}: the terrain's settings changed: the game has to be started again for them");
                     toldGround = true;
                 }
-                else if (now.Ground != null) terrainFiles = new TerrainFiles(Path.Combine(folder, BakedScene.Terrain));
-                if (now.CellSize != scene.CellSize) { Trace.TraceWarning($"{Scene}: the cell size changed: the game has to be started again"); seen = stamp; return; }
+                if (now.CellSize != scene.CellSize || now.FarFactor != scene.FarFactor || now.Far.Count != scene.Far.Count) { Trace.TraceWarning($"{Scene}: the cell size changed: the game has to be started again"); seen = stamp; return; }
                 scene = now;
                 seen = stamp;
             }
@@ -393,16 +548,15 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
                         lock (slot.Gate)
                             if (slot.Tile != null && list.Tiles.TryGetValue(BakedScene.Key(slot.X, slot.Z), out string hash) && hash != slot.Hash)
                             {
-                                change.Tiles.Add((slot, terrainFiles.Load(slot.X, slot.Z)));
-                                slot.Hash = hash;
+                                change.Tiles.Add((slot, ReadTile(slot.X, slot.Z, out slot.Hash)));
                             }
                 foreach (var cell in cells)
                 {
-                    string name = NameOf(cell.Key), hash = list.CellFiles.GetValueOrDefault(name);
+                    string hash = list.HashFor(cell.Key);
                     if (hash == cell.Hash) continue;
                     if (hash == null) { change.Cells.Add((cell, new CellContents(new BakedCell()))); cell.Hash = null; continue; }
                     // (a bake at work may have written the cell and not yet the list: what counts is what is in the file)
-                    var contents = ReadContents(BakedScene.Cells + "/" + name + BakedScene.CellEnding, out string its);
+                    var contents = ReadContents(BakedScene.FileOf(cell.Key), out string its, cell.Key.Level);
                     if (its == cell.Hash) { LetGo(contents); continue; }
                     cell.Hash = its;
                     change.Cells.Add((cell, contents));

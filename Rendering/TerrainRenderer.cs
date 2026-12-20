@@ -26,11 +26,31 @@ public sealed class TerrainRenderer : IDisposable
         public VisibilityItem[] Items;
         public VisibilityGrid Patches;
         public bool[] Stale;
+        /// <summary>How its cells were cut and the numbers of its finer blocks when last drawn.</summary>
+        public byte[] Cells;
+        public int[] Finer;
+        /// <summary>For a patch that is not like the others, what it is drawn with.</summary>
+        public Own[] Owns;
         /// <summary>The places in the settings' list of the tile's four materials, -1 for none.</summary>
         public readonly int[] Materials = [-1, -1, -1, -1];
         public Texture2D Overlay;
         public int OverlayRevision = -1;
-        public void Dispose() { Points?.Dispose(); Overlay?.Dispose(); }
+        /// <summary>One of those it lies under has this tile: it is not drawn.</summary>
+        public bool Covered;
+        public void Dispose() { Points?.Dispose(); Overlay?.Dispose(); foreach (var own in Owns) own?.Dispose(); }
+    }
+
+    /// <summary>A patch with turned or hidden cells or finer blocks.</summary>
+    sealed class Own : IDisposable
+    {
+        /// <summary>Its triangles at the finest level, null for the common ones; with something hidden, those of all other levels.</summary>
+        public IndexBuffer Near, Far;
+        public int NearTriangles, FarTriangles;
+        public VertexBuffer FinePoints;
+        public IndexBuffer FineIndices;
+        /// <summary>The finer blocks: where their points and indices begin, and how many there are.</summary>
+        public (int Point, int Points, int Index, int Triangles)[] Blocks = [];
+        public void Dispose() { Near?.Dispose(); Far?.Dispose(); FinePoints?.Dispose(); FineIndices?.Dispose(); }
     }
 
     readonly GraphicsDevice gpu;
@@ -49,6 +69,9 @@ public sealed class TerrainRenderer : IDisposable
     /// <summary>What changed since the last update, in samples of the world's grid: first and last.</summary>
     readonly List<(int X0, int Z0, int X1, int Z1)> touched = new();
     readonly TerrainPoint[] points;
+    readonly List<TerrainPoint> finePoints = new();
+    readonly List<int> fineIndices = new();
+    readonly List<(int Point, int Points, int Index, int Triangles)> fineBlocks = new();
     readonly Vector4[] material = new Vector4[4];
     readonly int side, across, cellsAcross;
     int seen;
@@ -83,7 +106,7 @@ public sealed class TerrainRenderer : IDisposable
         points = new TerrainPoint[TerrainMesh.PointsOf(side)];
         for (int level = 0; level < levels.Length; level++)
         {
-            var indices = TerrainMesh.Indices(side, level);
+            var indices = TerrainMesh.Indices(side, level, terrain.Settings.Turned);
             levels[level] = new IndexBuffer(gpu, IndexElementSize.SixteenBits, indices.Length, BufferUsage.WriteOnly);
             levels[level].SetData(indices);
         }
@@ -105,6 +128,14 @@ public sealed class TerrainRenderer : IDisposable
     /// before the first <see cref="Update"/>.
     /// </summary>
     public Vector3 CoarserBelow { get; set; } = new(120, 60, 30);
+    /// <summary>
+    /// The grounds nearer by that this one lies under: where one of them has a tile this one's is not drawn. For the coarser grounds of a
+    /// baked scene (<c>SceneCells.FarGrounds</c>), each a renderer of its own in <see cref="Frame.FrameContext.MoreTerrains"/>. Null: none.
+    /// </summary>
+    public IReadOnlyList<Terrain> Under { get; set; }
+    /// <summary>How much farther down the skirt hangs round each patch, in metres. Where a coarser ground begins beside this one a few metres close the gap.
+    /// Set it before the first <see cref="Update"/>.</summary>
+    public float DeeperSkirt { get; set; }
     /// <summary>Patches drawn by the last <see cref="Draw"/>, and their triangles.</summary>
     public int DrawnPatches { get; private set; }
     public int DrawnTriangles { get; private set; }
@@ -153,7 +184,38 @@ public sealed class TerrainRenderer : IDisposable
         if (tile.Revision == revision) return;
         if (tile.Revision >= 0 && Difference<ushort>(tile.Heights, source.Heights, 1) is var (x0, z0, x1, z1)) Touch(source.X, source.Z, x0, z0, x1, z1);
         source.Heights.CopyTo(tile.Heights, 0);
+        TakeShape(tile, source);
         tile.Revision = revision;
+    }
+
+    /// <summary>The cells that are cut otherwise than before, and the finer blocks that changed.</summary>
+    void TakeShape(Tile tile, TerrainTile source)
+    {
+        var cut = source.Cells;
+        if (!cut.SequenceEqual(tile.Cells))
+        {
+            for (int i = 0; i < cellsAcross * cellsAcross; i++)
+            {
+                byte plain = Terrain.Settings.Turned ? GroundCell.Turned : (byte)0;
+                if ((tile.Cells is { Length: > 0 } was ? was[i] : plain) == (cut.IsEmpty ? plain : cut[i])) continue;
+                int x = i % cellsAcross, z = i / cellsAcross;
+                Mark(tile, x, z, x, z);
+                // (the cell's own patch: a sample on an edge is two patches')
+                tile.Stale[z / side * across + x / side] = true;
+            }
+            tile.Cells = cut.ToArray();
+        }
+        int blocks = Terrain.Settings.BlocksAcross, cells = Terrain.Settings.BlockCells;
+        if (source.Detail == null && tile.Finer == null) return;
+        tile.Finer ??= new int[blocks * blocks];
+        for (int b = 0; b < tile.Finer.Length; b++)
+        {
+            int now = Terrain.DetailRevision(source.X, source.Z, b);
+            if (now == tile.Finer[b]) continue;
+            tile.Finer[b] = now;
+            int x = b % blocks * cells, z = b / blocks * cells;
+            Touch(source.X, source.Z, x, z, x + cells, z + cells);
+        }
     }
 
     void TakeMaterials(Tile tile)
@@ -186,7 +248,7 @@ public sealed class TerrainRenderer : IDisposable
         int samples = Terrain.Settings.TileSamples * Terrain.Settings.TileSamples;
         return new Tile
         {
-            Heights = new ushort[samples], Items = new VisibilityItem[across * across], Stale = new bool[across * across],
+            Heights = new ushort[samples], Items = new VisibilityItem[across * across], Stale = new bool[across * across], Owns = new Own[across * across],
             Points = new VertexBuffer(gpu, TerrainPoint.Layout, across * across * points.Length, BufferUsage.WriteOnly),
         };
     }
@@ -226,8 +288,10 @@ public sealed class TerrainRenderer : IDisposable
         {
             if (!tile.Stale[p]) continue;
             tile.Stale[p] = false;
-            var (min, max) = TerrainMesh.Fill(Terrain, tile.Source, p % across * side, p / across * side, side, points);
+            var (min, max) = TerrainMesh.Fill(Terrain, tile.Source, p % across * side, p / across * side, side, points, out float skirt, DeeperSkirt);
             tile.Points.SetData(p * points.Length * stride, points, 0, points.Length, stride);
+            tile.Owns[p]?.Dispose();
+            tile.Owns[p] = MakeOwn(tile.Source, p % across * side, p / across * side, skirt);
             var bounds = BoundingSphere.CreateFromBoundingBox(new(min + origin, max + origin));
             if (bounds == tile.Items[p].Bounds) continue;
             tile.Items[p] = new VisibilityItem { Bounds = bounds, CoarserBelow = CoarserBelow, Traits = VisibilityTraits.Caster };
@@ -237,12 +301,47 @@ public sealed class TerrainRenderer : IDisposable
         if (moved) tile.Patches = new VisibilityGrid(tile.Items, Terrain.Settings.TileSize / 2);
     }
 
+    /// <summary>What a patch has of its own, or null when it is like the others.</summary>
+    Own MakeOwn(TerrainTile source, int firstX, int firstZ, float skirt)
+    {
+        if (source.Cells.IsEmpty && source.Detail == null) return null;
+        var near = TerrainMesh.Own(Terrain.Settings, source, firstX, firstZ, side, true, out bool hides);
+        if (near == null) return null;
+        var own = new Own { NearTriangles = near.Length / 3 };
+        own.Near = Buffer(near);
+        if (hides)
+        {
+            var far = source.Detail == null ? near : TerrainMesh.Own(Terrain.Settings, source, firstX, firstZ, side, false, out _);
+            own.FarTriangles = far.Length / 3;
+            own.Far = Buffer(far);
+        }
+        if (!TerrainMesh.Finer(Terrain, source, firstX, firstZ, side, skirt, finePoints, fineIndices, fineBlocks)) return own;
+        own.FinePoints = new VertexBuffer(gpu, TerrainPoint.Layout, finePoints.Count, BufferUsage.WriteOnly);
+        own.FinePoints.SetData(finePoints.ToArray());
+        own.FineIndices = Buffer(fineIndices.ConvertAll(i => (ushort)i).ToArray());
+        own.Blocks = fineBlocks.ToArray();
+        return own;
+
+        IndexBuffer Buffer(ushort[] indices)
+        {
+            // (one with nothing in it cannot be made: it has no triangles to draw either)
+            var buffer = new IndexBuffer(gpu, IndexElementSize.SixteenBits, Math.Max(3, indices.Length), BufferUsage.WriteOnly);
+            buffer.SetData(indices.Length == 0 ? new ushort[3] : indices);
+            return buffer;
+        }
+    }
+
     Vector3 OriginOf(Tile tile) => new(tile.Source.X * Terrain.Settings.TileSize, 0, tile.Source.Z * Terrain.Settings.TileSize);
 
     /// <summary>Finds the patches a view sees, at which level, and those that cast into it.</summary>
     public void Cull(in VisibilityView view)
     {
-        foreach (var tile in tiles.Values) tile.Patches.Cull(view);
+        foreach (var ((x, z), tile) in tiles)
+        {
+            tile.Covered = false;
+            for (int i = 0; i < (Under?.Count ?? 0) && !tile.Covered; i++) tile.Covered = Under[i].Tile(x, z) != null;
+            if (!tile.Covered) tile.Patches.Cull(view);
+        }
     }
 
     /// <summary>Draws what the last <see cref="Cull"/> saw. The light must be bound on <see cref="Material"/> first.</summary>
@@ -254,13 +353,13 @@ public sealed class TerrainRenderer : IDisposable
         foreach (int slot in MaterialSlots) gpu.SamplerStates[slot] = StaticMeshRenderer.SurfaceSampler;
         foreach (var tile in tiles.Values)
         {
-            if (tile.Patches.SeenCount == 0) continue;
+            if (tile.Covered || tile.Patches.SeenCount == 0) continue;
             Dress(tile);
             Place(tile, shader, tileOrigin);
             for (int cell = 0; cell < tile.Patches.Cells; cell++)
             {
                 var found = tile.Patches.SeenIn(cell); var at = tile.Patches.LevelsIn(cell);
-                for (int i = 0; i < found.Length; i++) { Patch(found[i], at[i]); DrawnPatches++; DrawnTriangles += levels[at[i]].IndexCount / 3; }
+                for (int i = 0; i < found.Length; i++) { DrawnTriangles += Patch(tile, found[i], at[i]); DrawnPatches++; }
             }
         }
     }
@@ -272,6 +371,7 @@ public sealed class TerrainRenderer : IDisposable
         foreach (var tile in tiles.Values)
         {
             bool placed = false;
+            if (tile.Covered) continue;
             for (int cell = 0; cell < tile.Patches.Cells; cell++)
             {
                 var found = tile.Patches.CastersIn(cell); var at = tile.Patches.CasterLevelsIn(cell);
@@ -280,7 +380,7 @@ public sealed class TerrainRenderer : IDisposable
                     if (!map.Intersects(tile.Items[found[i]].Bounds)) continue;
                     if (!placed) Place(tile, caster, casterOrigin);
                     placed = true;
-                    Patch(found[i], at[i]);
+                    Patch(tile, found[i], at[i]);
                 }
             }
         }
@@ -293,6 +393,7 @@ public sealed class TerrainRenderer : IDisposable
         foreach (var tile in tiles.Values)
         {
             bool placed = false;
+            if (tile.Covered) continue;
             for (int cell = 0; cell < tile.Patches.Cells; cell++)
             {
                 if (!atlas.Intersects(tile.Patches.CellBounds(cell))) continue;
@@ -301,7 +402,7 @@ public sealed class TerrainRenderer : IDisposable
                     if (!atlas.Intersects(tile.Items[patch].Bounds)) continue;
                     if (!placed) Place(tile, caster, casterOrigin);
                     placed = true;
-                    Patch(patch, 0);
+                    Patch(tile, patch, 0);
                 }
             }
         }
@@ -320,10 +421,29 @@ public sealed class TerrainRenderer : IDisposable
         effect.CurrentTechnique.Passes[0].Apply();
     }
 
-    void Patch(int patch, int level)
+    /// <summary>Draws a patch of the tile that is placed, and returns how many triangles.</summary>
+    int Patch(Tile tile, int patch, int level)
     {
-        gpu.Indices = levels[level];
-        gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, patch * points.Length, 0, points.Length, 0, levels[level].IndexCount / 3);
+        var own = tile.Owns[patch];
+        var indices = levels[level];
+        int triangles = indices.IndexCount / 3;
+        if (own != null && level == 0) (indices, triangles) = (own.Near, own.NearTriangles);
+        else if (own?.Far != null) (indices, triangles) = (own.Far, own.FarTriangles);
+        if (triangles > 0)
+        {
+            gpu.Indices = indices;
+            gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, patch * points.Length, 0, points.Length, 0, triangles);
+        }
+        if (own == null || level != 0 || own.Blocks.Length == 0) return triangles;
+        gpu.SetVertexBuffer(own.FinePoints);
+        gpu.Indices = own.FineIndices;
+        foreach (var block in own.Blocks)
+        {
+            gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, block.Point, 0, block.Points, block.Index, block.Triangles);
+            triangles += block.Triangles;
+        }
+        gpu.SetVertexBuffer(tile.Points);
+        return triangles;
     }
 
     /// <summary>A tile's materials and the layer over it.</summary>

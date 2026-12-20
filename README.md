@@ -147,7 +147,7 @@ Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), w
 
 ## Scenes
 
-A scene (`Runtime/Scenes`) is a prefab-shaped level in a folder, cut into files: `scene.json` (the root, its settings and what has no other place), `cells/<x>_<z>.scene.json` and `layers/<name>.scene.json`, each in the prefab file's format. `SceneSource` reads and writes them with no window; it is for tools and for a game's bake, not for the running game.
+A scene (`Runtime/Scenes`) is a prefab-shaped level in a folder, cut into files: `scene.json` (the root, its settings and what has no other place), `cells/<x>_<z>.scene.json` and `layers/<name>.scene.json` (or, for a layer a tool cut into cells, `layers/<name>/<x>_<z>.scene.json`), each in the prefab file's format. `SceneSource` reads and writes them with no window; it is for tools and for a game's bake, not for the running game.
 
 ```csharp
 var scene = SceneSource.Open("Content/Scenes/harbour", prefabs);   // a PrefabLibrary; loads scene.json only
@@ -163,13 +163,14 @@ scene.Save();                                                       // writes on
 - A file that is wrong (an id twice or not below `NextId`, a prefab that is not there, a parent in another file) fails naming the file and the entity, and leaves what is loaded as it was. Two cells that were never loaded together are not compared.
 - Components no given assembly has are kept as they are.
 - A layer's file with `"Generated": true` at its top is a tool's: `Save` refuses changes to it. `Override(layer)` makes `scene.json` nest it and keep the changes; its entities then hang under the one that nests it (`OverrideOf`), with the same stable ids. `DropOverrides` goes back, `WithLost` names those with changes to entities that are gone. See `Docs/Editor.md`, "Generated layers".
+- Such a layer may be cut into the scene's cells: `layers/<name>/<x>_<z>.scene.json` (`SceneSource.FileOfLayer(name, x, z)`), each with the `Generated`. Its parts come and go with their cell (`LayersInCells`, `FilesIn(x, z)`), and each is overridden by itself: `Override("name/3_4")`. Entities have the `SceneLayer` of the whole. Only a tool's layer can be cut so.
 - `SymmetryOf` is the editor's: it says whose mirrored image an entity is. A game has no use for it.
 - `IsScenery(id, copied)` says what is only looked at: a mesh, when neither it nor anything above it has a component the game copies. Names and what says where a thing stands do not count.
-- For tools: `Create` makes a scene in an empty folder, `Keys` finds those under one, `ReadCell` reads and resolves a cell on any thread and `Take` makes its entities on the one that owns the scene, `Texts` and `Restore` take and put back files' contents (an entity that is the same stays the same entity), `ChangedOutside` names files that changed on disk. The editor's `SCENES` is made with them (`Docs/Editor.md`, "The scenes").
+- For tools: `Create` makes a scene in an empty folder, `Keys` finds those under one, `ReadFile` reads and resolves one of its files on any thread and `Take` makes its entities on the one that owns the scene, `Texts` and `Restore` take and put back files' contents (an entity that is the same stays the same entity), `ChangedOutside` names files that changed on disk. The editor's `SCENES` is made with them (`Docs/Editor.md`, "The scenes").
 
 ### The bake and the run-time cells
 
-`SceneBake.Bake(source, folder, options)` makes a scene into what a game loads, with no device: for each run-time cell the scenery as a flat list, one mesh to collide with, what to spawn, and the terrain tiles the cell lies on. `CodexEditor.exe --bake <scene>` runs it from the command line. A game that wants something else writes its own over `SceneSource`.
+`SceneBake.Bake(source, folder, options)` makes a scene into what a game loads, with no device: for each run-time cell the scenery as a flat list, what of it things collide with, what to spawn, the terrain tiles the cell lies on, and the game's own data. `CodexEditor.exe --bake <scene>` runs it from the command line. A game that wants something else writes its own over `SceneSource`.
 
 ```csharp
 var report = SceneBake.Bake(SceneSource.Open("Content/Scenes/harbour", prefabs), "Content/Baked/Scenes/harbour",
@@ -186,9 +187,14 @@ streamer.Dispose(); cells.Dispose();    // in this order
 - A thing placed as its prefab is spawns that prefab. One with changes, or made in the scene, spawns a prefab of the scene's own, made in the library when its cell comes and kept; equal ones share it.
 - The root's own components (besides `SceneGrid` and `TerrainRef`) are an entity that is there from the start: `cells.Root`.
 - Nothing is written when something is wrong, and all of it is said, naming the entity: an id twice, a prefab or mesh that is not there, a change to an entity its prefab no longer has, a `GroundSnap` entity off the ground (`GroundSlack`), anything outside the terrain. The same scene gives the same bytes; files that are as they should be are not touched.
-- `Load` reads a cell, builds its collision shape and reads its prefabs and tiles on the streamer's threads; `Activate` adds and spawns, and costs about the entities spawned against `ActivationBudget`.
+- The size is about that of what differs: a mesh's collision is one file however often it stands (`shapes/`), a cell lists kinds of things and places, a terrain tile is its packed heights. A cell's bodies share the shapes, in memory too.
+- Data of the game's own goes along in blocks: `SceneBakeOptions.Blocks = b => b.Put(x, z, "walk", bytes)` for a cell, `b.Put("names", bytes)` for the whole scene, `b.Error(...)` to refuse it. `b.Source` is the loaded scene, `b.Ground` its terrain. `cell.Block("walk")` and `cells.Block("names")` give the bytes back, empty when there are none.
+- A bake of an older engine is not read: bake the scene again.
+- `Load` reads a cell, puts its collision together, reads its prefabs and tiles and makes the tiles' collision on the streamer's threads; `Activate` adds and spawns, and costs about the entities spawned against `ActivationBudget`.
 - A terrain tile is added to the world's `Terrain` service (made if there is none) with the first cell on it and taken out with the last.
-- The scenery is drawn by `SceneryGatherSystem`, in the stock frame after `MeshGatherSystem`: it finds the scenes in the `SceneSet` service, where each `SceneCells` puts itself. There are no coarser levels of a mesh in it yet. A game with its own renderer reads `cells.Active` and each cell's `Scenery`.
+- The scenery is drawn by `SceneryGatherSystem`, in the stock frame after `MeshGatherSystem`: it finds the scenes in the `SceneSet` service, where each `SceneCells` puts itself. A mesh has no coarser versions in it: far cells (below) leave out what is small. A game with its own renderer reads `cells.Active` and each cell's `Scenery`.
+- Far away: `Far = new() { Factor = 4, Smallest = [8, 30] }` in the options (`--far 8,30`) adds levels of cells, each 4 times as wide as those before, with the scenery of at least 8 and 30 m in radius and a ground of as many times fewer samples. `cells.Streaming(load, unload)` streams them too, as much farther as they are wider (`far:` gives other distances, `[]` none). A piece or a ground tile is drawn from a far cell only while no nearer cell has it. Nothing in them collides or is spawned, and what the game spawns is not seen from them. `Shown` lets a game choose what is in them.
+- A game that makes something of its own of the cells reads them with `SceneReader`, and a tool with its own world writes the same files with `SceneWriter`, neither with a scene or a world: cells, blocks, tiles, far cells, and an `origin` the cells are counted from.
 - `cells.Watch()` looks for another bake from then on and `cells.Update()`, once a frame between ticks, puts the changed cells and tiles in place of the old. Their entities are deleted and spawned anew, with what the game did to them. For working on a scene, not for play. A prefab changed on disk, another cell size or other terrain settings need a new start.
 
 - A world may have several baked scenes: make a `SceneCells` and a `WorldStreamer` for each, and dispose of a pair when that scene goes. `world.Service<SceneSet>()` lists them (`All`, `Find(name)`). A `StableId` is one of its own scene: `FromScene.Scene` says which (`FromScene.NumberOf(name)`). Their terrains are one ground, so they need the same settings and no tile in common; that, and the same scene twice, is refused as the scene is opened. The world's `SceneCells` service is the first one. All share the `layer` of the first for the ground.
@@ -208,14 +214,21 @@ terrain.TryHeightSteps(xMillimetres, zMillimetres, out long steps); // integers 
 byte cover = terrain.Layer("Cover").At(x, z);                       // keep the layer, it stays the same object
 ```
 
-- A height is `Base + sample * Step` metres, the sample a 16-bit integer. A cell is two triangles, cut from sample (i, j) to (i + 1, j + 1), in both queries; what draws the ground or collides with it must cut it the same way. A simulation that must be bit-exact uses the integer query.
+- A height is `Base + sample * Step` metres, the sample a 16-bit integer. A cell is two triangles, cut from sample (i, j) to (i + 1, j + 1) unless the ground says otherwise (below), in both queries; what draws the ground or collides with it must cut it the same way. A simulation that must be bit-exact uses the integer query.
 - Tile (x, z) begins at x and z times the tile's size from the world's origin and has `TileSamples` (2^n + 1) samples a side, those on an edge shared with the neighbour. `Add` refuses a tile that does not meet its loaded neighbours and names the sample. A point on the far edge of the last tile is still on the terrain.
 - `SetSample` changes a sample in every loaded tile that has it. `Revision(x, z)` is another number after each change to a tile's heights and after it is added anew: make what came from the tile again then. A layer has revisions of its own.
 - `SetSamples`, `SetMaterials`, `SetWeights` and `ClearWeights` change rectangles and whole lists. `Changes` is another number after each change of anything.
 - `TryRaycast` finds where a ray first meets the surface, without a physics world. `GroundSeat.TrySeat` is where an entity with a `GroundSnap` stands, in the editor as in a game.
 - Queries allocate nothing and may come from any thread while no tile is added, removed or changed.
 
-It collides as one static body for each tile, `CollisionNode.AddHeightField(heights, side, spacing)`, cut along the same diagonal. `TerrainBodies` keeps them:
+The surface can differ from cell to cell (`terrain.json`; painted in the editor, or written by a bake as any layer):
+
+- `"Turned": true` cuts all cells along the other diagonal; a layer with `"Shape": "Diagonals"` does so with those that are not 0. `GroundDetail.FitDiagonals` chooses them by the heights.
+- A layer with `"Shape": "Holes"` takes triangles away: bits 1 and 2 leave a cell's first and second undrawn but solid, bits 4 and 8 take them out: `TryHeight` is false there, rays and bodies fall through, `Covers` is still true. The first is the triangle with sample (i + 1, j), in a turned cell the one with (i, j). Both layers have the terrain's `Spacing` as their `Cell`.
+- `"Detail": 2`, `4` or `8` lets blocks of 8 x 8 cells be that much finer. `AddDetail(blockX, blockZ)` makes one so, `SetOffset(fineX, fineZ, steps)` lifts a fine sample from the coarse surface, `RemoveDetail` undoes it. On an edge beside ground that is not finer the offset stays 0, so there is no crack. All queries know them.
+- `CellAt` tells what a cell is (`GroundCell`).
+
+It collides as one static body for each tile: a height field (`CollisionNode.AddHeightField`) when all its cells are cut one way and none is open or finer, else a mesh (`GroundDetail.Shape`, on any thread). `TerrainBodies` keeps them:
 
 ```csharp
 var bodies = new TerrainBodies(collisionWorld, terrain, layer);
@@ -231,11 +244,11 @@ frame.Terrain = new TerrainRenderer(gpu, frame.Effect("Terrain"), terrain, conte
 StockFrame.Apply(host, quality);                                                             // TerrainPass is on while there is one
 ```
 
-It follows the terrain by itself and uploads only the patches that changed. `CoarserBelow` is how small a patch is on the screen, in pixels, when its next level is drawn. `ShowLayer` lays a layer over the ground in colours. A material without a picture is drawn in one colour. Without the stock frame: `Update`, `Cull`, `DrawCasters` in each shadow map, the light's bindings on `Material`, `Draw`; `TerrainPass` shows how.
+It follows the terrain by itself and uploads only the patches that changed. A patch with hidden or open triangles is drawn at full detail at any distance; finer blocks are drawn with the finest level. `CoarserBelow` is how small a patch is on the screen, in pixels, when its next level is drawn. `ShowLayer` lays a layer over the ground in colours. A material without a picture is drawn in one colour. Without the stock frame: `Update`, `Cull`, `DrawCasters` in each shadow map, the light's bindings on `Material`, `Draw`; `TerrainPass` shows how.
 
 `TerrainImage` gives and takes the heights of all loaded tiles as one 16-bit grey PNG.
 
-The folder: `terrain.json` (`Spacing` and each layer's `Cell` in whole millimetres, given in metres), and for each tile `h_<x>_<z>.r16` (raw, low byte first), `w_<x>_<z>.png` (RGBA weights of up to four materials, which `tiles.json` names) and `<layer>_<x>_<z>.png` (8-bit grey). A layer with `"Derived": true` is the game's bake's to write, with `TerrainFiles.SaveLayer`; `Save` leaves it alone and `SetCell` refuses it. Keys of `terrain.json` the engine does not know are kept.
+The folder: `terrain.json` (`Spacing` and each layer's `Cell` in whole millimetres, given in metres), and for each tile `h_<x>_<z>.r16` (raw, low byte first), `w_<x>_<z>.png` (RGBA weights of up to four materials, which `tiles.json` names) `<layer>_<x>_<z>.png` (8-bit grey), and `detail_<x>_<z>.fine` for a tile with finer blocks. A layer with `"Derived": true` is the game's bake's to write, with `TerrainFiles.SaveLayer`; `Save` leaves it alone and `SetCell` refuses it. Keys of `terrain.json` the engine does not know are kept.
 
 `PngImage` reads and writes 8- and 16-bit PNGs with no device. It is what the layers and the texture preparation go through.
 

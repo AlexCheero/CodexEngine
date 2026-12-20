@@ -9,13 +9,14 @@ namespace CodexEngine.Runtime.Terrains;
 
 /// <summary>
 /// A terrain's folder: terrain.json; for each tile h_x_z.r16 (its heights, 16 bits each, low byte first), w_x_z.png (the weights
-/// of its materials, which tiles.json names) and layer_x_z.png for each layer (8-bit grey). What is wrong with a file is said
-/// with its path.
+/// of its materials, which tiles.json names), layer_x_z.png for each layer (8-bit grey) and detail_x_z.fine where the ground is finer
+/// (the blocks' numbers and offsets). What is wrong with a file is said with its path.
 /// </summary>
 public sealed class TerrainFiles
 {
     public const string SettingsFile = "terrain.json", TilesFile = "tiles.json";
-    const string Heights = ".r16", Image = ".png";
+    const string Heights = ".r16", Image = ".png", Finer = ".fine";
+    const int FineSignature = 0x314E4946; // "FIN1"
     static readonly JsonSerializerOptions Format = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     readonly SortedDictionary<string, string[]> materials = new(StringComparer.Ordinal);
@@ -60,6 +61,7 @@ public sealed class TerrainFiles
         if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(tile.Heights, tile.Heights);
         tile.Weights = Grid(WeightFile(tileX, tileZ), n, 4);
         for (int i = 0; i < tile.Layers.Length; i++) tile.Layers[i] = Grid(LayerFile(i, tileX, tileZ), Settings.LayerSide(i), 1);
+        tile.Detail = LoadDetail(PathOf(DetailFile(tileX, tileZ)));
         try { Terrain.CheckSizes(Settings, tile); }
         catch (InvalidDataException e) { throw new InvalidDataException($"{Folder}: {e.Message}", e); }
         return tile;
@@ -70,6 +72,7 @@ public sealed class TerrainFiles
     {
         Terrain.CheckSizes(Settings, tile);
         Write(WeightFile(tile.X, tile.Z), tile.Weights, Settings.TileSamples, 4);
+        SaveDetail(PathOf(DetailFile(tile.X, tile.Z)), tile.Detail);
         for (int i = 0; i < Settings.Layers.Length; i++)
             if (!Settings.Layers[i].Derived) Write(LayerFile(i, tile.X, tile.Z), tile.Layers?[i], Settings.LayerSide(i), 1);
         string key = Key(tile.X, tile.Z);
@@ -107,6 +110,7 @@ public sealed class TerrainFiles
     static string Key(int x, int z) => string.Create(CultureInfo.InvariantCulture, $"{x}_{z}");
     static string HeightFile(int x, int z) => "h_" + Key(x, z) + Heights;
     static string WeightFile(int x, int z) => "w_" + Key(x, z) + Image;
+    static string DetailFile(int x, int z) => "detail_" + Key(x, z) + Finer;
     string LayerFile(int layer, int x, int z) => Settings.Layers[layer].Name + "_" + Key(x, z) + Image;
     string PathOf(string file) => Path.Combine(Folder, file);
 
@@ -116,6 +120,46 @@ public sealed class TerrainFiles
         return numbers.Length == 2 && int.TryParse(numbers[0], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int x)
             && int.TryParse(numbers[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int z) && HeightFile(x, z) == file
             ? (x, z) : throw new InvalidDataException($"{PathOf(file)}: a tile's heights are called h_<x>_<z>{Heights}");
+    }
+
+    // The split, how many blocks, then for each its number in the tile and its offsets: 16-bit numbers, low byte first, but for the first three.
+    short[][] LoadDetail(string path)
+    {
+        if (!File.Exists(path)) return null;
+        using var r = new BinaryReader(new MemoryStream(File.ReadAllBytes(path)));
+        try
+        {
+            if (r.ReadInt32() != FineSignature) throw new InvalidDataException("it is no file of finer ground");
+            int split = r.ReadInt32(), count = r.ReadInt32(), samples = Settings.BlockSamples * Settings.BlockSamples;
+            if (split != Settings.Detail) throw new InvalidDataException($"its cells are split {split} times, {SettingsFile} says {Settings.Detail}");
+            var blocks = new short[Settings.BlocksAcross * Settings.BlocksAcross][];
+            for (; count > 0; count--)
+            {
+                int block = r.ReadUInt16();
+                if (block >= blocks.Length) throw new InvalidDataException($"it has a block {block}, of {blocks.Length}");
+                var offsets = blocks[block] = new short[samples];
+                for (int i = 0; i < samples; i++) offsets[i] = r.ReadInt16();
+            }
+            return blocks;
+        }
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException) { throw new InvalidDataException($"{path}: {e.Message}", e); }
+    }
+
+    void SaveDetail(string path, short[][] blocks)
+    {
+        int count = blocks?.Count(b => b != null) ?? 0;
+        if (count == 0) { File.Delete(path); return; }
+        var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        w.Write(FineSignature); w.Write(Settings.Detail); w.Write(count);
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            if (blocks[i] == null) continue;
+            w.Write((ushort)i);
+            foreach (short offset in blocks[i]) w.Write(offset);
+        }
+        w.Flush();
+        Replace(path, stream.ToArray());
     }
 
     /// <summary>An image's bytes, or null without a file.</summary>

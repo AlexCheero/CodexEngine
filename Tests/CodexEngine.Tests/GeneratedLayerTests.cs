@@ -227,4 +227,78 @@ static class GeneratedLayerTests
         report = SceneBake.Bake(SceneSource.Open(city.Place.Scene, city.Place.Project.Prefabs), to, new() { Content = city.Place.Project.Content, Copied = Copied });
         Check.That(report.Errors.Count == 2 && report.Errors.Exists(e => e.Contains("entity 303 (props)") && e.Contains("changes 1001")), string.Join("\n", report.Errors));
     }
+
+    /// <summary>The tool cuts its layer into the scene's cells: a lamp in each of 0_0, 3_0 and 12_0, where the scene has no cell of its own.</summary>
+    static void Cut(City city, bool generated = true)
+    {
+        if (File.Exists(city.Layer)) File.Delete(city.Layer);
+        foreach (var (id, x) in new[] { (2000, 0), (2001, 3), (2002, 12) })
+            PrefabFile.SaveText(Path.Combine(city.Place.Scene, SceneSource.FileOfLayer("props", x, 0)), "{\"Version\": 1, " + (generated ? "\"Generated\": true, " : "")
+                + "\"Nodes\": [{\"Id\": " + id + ", \"Parent\": \"1\", \"Prefab\": \"lamp\", \"Components\": {\"LocalTransform\": {\"Position\": [" + (x * 10 + 5) + ", 0, 5]}}}]}");
+    }
+
+    [Test]
+    public static void ALayerCutIntoCellsComesWithThem()
+    {
+        using var city = new City();
+        Cut(city);
+        var before = city.Place.Texts();
+        var d = city.Place.Open(reach: 5);
+        Check.That(d.Layers.Order().SequenceEqual(["props", "signs"]) && d.IsGenerated("props") && d.IsInCells("props") && d.AllCells.Count == 101 && d.Find("2000") == 0, "known, and not loaded");
+        SceneCellsTests.Look(d, 0, 0);
+        int lamp = d.Find("2000");
+        Check.That(lamp != 0 && d.Find("2001") == 0 && d.IsLoaded(0, 0) && d.LayerOf(lamp) == "props/0_0" && !d.Dirty, "it comes with its cell: " + d.LayerOf(lamp));
+        Check.That(d.Locked(lamp).Contains("OVERRIDE HERE") && Refused(() => d.MoveToLayer("props")) is var said, "and is only looked at");
+        d.Hide("props", true);
+        Check.That(!d.Shown().Contains(lamp) && d.IsHidden("props/0_0"), "hidden by the layer's name");
+        d.Hide("props", false);
+        SceneCellsTests.Look(d, 12, 0);
+        Check.That(d.Find("2000") == 0 && d.Find("2002") != 0 && d.IsLoaded(12, 0), "a cell with nothing else in it, and the first went");
+
+        // A change to one is kept in the scene, and its cell's part stays loaded with it.
+        SceneCellsTests.Look(d, 0, 0);
+        d.Selected = "2000";
+        d.Override(d.LayerOf(d.Find("2000")));
+        Check.That(d.Selected.EndsWith("/2000") && d.PartsOverridden("props").SequenceEqual(["props/0_0"]), "nested: " + d.Selected);
+        string path = d.Selected;
+        Move(d, path, new(6, 0, 5));
+        Check.That(d.Save(false).Done, "saved");
+        d.Select([]);
+        SceneCellsTests.Look(d, 12, 0);
+        Check.That(d.Find(path) != 0 && !d.Dirty && !d.IsLoaded(0, 0), "the change is scene.json's, the cell went");
+        SceneCellsTests.Look(d, 0, 0);
+        Check.That(d.IsLoaded(0, 0), "and comes again");
+        d.StopStreaming();
+        var after = city.Place.Texts();
+        Check.That(after.Count == before.Count && before.All(t => t.Key == "scene.json" || after[t.Key] == t.Value), "only scene.json is written");
+        var again = city.Source();
+        Check.That(again.World.Get<WorldTransform>(again.Find(2000)).Position == new N.Vector3(6, 0, 5) && again.StableIdOf(again.Find(2000)) == 2000 && again.Find(2001) != 0 && again.Find(2002) != 0 && again.Save().Count == 0, "read back, whole");
+        d = city.Open();
+        Check.That(!d.Dirty && d.Find(path) != 0 && d.Find("2001") != 0, "opened again");
+        d.DropOverrides("props/0_0"); d.Settle();
+        Check.That(d.World.Get<WorldTransform>(d.Find("2000")).Position.X == 5 && !d.PartsOverridden("props").Any(), "as the tool wrote it");
+        Check.That(d.Find("lamp", null).Result.Count == 3, "found in every cell");
+
+        // Moved through SceneSource it is refused, wherever it went.
+        var source = city.Source();
+        source.World.Get<LocalTransform>(source.Find(2001)).Position = new(55, 0, 5);
+        string told = "";
+        try { source.Save(); } catch (InvalidDataException e) { told = e.Message; }
+        Check.That(told.Contains("props/3_0 is generated"), told);
+    }
+
+    [Test]
+    public static void OnlyAToolsLayerIsCutIntoCells()
+    {
+        using var city = new City();
+        string Fails(Action act) { try { act(); } catch (InvalidDataException e) { return e.Message; } return "no"; }
+        Cut(city, generated: false);
+        Check.That(Fails(() => city.Source()) is var said && said.Contains("only a generated layer"), said);
+        Cut(city);
+        city.Generate(1000);
+        Check.That(Fails(() => city.Source()) is var both && both.Contains("in cells too"), both);
+        File.Delete(city.Layer);
+        File.WriteAllText(Path.Combine(city.Place.Scene, "layers", "props", "all.scene.json"), "{}");
+        Check.That(Fails(() => city.Source()) is var name && name.Contains("<x>_<z>"), name);
+    }
 }

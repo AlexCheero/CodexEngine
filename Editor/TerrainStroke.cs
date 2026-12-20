@@ -3,7 +3,7 @@ using CodexEngine.Runtime.Terrains;
 
 namespace CodexEngine.Editor;
 
-public enum BrushKind { Raise, Lower, Smooth, Flatten, Height, Noise, Stamp, Plateau, Ramp, Cliff, Material, Layer }
+public enum BrushKind { Raise, Lower, Smooth, Flatten, Height, Noise, Stamp, Plateau, Ramp, Cliff, Material, Layer, Plain }
 
 /// <summary>What a brush does, and how big and strong it is.</summary>
 public sealed record TerrainBrush
@@ -27,6 +27,11 @@ public sealed record TerrainBrush
     public string Name;
     /// <summary>LAYER: the value painted.</summary>
     public byte Value;
+    /// <summary>
+    /// The brushes that shape the ground work on its finer samples (<see cref="TerrainSettings.Detail"/>), in blocks that become finer where
+    /// they change something; the coarse ones under them stay. PLAIN, which takes the finer ground away again, always does.
+    /// </summary>
+    public bool Fine;
 }
 
 /// <summary>
@@ -36,8 +41,10 @@ public sealed record TerrainBrush
 public sealed class TerrainStroke
 {
     const int PageSide = 64;
-    /// <summary>Heights in metres as the stroke has them, and as they were; NaN where there is no tile.</summary>
-    sealed class Page { public readonly float[] Now = new float[PageSide * PageSide], Start = new float[PageSide * PageSide]; }
+    /// <summary>The most finer samples from a brush's middle to its edge: one more metre costs much more there than on the coarse ones.</summary>
+    const int MostFine = 160;
+    /// <summary>Heights in metres as the stroke has them, and as they were; NaN where there is no tile. On the finer ground also the coarse surface under it.</summary>
+    sealed class Page { public readonly float[] Now = new float[PageSide * PageSide], Start = new float[PageSide * PageSide]; public float[] Coarse; }
     /// <summary>A tile's weights as the stroke has them, and the place of its material in the tile's list: -1 none yet, -2 refused.</summary>
     sealed class Paint { public float[] Weights; public int Slot = -1; }
 
@@ -49,6 +56,10 @@ public sealed class TerrainStroke
     readonly Dictionary<(int, int), Paint> paints = new();
     readonly List<(int X, int Z, float Height)> made = new();
     readonly float spacing, target;
+    /// <summary>How many of the samples it shapes lie along a cell, and how far apart they are: 1 and the spacing, but on the finer ground.</summary>
+    readonly int split = 1;
+    readonly float step;
+    readonly HashSet<(int X, int Z)> blocks = new();
     readonly Vector2 first;
     Vector2 last;
     bool pressed;
@@ -61,10 +72,14 @@ public sealed class TerrainStroke
     {
         this.terrain = terrain; this.brush = brush; this.symmetry = symmetry; first = last = at;
         record = new TerrainRecord(terrain);
-        spacing = terrain.Settings.SpacingMillimetres / 1000f;
+        spacing = step = terrain.Settings.SpacingMillimetres / 1000f;
+        bool fine = brush.Kind == BrushKind.Plain || brush.Fine && brush.Kind is not (BrushKind.Material or BrushKind.Layer);
+        if (fine && terrain.Settings.Detail > 0) { split = terrain.Settings.Detail; step = spacing / split; }
         target = brush.Kind == BrushKind.Flatten && terrain.TryHeight(at.X, at.Y, out float under) ? under : brush.Height;
         Refused = brush.Kind switch
         {
+            _ when fine && split == 1 => "the ground is nowhere finer: terrain.json says no Detail",
+            _ when fine && brush.Radius > MostFine * step => $"the brush is too big for the finer ground: {MostFine * step:0.##} m at most",
             BrushKind.Flatten or BrushKind.Height when float.IsNaN(target) => "there is no height to make",
             BrushKind.Plateau when terrain.Settings.Levels.Length == 0 && float.IsNaN(target) => "the terrain has no levels: add one",
             BrushKind.Cliff when terrain.Settings.Levels.Length < 2 => "a cliff stands between two levels: add them",
@@ -91,7 +106,20 @@ public sealed class TerrainStroke
     }
 
     /// <summary>The step that undoes it, or null when it changed nothing.</summary>
-    public TerrainStep Finish() => record.End();
+    public TerrainStep Finish()
+    {
+        // (a block that is as the coarse ground is none)
+        foreach (var (x, z) in blocks) if (Even(x, z)) terrain.RemoveDetail(x, z);
+        blocks.Clear();
+        return record.End();
+    }
+
+    bool Even(int blockX, int blockZ)
+    {
+        int span = terrain.Settings.BlockSamples - 1;
+        for (int z = 0; z <= span; z++) for (int x = 0; x <= span; x++) if (terrain.Offset(blockX * span + x, blockZ * span + z) != 0) return false;
+        return true;
+    }
 
     void Dab(Vector2 at, float seconds)
     {
@@ -167,6 +195,18 @@ public sealed class TerrainStroke
     {
         if (pages.TryGetValue((px, pz), out var page)) return page;
         pages[(px, pz)] = page = new Page();
+        if (split > 1)
+        {
+            page.Coarse = new float[PageSide * PageSide];
+            for (int i = 0; i < page.Now.Length; i++)
+            {
+                int x = px * PageSide + i % PageSide, z = pz * PageSide + i / PageSide;
+                if (!terrain.TryFine(x, z, out float there)) there = float.NaN;
+                page.Now[i] = page.Start[i] = there;
+                page.Coarse[i] = there - terrain.Offset(x, z) * terrain.Settings.Step;
+            }
+            return page;
+        }
         for (int i = 0; i < page.Now.Length; i++)
             page.Now[i] = page.Start[i] = terrain.TrySample(px * PageSide + i % PageSide, pz * PageSide + i / PageSide, out ushort sample) ? terrain.Settings.HeightOf(sample) : float.NaN;
         return page;
@@ -174,6 +214,7 @@ public sealed class TerrainStroke
 
     ref float Now(int x, int z) => ref PageOf(x >> 6, z >> 6).Now[(z & 63) * PageSide + (x & 63)];
     float Start(int x, int z) => PageOf(x >> 6, z >> 6).Start[(z & 63) * PageSide + (x & 63)];
+    float Coarse(int x, int z) => PageOf(x >> 6, z >> 6).Coarse[(z & 63) * PageSide + (x & 63)];
 
     void Shape(Vector2 at, float seconds)
     {
@@ -184,11 +225,11 @@ public sealed class TerrainStroke
         for (int k = 0; k < areas.Length; k++)
         {
             var (least, most) = Reach(k, at);
-            areas[k] = ((int)MathF.Ceiling(least.X / spacing), (int)MathF.Ceiling(least.Y / spacing), (int)MathF.Floor(most.X / spacing), (int)MathF.Floor(most.Y / spacing));
+            areas[k] = ((int)MathF.Ceiling(least.X / step), (int)MathF.Ceiling(least.Y / step), (int)MathF.Floor(most.X / step), (int)MathF.Floor(most.Y / step));
             for (int z = areas[k].Z0; z <= areas[k].Z1; z++)
                 for (int x = areas[k].X0; x <= areas[k].X1; x++)
                 {
-                    if (!Mine(k, new Vector2(x * spacing, z * spacing), at, out var own, out float distance)) continue;
+                    if (!Mine(k, new Vector2(x * step, z * step), at, out var own, out float distance)) continue;
                     float height = Now(x, z);
                     if (float.IsNaN(height)) continue;
                     float shaped = Shaped(x, z, height, own, at, Weight(distance), seconds, from, to);
@@ -198,6 +239,7 @@ public sealed class TerrainStroke
         // (one is worked out from its neighbours as they were)
         foreach (var (x, z, height) in made) Now(x, z) = height;
         if (made.Count == 0) return;
+        if (split > 1) { Refine(); return; }
         foreach (var (x0, z0, x1, z1) in areas)
         {
             if (x1 < x0 || z1 < z0) continue;
@@ -216,10 +258,37 @@ public sealed class TerrainStroke
         }
     }
 
+    /// <summary>Writes what was made of finer samples: the blocks that have one become finer, all of them before the first is set, or their common edges would stay down.</summary>
+    void Refine()
+    {
+        int span = terrain.Settings.BlockSamples - 1;
+        for (int pass = 0; pass < 2; pass++)
+            foreach (var (x, z, height) in made)
+            {
+                short offset = OffsetOf(x, z, height);
+                if (pass == 1) { terrain.SetOffset(x, z, offset); continue; }
+                int bx = (int)MathF.Floor((float)x / span), bz = (int)MathF.Floor((float)z / span);
+                // (one on an edge is in the blocks on both sides)
+                for (int j = z == bz * span ? bz - 1 : bz; j <= bz; j++)
+                    for (int i = x == bx * span ? bx - 1 : bx; i <= bx; i++)
+                    {
+                        bool there = terrain.HasDetail(i, j);
+                        if (!there && offset == 0 || !blocks.Add((i, j))) continue;
+                        // (with those round it: their edges are its own)
+                        int cells = terrain.Settings.BlockCells;
+                        record.Keep(i * cells, j * cells, (i + 1) * cells, (j + 1) * cells);
+                        if (!there) terrain.AddDetail(i, j);
+                    }
+            }
+    }
+
+    short OffsetOf(int x, int z, float height) => (short)Math.Clamp(MathF.Round((height - Coarse(x, z)) / terrain.Settings.Step), short.MinValue, short.MaxValue);
+
     float Shaped(int x, int z, float height, Vector2 own, Vector2 at, float weight, float seconds, float from, float to)
     {
         switch (brush.Kind)
         {
+            case BrushKind.Plain: return height + (Coarse(x, z) - height) * Share(weight, seconds);
             case BrushKind.Raise: return height + brush.Strength * seconds * weight;
             case BrushKind.Lower: return height - brush.Strength * seconds * weight;
             case BrushKind.Noise: return height + brush.Strength * seconds * weight * Noise(own / Math.Max(.01f, brush.Grain));

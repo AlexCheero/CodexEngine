@@ -62,7 +62,7 @@ public sealed class TerrainDocument
         var terrain = new Terrain(files.Settings);
         // (of one size and with the same layers, or they cannot be put together)
         bool fits = under != null && under.Settings.TileSamples == files.Settings.TileSamples && under.Settings.Spacing == files.Settings.Spacing
-            && under.Settings.Layers.Select(l => (l.Name, l.Cell)).SequenceEqual(files.Settings.Layers.Select(l => (l.Name, l.Cell)));
+            && under.Settings.Detail == files.Settings.Detail && under.Settings.Layers.Select(l => (l.Name, l.Cell)).SequenceEqual(files.Settings.Layers.Select(l => (l.Name, l.Cell)));
         if (fits) foreach (var tile in under.Tiles) if (!files.Tiles.Contains((tile.X, tile.Z))) terrain.Add(tile);
         foreach (var (x, z) in files.Tiles)
         {
@@ -121,6 +121,8 @@ public sealed class TerrainDocument
         hash.AppendData(MemoryMarshal.AsBytes(tile.Heights.AsSpan()));
         hash.AppendData(MemoryMarshal.AsBytes(string.Join('\n', tile.Materials).AsSpan()));
         if (tile.Weights != null) hash.AppendData(tile.Weights);
+        for (int i = 0; i < tile.Detail?.Length; i++)
+            if (tile.Detail[i] is { } offsets) { hash.AppendData(BitConverter.GetBytes(i)); hash.AppendData(MemoryMarshal.AsBytes(offsets.AsSpan())); }
         for (int i = 0; i < Settings.Layers.Length; i++)
         {
             if (Settings.Layers[i].Derived) continue;
@@ -193,7 +195,7 @@ public sealed class TerrainDocument
     /// <summary>The terrain as it was before the files were read again, or after.</summary>
     sealed class Other(TerrainDocument document, Terrain other) : ISideStep
     {
-        public long Size => other.Tiles.Sum(t => t.Heights.Length * 2L + (t.Weights?.Length ?? 0) + t.Layers.Sum(l => (long)(l?.Length ?? 0)));
+        public long Size => other.Tiles.Sum(t => t.Heights.Length * 2L + (t.Weights?.Length ?? 0) + t.Layers.Sum(l => (long)(l?.Length ?? 0)) + (t.Detail?.Sum(d => (d?.Length ?? 0) * 2L) ?? 0));
         public void Swap() => (document.Terrain, other) = (other, document.Terrain);
     }
 

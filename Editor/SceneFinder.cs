@@ -70,10 +70,11 @@ public sealed partial class SceneDocument
         var files = new List<(string, Func<string>)>();
         foreach (var (part, text) in current) files.Add((part, () => text));
         foreach (var (x, z) in source.Cells)
-        {
-            string file = SceneSource.FileOfCell(x, z), path = Path.Combine(folder, file);
-            if (!current.ContainsKey(file)) files.Add((file, () => File.Exists(path) ? File.ReadAllText(path) : null));
-        }
+            foreach (string file in source.FilesIn(x, z))
+            {
+                string path = Path.Combine(folder, file);
+                if (!current.ContainsKey(file)) files.Add((file, () => File.Exists(path) ? File.ReadAllText(path) : null));
+            }
         var finder = new SceneFinder(project.Prefabs);
         return Task.Run(() => finder.Find(files, words, component, cancel), cancel);
     }
