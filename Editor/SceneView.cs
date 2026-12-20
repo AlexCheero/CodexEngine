@@ -13,7 +13,9 @@ public delegate void PrefabMaker(EntityDocument document, ref string typed);
 
 /// <summary>
 /// The project's scenes, in place of the prefabs: the scenes and what the open one has loaded, by file, on the left, the
-/// scene in the middle with a camera that flies, the selected entity's components on the right.
+/// scene in the middle with a camera that flies, the selected entity's components on the right. Several scenes can be shown
+/// together, each in its own place in the world: one is the open one, which the keys, the panels and the brushes work on; a click
+/// on something of another opens that.
 /// </summary>
 public sealed class SceneView
 {
@@ -35,6 +37,8 @@ public sealed class SceneView
     readonly Func<string, bool> unsavedPrefab;
     readonly PrefabMaker makePrefab;
     readonly Dictionary<string, SceneDocument> open = new(StringComparer.Ordinal);
+    /// <summary>The scenes shown together, the open one among them.</summary>
+    readonly List<SceneDocument> shown = new();
     SceneDocument document;
     string[] keys;
     string search = "", freshKey = "";
@@ -45,7 +49,7 @@ public sealed class SceneView
     /// <summary>The camera looked through, by its path.</summary>
     string through;
 
-    public string Title => document == null ? "no scene" : document.Key + (document.Dirty ? " *" : "");
+    public string Title => document == null ? "no scene" : document.Key + (document.Dirty ? " *" : "") + (shown.Count > 1 ? $" + {shown.Count - 1}" : "");
     public bool Any => document != null;
     /// <summary>The mouse is a terrain brush's.</summary>
     public bool OnTerrain => ground.On;
@@ -54,7 +58,7 @@ public sealed class SceneView
     /// <summary>A prefab is in the hand.</summary>
     public bool Placing => placing.On && !ground.On;
     /// <summary>What is near the view is still being read.</summary>
-    public bool Loading => document?.Loading == true;
+    public bool Loading => shown.Exists(d => d.Loading);
 
     public SceneView(EditorProject project, EditorUi ui, EditorView view, EditorInput input, MeshCache meshes, Inspector inspector, EntityPicture picture,
         Action<string, bool> say, Func<string, bool> unsavedPrefab, PrefabMaker makePrefab, string first, string select, float[] place)
@@ -67,6 +71,8 @@ public sealed class SceneView
         panels = new ScenePanels(project, ui, entities, view, say);
         baking = new BakePanel(project, ui, say);
         entities.Layer = () => panels.Target;
+        entities.Together = shown;
+        entities.Enter = Work;
         keys = SceneSource.Keys(project.Scenes);
         (view.Target, view.Yaw, view.Pitch, view.Distance, view.Orthographic) = (default, .6f, .5f, 20, false);
 
@@ -78,9 +84,14 @@ public sealed class SceneView
                 taken.Add(key);
             });
         if (taken.Count > 0) say($"took up {taken.Count} scenes left unsaved last time (marked): SAVE keeps the changes, RELOAD drops them", true);
-        if (first != null && !keys.Contains(first) && !open.ContainsKey(first)) { say($"no scene {first}", true); first = null; }
+        // (a,b: the first one open, the others beside it)
+        var named = first?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        foreach (string key in named) if (!keys.Contains(key) && !open.ContainsKey(key)) say($"no scene {key}", true);
+        named = named.Where(k => keys.Contains(k) || open.ContainsKey(k)).ToArray();
+        first = named.FirstOrDefault();
         first ??= taken.FirstOrDefault() ?? keys.FirstOrDefault();
         if (first != null) Open(first);
+        foreach (string key in named.Skip(1)) Beside(key);
         if (document == null) return;
         if (select != null)
         {
@@ -104,11 +115,18 @@ public sealed class SceneView
         { say(e.Message, true); return false; }
     }
 
-    void Open(string key) => Try(() =>
+    SceneDocument Document(string key)
     {
-        document?.Settle();
         if (!open.TryGetValue(key, out var d)) open[key] = d = new SceneDocument(project, key, all: false);
-        if (d != document) document?.StopStreaming();
+        if (d.TerrainProblem is { } wrong) say(wrong, true);
+        return d;
+    }
+
+    /// <summary>Makes a scene that is shown the open one; the others stay, and so does the view.</summary>
+    void Work(SceneDocument d)
+    {
+        if (d == document) return;
+        document?.Settle();
         document = d;
         through = null; view.Through = null;
         overwrite = confirmReload = false;
@@ -116,7 +134,35 @@ public sealed class SceneView
         ground.Show(d);
         placing.Show(d);
         panels.Show(d);
-        if (d.TerrainProblem is { } wrong) say(wrong, true);
+    }
+
+    /// <summary>Shows a scene together with the open one.</summary>
+    void Beside(string key) => Try(() =>
+    {
+        var d = Document(key);
+        if (shown.Contains(d)) return;
+        shown.Add(d);
+        say($"{key} is shown beside {document.Key}: a click on something of it opens it", false);
+    });
+
+    /// <summary>Takes a scene out of the view. What is not saved of it stays, marked in the list.</summary>
+    void PutAway(SceneDocument d)
+    {
+        if (shown.Count < 2 || !shown.Remove(d)) return;
+        d.Settle();
+        d.StopStreaming();
+        if (d == document) Work(shown[0]);
+    }
+
+    /// <summary>Opens a scene: one that is shown as it is, another in place of all that are.</summary>
+    void Open(string key) => Try(() =>
+    {
+        var d = Document(key);
+        if (shown.Contains(d)) { Work(d); return; }
+        foreach (var old in shown) old.StopStreaming();
+        shown.Clear();
+        shown.Add(d);
+        Work(d);
         if (d.Streams && d.AllCells.Count > 0 && d.Terrain == null)
         {
             // (one of many cells: the one nearest to the middle of them)
@@ -129,7 +175,7 @@ public sealed class SceneView
     });
 
     /// <summary>Another mode is shown.</summary>
-    public void Leave() { moving = 0; through = null; view.Through = null; entities.Cancel(); placing.Close(); document?.StopStreaming(); if (ground.On) ground.Switch(); }
+    public void Leave() { moving = 0; through = null; view.Through = null; entities.Cancel(); placing.Close(); foreach (var d in shown) d.StopStreaming(); if (ground.On) ground.Switch(); }
 
     // ---------------------------------------------------------------- what happens to prefabs meanwhile
     public void PrefabSaved(string key) { foreach (var d in open.Values) d.Stale = true; }
@@ -146,11 +192,12 @@ public sealed class SceneView
     {
         Try(baking.Update);
         inView &= !baking.Area(area).Contains(input.Mouse.X, input.Mouse.Y);
-        if (document is { Stale: true })
+        foreach (var d in shown)
         {
+            if (!d.Stale) continue;
             // (once, also when it fails: then it shows what it had)
-            document.Stale = false;
-            Try(document.Refresh);
+            d.Stale = false;
+            Try(d.Refresh);
         }
         if (!ui.Typing && document != null)
         {
@@ -158,7 +205,7 @@ public sealed class SceneView
             // (W, E, S and D fly while the right button is held)
             if (moving == 0 && !ground.Busy && !placing.Busy && input.Mouse.RightButton == ButtonState.Released)
             {
-                entities.Shortcuts(Save, edits: !ground.On);
+                entities.Shortcuts(SaveKey, edits: !ground.On);
                 if (!input.Ctrl && !entities.Busy && !ui.Holding && input.Pressed(Keys.T)) ground.Switch();
             }
         }
@@ -170,26 +217,27 @@ public sealed class SceneView
         if (document == null) return;
         document.Symmetry = ground.Symmetry;
         // (nothing comes or goes while something is held)
-        if (!entities.Busy && !ground.Busy && !placing.Busy && !ui.Holding && !ui.Typing) document.Stream(view.Eye, view.Orthographic || view.Distance < document.Reach * 4 ? view.Target : view.Eye);
+        if (!entities.Busy && !ground.Busy && !placing.Busy && !ui.Holding && !ui.Typing)
+            foreach (var d in shown) d.Stream(view.Eye, view.Orthographic || view.Distance < d.Reach * 4 ? view.Target : view.Eye);
         if (Placing) placing.Edit(inView && moving == 0, panels.Target);
         else if (ground.On) ground.Edit(inView && !entities.Dragging && moving == 0, dt);
         else entities.Edit(inView && !entities.Dragging && moving == 0);
         // (a drag may have moved the camera looked through: that shows next frame)
-        if (document.Terrain == null) view.SceneGrid();
-        if (document.CellSize > 0) Cells();
+        if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
+        foreach (var d in shown) if (d.CellSize > 0) Cells(d);
         if (panels.Baked && document.CellSize > 0) BakedCells();
         entities.Lines(handles: !ground.On && !Placing);
         if (moving == 1) view.Corner($"{Speeds[speed]:0.#} m/s{(input.Shift ? " x4" : "")}   wheel: speed");
-        if (document.Loading) view.Corner("loading cells");
+        if (Loading) view.Corner("loading cells");
         if (through != null) view.Corner($"through {document.Title(camera)}   Esc: back");
-        picture.Draw(document, ground.Overlay);
+        picture.Draw(document, ground.Overlay, shown);
     }
 
-    /// <summary>The cells' borders: blue loaded, grey not, amber with changes not saved, red when it could not be read.</summary>
-    void Cells()
+    /// <summary>The cells' borders: blue loaded, grey not, amber with changes not saved, red when it could not be read. Those of scenes beside the open one are darker.</summary>
+    void Cells(SceneDocument document)
     {
+        bool beside = document != this.document;
         float size = document.CellSize;
-        var terrain = document.Terrain?.Terrain;
         int wrong = 0, amber = 0;
         cells.Clear();
         foreach (var cell in document.AllCells) cells.Add(cell);
@@ -201,17 +249,18 @@ public sealed class SceneView
         {
             bool unsaved = document.IsUnsaved(x, z), bad = document.ProblemOf(x, z) != null;
             if (unsaved) amber++;
-            if (bad) { wrong++; if (wrong == 1 && told != (x, z)) { told = (x, z); say(document.ProblemOf(x, z), true); } }
+            if (bad) { wrong++; if (wrong == 1 && told != (document, x, z)) { told = (document, x, z); say(document.ProblemOf(x, z), true); } }
             var ink = bad ? EditorUi.Red : unsaved ? EditorUi.Amber : document.IsLoaded(x, z) || document.AllCells.Count == 0 ? new Color(92, 140, 214) : new Color(96, 100, 110);
             // (just inside its border, or neighbours would hide each other's)
             float inset = Math.Min(size * .01f, .5f), x0 = x * size + inset, z0 = z * size + inset, x1 = (x + 1) * size - inset, z1 = (z + 1) * size - inset;
-            Square(x0, z0, x1, z1, ink);
+            if (beside) ink = Color.Lerp(ink, EditorView.Ground, .5f);
+            Square(document, x0, z0, x1, z1, ink);
         }
-        if (amber + wrong > 0) view.Corner($"{(amber > 0 ? $"{amber} cells not saved" : "")}{(wrong > 0 ? $"   {wrong} cells could not be read" : "")}");
+        if (amber + wrong > 0) view.Corner($"{(beside ? document.Key + ": " : "")}{(amber > 0 ? $"{amber} cells not saved" : "")}{(wrong > 0 ? $"   {wrong} cells could not be read" : "")}");
     }
 
     /// <summary>A border drawn on the ground.</summary>
-    void Square(float x0, float z0, float x1, float z1, Color ink)
+    void Square(SceneDocument document, float x0, float z0, float x1, float z1, Color ink)
     {
         var terrain = document.Terrain?.Terrain;
         Side(x0, z0, x1, z0); Side(x1, z0, x1, z1); Side(x1, z1, x0, z1); Side(x0, z1, x0, z0);
@@ -238,14 +287,14 @@ public sealed class SceneView
         if (bakedCells is not { CellSize: > 0 } baked) { view.Corner("not baked into cells"); return; }
         if (baked.Cells.Count > 20000) return;
         float size = baked.CellSize, inset = Math.Min(size * .02f, 1);
-        foreach (var (x, z) in baked.Cells) Square(x * size + inset, z * size + inset, (x + 1) * size - inset, (z + 1) * size - inset, new Color(178, 120, 232));
+        foreach (var (x, z) in baked.Cells) Square(document, x * size + inset, z * size + inset, (x + 1) * size - inset, (z + 1) * size - inset, new Color(178, 120, 232));
     }
     (SceneDocument, int) bakedOf;
     (float CellSize, IReadOnlyList<(int X, int Z)> Cells)? bakedCells;
 
     readonly HashSet<(int X, int Z)> cells = new();
     /// <summary>The cell whose trouble was said last.</summary>
-    (int, int)? told;
+    (SceneDocument, int, int)? told;
 
     /// <summary>The right button held looks round, and W A S D, Q and E fly; the middle one slides; the wheel goes nearer, or sets the speed while flying.</summary>
     void Fly(bool inView, float dt)
@@ -283,14 +332,32 @@ public sealed class SceneView
     // ---------------------------------------------------------------- commands
     void Save()
     {
-        var (done, line) = document.Save(overwrite);
+        var (done, line) = Save(document, overwrite);
         overwrite = !done;
         confirmReload = false;
         say(line, !done);
-        if (!done) return;
-        Try(() => SceneDocument.DropPending(SceneDocument.FolderOf(project.UnsavedScenes, document.Key)));
-        keys = SceneSource.Keys(project.Scenes);
     }
+
+    (bool Done, string Line) Save(SceneDocument d, bool over)
+    {
+        var (done, line) = d.Save(over);
+        if (!done) return (false, line);
+        Try(() => SceneDocument.DropPending(SceneDocument.FolderOf(project.UnsavedScenes, d.Key)));
+        keys = SceneSource.Keys(project.Scenes);
+        return (true, line);
+    }
+
+    /// <summary>Saves every scene with changes, shown or not. One that changed outside the editor is left for a SAVE of its own.</summary>
+    void SaveAll()
+    {
+        SettleAll();
+        var saved = new List<string>(); var left = new List<string>();
+        foreach (var d in open.Values.Where(d => d.Dirty).ToArray())
+            if (Save(d, false) is (false, var why)) left.Add(why); else saved.Add(d.Key);
+        say(left.Count > 0 ? string.Join("; ", left) : saved.Count > 0 ? "saved " + string.Join(", ", saved) : "nothing to save", left.Count > 0);
+    }
+
+    void SaveKey() { if (input.Shift) SaveAll(); else Save(); }
 
     /// <summary>The place the view stands at, as --at takes it.</summary>
     string Place()
@@ -357,7 +424,7 @@ public sealed class SceneView
     public void Panels(Rectangle left, Rectangle right)
     {
         baking.Draw(new Rectangle(left.Right, left.Y, right.X - left.Right, left.Height));
-        int list = left.Height * (placing.Open ? 2 : 1) / 4;
+        int list = left.Height * (placing.Open ? 2 : 1) / 4 + (placing.Open ? 0 : TogetherHeight);
         if (placing.Open && document != null) placing.Palette(new Rectangle(left.X, left.Y, left.Width, list));
         else SceneList(new Rectangle(left.X, left.Y, left.Width, list));
         int head = entities.HeadHeight, at = left.Y + list, more = document == null ? 0 : Math.Min(panels.Height, (left.Height - list - head) / 2);
@@ -389,17 +456,47 @@ public sealed class SceneView
         int head = ui.Row * 4 + 10;
         ui.BeginPanel("scene search", new Rectangle(at.X, at.Y, at.Width, head));
         ui.Label("SCENES", EditorUi.Ink);
-        ui.Text("scene search", ref search, "search, * unsaved");
+        ui.Text("scene search", ref search, "search (* unsaved), Ctrl+click: beside");
         ui.Text("scene new", ref freshKey, "name, for NEW and MAKE IT A PREFAB");
         ui.Columns(3);
         if (ui.Button("NEW", help: $"Makes an empty scene by the name above, a folder under {project.Scenes}")) New();
         if (baking.Buttons(document != null) is not '\0' and var what) Bake(play: what == 'p');
         ui.EndPanel();
+        Together(new Rectangle(at.X, at.Y + head, at.Width, TogetherHeight));
+        head += TogetherHeight;
         ui.BeginPanel("scenes", new Rectangle(at.X, at.Y + head, at.Width, at.Height - head));
         bool Dirty(string key) => open.TryGetValue(key, out var d) && d.Dirty;
-        string chosen = EntityEditor.List(ui, keys.Concat(open.Keys), search.Trim(), document?.Key, Dirty);
+        string chosen = EntityEditor.List(ui, keys.Concat(open.Keys), search.Trim(), document?.Key, Dirty, key => key != document?.Key && shown.Exists(d => d.Key == key));
         if (keys.Length == 0 && open.Count == 0) ui.Label("none yet under " + project.Scenes);
         ui.EndPanel();
-        if (chosen != null && chosen != document?.Key) Open(chosen);
+        if (chosen == null || chosen == document?.Key) return;
+        if (!input.Ctrl || document == null) Open(chosen);
+        else if (shown.Find(d => d.Key == chosen) is { } there) PutAway(there);
+        else Beside(chosen);
+    }
+
+    int TogetherHeight => shown.Count < 2 ? 0 : ui.Row * (Math.Min(shown.Count, 6) + 1) + 14;
+
+    /// <summary>The scenes shown together, when there are several: which is open, and what passes between them.</summary>
+    void Together(Rectangle at)
+    {
+        if (at.Height == 0) return;
+        ui.BeginPanel("scenes together", at);
+        SceneDocument work = null, away = null, to = null;
+        ui.Columns(2);
+        ui.Label($"TOGETHER ({shown.Count})", EditorUi.Ink);
+        if (ui.Button("SAVE ALL", help: "Saves every scene with changes (Ctrl+Shift+S)", enabled: open.Values.Any(d => d.Dirty))) SaveAll();
+        foreach (var d in shown)
+        {
+            ui.Columns(3);
+            if (ui.Button(d.Key + (d.Dirty ? " *" : ""), d == document, $"{d.Key}: the keys, the panels and the brushes work on the one that is lit")) work = d;
+            if (ui.Button("MOVE HERE", help: $"What is selected in {document.Key} becomes part of {d.Key}, in the same place", enabled: d != document && document.Selected != document.NodeOf(document.Root).Path)) to = d;
+            if (ui.Button("PUT AWAY", help: $"{d.Key} is not shown any more; what is not saved of it stays")) away = d;
+        }
+        ui.EndPanel();
+        if (entities.Busy) return;
+        if (work != null) Work(work);
+        else if (away != null) PutAway(away);
+        else if (to != null) Try(() => { string from = document.Key; int n = document.MoveTo(to); Work(to); say($"{n} moved from {from} to {to.Key}: undo takes them back in each of the two", false); });
     }
 }

@@ -188,8 +188,10 @@ streamer.Dispose(); cells.Dispose();    // in this order
 - Nothing is written when something is wrong, and all of it is said, naming the entity: an id twice, a prefab or mesh that is not there, a change to an entity its prefab no longer has, a `GroundSnap` entity off the ground (`GroundSlack`), anything outside the terrain. The same scene gives the same bytes; files that are as they should be are not touched.
 - `Load` reads a cell, builds its collision shape and reads its prefabs and tiles on the streamer's threads; `Activate` adds and spawns, and costs about the entities spawned against `ActivationBudget`.
 - A terrain tile is added to the world's `Terrain` service (made if there is none) with the first cell on it and taken out with the last.
-- The scenery is drawn by `SceneryGatherSystem`, in the stock frame after `MeshGatherSystem`: it needs the `SceneCells` service, which registers itself. There are no coarser levels of a mesh in it yet. A game with its own renderer reads `cells.Active` and each cell's `Scenery`.
+- The scenery is drawn by `SceneryGatherSystem`, in the stock frame after `MeshGatherSystem`: it finds the scenes in the `SceneSet` service, where each `SceneCells` puts itself. There are no coarser levels of a mesh in it yet. A game with its own renderer reads `cells.Active` and each cell's `Scenery`.
 - `cells.Watch()` looks for another bake from then on and `cells.Update()`, once a frame between ticks, puts the changed cells and tiles in place of the old. Their entities are deleted and spawned anew, with what the game did to them. For working on a scene, not for play. A prefab changed on disk, another cell size or other terrain settings need a new start.
+
+- A world may have several baked scenes: make a `SceneCells` and a `WorldStreamer` for each, and dispose of a pair when that scene goes. `world.Service<SceneSet>()` lists them (`All`, `Find(name)`). A `StableId` is one of its own scene: `FromScene.Scene` says which (`FromScene.NumberOf(name)`). Their terrains are one ground, so they need the same settings and no tile in common; that, and the same scene twice, is refused as the scene is opened. The world's `SceneCells` service is the first one. All share the `layer` of the first for the ground.
 
 ## Terrain
 

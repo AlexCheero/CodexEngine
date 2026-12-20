@@ -38,7 +38,7 @@ public static class StockFrame
         host.World.Service<FrameContext>().Quality = quality;
         Switch<TemporalResolvePass>(host, quality.TemporalSmoothing);
         Switch<LocalShadowPass>(host, quality.LocalShadows > 0);
-        Switch<TerrainPass>(host, host.World.Service<FrameContext>().Terrain != null);
+        Switch<TerrainPass>(host, host.World.Service<FrameContext>().HasTerrain);
     }
 
     static void Switch<TPass>(PipelineHost host, bool on) where TPass : FramePass

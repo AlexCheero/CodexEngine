@@ -34,4 +34,14 @@ public struct SymmetryOf : IComponent
 public struct FromScene : IComponent
 {
     public int StableId;
+    /// <summary>Which scene, where a world has several (<see cref="NumberOf"/>): an id is one of its own scene.</summary>
+    public int Scene;
+
+    /// <summary>A scene's number by its name, the same on every run and machine.</summary>
+    public static int NumberOf(string scene)
+    {
+        uint hash = 2166136261;
+        foreach (char c in scene) hash = (hash ^ c) * 16777619;
+        return (int)hash;
+    }
 }

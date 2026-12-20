@@ -9,7 +9,7 @@ public static class Program
         CodexEditor.exe [--project <folder or codex.project.json>] [--open Folder/prefab] [--select name] [--size 1600x900]
                         [--pipeline [name]] the game's pipelines in place of the prefabs, at the one named (Pipeline.Build);
                                             --select then names a system or a group's path (Frame/Shadows)
-                        [--scene [name]]    the game's scenes in place of the prefabs, at the one named; --select then names an
+                        [--scene [name,..]] the game's scenes in place of the prefabs, at the one named; --select then names an
                                             entity or gives its id
                         [--at x,y,z[,yaw,pitch]] with --scene: where the view stands, and how it is turned (degrees; pitch down)
                         [--particles [Folder/effect]] the game's particle effects in place of the prefabs, at the one named

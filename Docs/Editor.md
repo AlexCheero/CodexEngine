@@ -103,7 +103,7 @@ Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's 
 
 ### The scenes
 
-`SCENES` (N) shows the project's scenes (`README.md`, "Scenes") in place of the prefabs; N again goes back. `--scene [name]` starts there, `--at x,y,z[,yaw,pitch]` (degrees) says where the view stands, and
+`SCENES` (N) shows the project's scenes (`README.md`, "Scenes") in place of the prefabs; N again goes back. `--scene [name]` starts there (`--scene a,b`: a open with b beside it), `--at x,y,z[,yaw,pitch]` (degrees) says where the view stands, and
 `--select` and `--capture` work as for prefabs. What is said above of entities, handles, the inspector, copying, picking several, undo and `MAKE IT A PREFAB` holds here too. Different is:
 
 - Left: the scenes, with `NEW` (by the name in the box; `Folder/name` too), then the open one's entities under the file each is kept in: `scene`, `cells/x_z`, `layers/name`. A file with unsaved changes is amber. Nested prefabs start folded.
@@ -117,6 +117,17 @@ Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's 
 - Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-scenes/<scene>`).
 - `T` or `TERRAIN`: the brushes for the ground ("The terrain").
 - There is no button to rename or delete a scene: it is a folder, do it there.
+
+#### Several scenes together
+
+Each scene stays a scene of its own, with its files, layers, terrain, undo steps and bake; together they are only shown. (A large world is one scene cut into cells, not a scene for each cell.)
+
+1. Ctrl+click on a scene in the list shows it beside the open one, where its own places say; Ctrl+click again, or `PUT AWAY`, takes it out of the view. What is not saved of it stays, marked in the list. A plain click on a scene that is not shown opens it in place of all that are.
+2. `TOGETHER`, over the list, names the scenes shown. The lit one is open: the keys, undo, the panels, the brushes, `SAVE`, `BAKE` and `PLAY HERE` are its. A click on another's name, or in the view on a mesh of it, opens that one; the view stays where it is.
+3. `MOVE HERE` beside another scene moves what is selected there, to stand where it stood. It gets ids of that scene. It is a step to undo in each of the two.
+4. `SAVE ALL` (Ctrl+Shift+S) saves every scene with changes. One that changed on disk is named and left for a `SAVE` of its own.
+
+Cells of all shown scenes load near the view; the borders of those beside are darker. What is placed stands on meshes and terrain of any of them, but a `GroundSnap` and the brushes know the open scene's terrain only. The markers of entities without a mesh are the open scene's. The sun is the open scene's, or else the first one's that has one. Two scenes that name the same terrain show it once; change it in one of them only.
 
 #### Cells, layers and looking for things
 

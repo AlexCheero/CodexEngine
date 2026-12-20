@@ -63,8 +63,9 @@ sealed class TileSlot(int x, int z)
 /// streamer.Update(player, velocity);      // each frame, between ticks
 /// streamer.Dispose(); cells.Dispose();    // in this order
 /// </code>
-/// It puts itself into the world as a service, for the system that draws its scenery, and a <see cref="Terrain"/> when the scene has
-/// one and the world has none. Everything but <see cref="Load"/> is for the thread that ticks the world.
+/// It puts itself into the world's <see cref="SceneSet"/>, for the system that draws its scenery, and a <see cref="Terrain"/> when the
+/// scene has one and the world has none. A world may have several scenes, each with such a pair; the first is the world's
+/// <see cref="SceneCells"/> service too. Everything but <see cref="Load"/> is for the thread that ticks the world.
 /// </summary>
 public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
 {
@@ -74,6 +75,8 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     readonly CollisionWorld collision;
     readonly int layer;
     readonly TerrainBodies ground;
+    readonly SceneSet set;
+    readonly int number;
     readonly List<SceneCell> active = new();
     readonly List<Entity> root = new();
 
@@ -94,19 +97,24 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
         this.folder = folder; this.world = world; this.prefabs = prefabs; this.collision = collision; this.layer = layer;
         scene = BakedScene.Read(folder);
         seen = Stamp();
+        number = FromScene.NumberOf(scene.Scene);
+        if (!world.TryService(out set)) world.SetService(set = new SceneSet());
+        set.CheckGround(scene);
         if (scene.Ground != null)
         {
             terrainFiles = new TerrainFiles(Path.Combine(folder, BakedScene.Terrain));
             if (!world.TryService(out Terrain there)) world.SetService(there = new Terrain(terrainFiles.Settings));
             Terrain = there;
-            if (collision != null) ground = new TerrainBodies(collision, there, layer);
+            if (collision != null) ground = set.Ground(collision, there, layer);
         }
         if (!world.TryService(out SceneCells _)) world.SetService(this);
+        set.Add(this);
         rootHash = scene.Root;
         if (scene.Root != null) SpawnRoot(ReadContents(BakedScene.RootFile));
     }
 
     public string Scene => scene.Scene;
+    internal BakedScene Baked => scene;
     /// <summary>The side of a cell in metres; 0: the scene is one cell.</summary>
     public float CellSize => scene.CellSize;
     /// <summary>The ground the tiles go to, or null: the scene has none.</summary>
@@ -117,6 +125,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     public IReadOnlyList<SceneCell> Active => active;
     /// <summary>Another number after each cell that came, went or was replaced.</summary>
     public int Revision { get; private set; }
+    void Changed() { Revision++; set.Revision++; }
 
     /// <summary>Settings for a streamer over this scene. A scene of one cell is always near enough.</summary>
     /// <param name="budget">What <see cref="Activate"/> may spend in one update, about the entities spawned.</param>
@@ -207,7 +216,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     {
         Put(cell);
         active.Add(cell);
-        Revision++;
+        Changed();
         return 1 + cell.Roots.Count + cell.Now.Tiles.Length;
     }
 
@@ -215,7 +224,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
     {
         Take(cell);
         active.Remove(cell);
-        Revision++;
+        Changed();
         Release(cell);
     }
 
@@ -284,7 +293,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
             if (world.Have<LocalTransform>(id)) world.Get<LocalTransform>(id) = new() { Position = spawn.At.Position, Rotation = spawn.At.Rotation, Scale = spawn.At.Scale };
             Transforms.UpdateBelow(world, id);
             var parts = prefab.Spawned;
-            for (int i = 0; i < parts.Length; i++) world.Add(parts[i], new FromScene { StableId = spawn.StableId(prefab.Paths[i], i == 0) });
+            for (int i = 0; i < parts.Length; i++) world.Add(parts[i], new FromScene { StableId = spawn.StableId(prefab.Paths[i], i == 0), Scene = number });
             roots.Add(world.GetById(id));
         }
     }
@@ -344,7 +353,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
                 cell.Revision++;
                 if (!there) continue;
                 Put(cell);
-                Revision++;
+                Changed();
                 replaced++;
             }
             if (change.NoRoot || change.Root != null) Delete(root);
@@ -421,6 +430,7 @@ public sealed class SceneCells : ICellSource<SceneCell>, IDisposable
             while (changes.TryDequeue(out var change)) { foreach (var (_, contents) in change.Cells) LetGo(contents); if (change.Root != null) LetGo(change.Root); }
         }
         Delete(root);
-        ground?.Dispose();
+        if (ground != null) set.LetGo(collision);
+        set.Remove(this);
     }
 }

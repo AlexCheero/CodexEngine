@@ -22,13 +22,23 @@ public sealed class EntityPicture : IDisposable
     readonly EditorView view;
     readonly FrameContext frame;
     readonly PipelineHost host;
-    /// <summary>The copies, one for each mesh of the document in turn.</summary>
-    readonly List<int> copies = new();
+    /// <summary>The copies of a document's meshes, one for each in turn.</summary>
+    sealed class Copies
+    {
+        public readonly List<int> Ids = new();
+        /// <summary>The document's change they were made after.</summary>
+        public int Revision = -1;
+        /// <summary>Its own sun, or 0.</summary>
+        public int Sun;
+    }
+    readonly Dictionary<EntityDocument, Copies> copies = new();
+    readonly List<EntityDocument> shown = new(), gone = new();
+    /// <summary>The grounds, the open scene's first.</summary>
+    readonly List<(Runtime.Terrains.Terrain Of, TerrainRenderer Drawn)> grounds = new();
+    readonly List<Runtime.Terrains.Terrain> wantedGrounds = new();
+    readonly HashSet<string> groundKeys = new(StringComparer.OrdinalIgnoreCase);
     readonly int sun;
     float shadowReach;
-    /// <summary>What the copies are of.</summary>
-    EntityDocument shown;
-    int revision;
     readonly GraphicsDevice gpu;
     readonly string content;
     /// <summary>The layer shown over the ground.</summary>
@@ -68,50 +78,103 @@ public sealed class EntityPicture : IDisposable
 
     /// <summary>Draws the document into the view's area of the back buffer, with the lines gathered for among its meshes.</summary>
     /// <param name="layer">A layer of the terrain to lay over the ground in colours, or null.</param>
-    public void Draw(EntityDocument document, string layer = null)
+    /// <param name="together">The scenes shown, the document among them; null: it alone.</param>
+    public void Draw(EntityDocument document, string layer = null, IReadOnlyList<SceneDocument> together = null)
     {
-        Ground((document as SceneDocument)?.Terrain?.Terrain, layer);
-        if (shown != document || revision != document.Revision) Copy(document);
-        shown = document; revision = document.Revision;
+        shown.Clear();
+        shown.Add(document);
+        if (together != null) foreach (var other in together) if (other != document) shown.Add(other);
+        Grounds(layer);
+        Copy();
+        Shine();
         Reach();
         frame.Area = view.Area;
         host.Tick(ESystemCategory.LateUpdate);
         host.Tick(ESystemCategory.Draw);
     }
 
-    void Ground(Runtime.Terrains.Terrain terrain, string wanted)
+    void Grounds(string wanted)
     {
-        if (frame.Terrain?.Terrain != terrain)
+        wantedGrounds.Clear(); groundKeys.Clear();
+        // (two scenes on one terrain: the first one's is drawn)
+        foreach (var d in shown)
+            if ((d as SceneDocument)?.Terrain is { } ground && groundKeys.Add(ground.Key)) wantedGrounds.Add(ground.Terrain);
+        bool same = grounds.Count == wantedGrounds.Count;
+        for (int i = 0; same && i < grounds.Count; i++) same = grounds[i].Of == wantedGrounds[i];
+        if (!same)
         {
-            frame.Terrain?.Dispose();
-            frame.Terrain = terrain == null ? null : new TerrainRenderer(gpu, frame.Effect("Terrain"), terrain, content);
+            bool had = grounds.Count > 0;
+            // (the colours of a layer are the open scene's)
+            if (had) grounds[0].Drawn.ShowLayer(null);
             layer = null;
-            StockFrame.Apply(host, Tier);
+            var were = grounds.ToList();
+            grounds.Clear();
+            foreach (var terrain in wantedGrounds)
+            {
+                int at = were.FindIndex(g => g.Of == terrain);
+                grounds.Add((terrain, at >= 0 ? were[at].Drawn : new TerrainRenderer(gpu, frame.Effect("Terrain"), terrain, content)));
+                if (at >= 0) were.RemoveAt(at);
+            }
+            foreach (var (_, drawn) in were) drawn.Dispose();
+            frame.Terrain = grounds.Count > 0 ? grounds[0].Drawn : null;
+            frame.MoreTerrains.Clear();
+            for (int i = 1; i < grounds.Count; i++) frame.MoreTerrains.Add(grounds[i].Drawn);
+            if (had != grounds.Count > 0) StockFrame.Apply(host, Tier);
         }
-        if (frame.Terrain == null || layer == wanted) return;
+        // (of the open scene only: another's ground has no colours)
+        var own = (shown[0] as SceneDocument)?.Terrain?.Terrain;
+        if (own == null || layer == wanted) return;
         layer = wanted;
-        int index = wanted == null ? -1 : terrain.Settings.LayerIndex(wanted);
+        int index = wanted == null ? -1 : own.Settings.LayerIndex(wanted);
         if (index < 0) frame.Terrain.ShowLayer(null);
-        else frame.Terrain.ShowLayer(terrain.Layer(wanted), TerrainTools.Palette(terrain.Settings.Layers[index]));
+        else frame.Terrain.ShowLayer(own.Layer(wanted), TerrainTools.Palette(own.Settings.Layers[index]));
     }
 
-    void Copy(EntityDocument document)
+    /// <summary>Brings the copies in step with what is shown: only those of documents that changed are gone through.</summary>
+    void Copy()
     {
-        int used = 0, own = 0;
-        foreach (int id in document.Shown()) Take(id);
-        for (int i = copies.Count - 1; i >= used; i--) { world.Delete(copies[i]); copies.RemoveAt(i); }
-        world.Get<SunLight>(sun) = own != 0 ? document.World.Get<SunLight>(own) : new SunLight { Color = new(1, .96f, .88f), Intensity = 1 };
-        world.Get<WorldTransform>(sun) = own != 0 ? document.World.Get<WorldTransform>(own) : new WorldTransform { Rotation = N.Quaternion.CreateFromYawPitchRoll(2.6f, -.9f, 0), Scale = 1 };
-
-        void Take(int id)
+        gone.Clear();
+        foreach (var d in copies.Keys) if (!shown.Contains(d)) gone.Add(d);
+        foreach (var d in gone) { Cut(copies[d].Ids, 0); copies.Remove(d); }
+        foreach (var d in shown)
         {
-            if (own == 0 && document is SceneDocument && document.World.Have<SunLight>(id)) own = id;
-            if (!document.World.Have<MeshRef>(id)) return;
-            if (used == copies.Count) copies.Add(world.Create());
-            int copy = copies[used++];
+            if (!copies.TryGetValue(d, out var its)) copies[d] = its = new Copies();
+            if (its.Revision == d.Revision) continue;
+            its.Revision = d.Revision;
+            Copy(d, its);
+        }
+    }
+
+    void Cut(List<int> ids, int to) { for (int i = ids.Count - 1; i >= to; i--) { world.Delete(ids[i]); ids.RemoveAt(i); } }
+
+    void Copy(EntityDocument document, Copies its)
+    {
+        int used = 0;
+        its.Sun = 0;
+        foreach (int id in document.Shown())
+        {
+            if (its.Sun == 0 && document is SceneDocument && document.World.Have<SunLight>(id)) its.Sun = id;
+            if (!document.World.Have<MeshRef>(id)) continue;
+            if (used == its.Ids.Count) its.Ids.Add(world.Create());
+            int copy = its.Ids[used++];
             world.GetOrAddComponent<MeshRef>(copy) = document.World.Get<MeshRef>(id);
             world.GetOrAddComponent<WorldTransform>(copy) = document.World.Get<WorldTransform>(id);
         }
+        Cut(its.Ids, used);
+    }
+
+    /// <summary>The sun of the first document that has one, or the view's own.</summary>
+    void Shine()
+    {
+        foreach (var d in shown)
+        {
+            if (copies[d].Sun is not (not 0 and var own)) continue;
+            world.Get<SunLight>(sun) = d.World.Get<SunLight>(own);
+            world.Get<WorldTransform>(sun) = d.World.Get<WorldTransform>(own);
+            return;
+        }
+        world.Get<SunLight>(sun) = new SunLight { Color = new(1, .96f, .88f), Intensity = 1 };
+        world.Get<WorldTransform>(sun) = new WorldTransform { Rotation = N.Quaternion.CreateFromYawPitchRoll(2.6f, -.9f, 0), Scale = 1 };
     }
 
     /// <summary>Shadow maps that cover what the view shows, be it a cup or a ship: made again when that changes by much.</summary>

@@ -126,4 +126,37 @@ static class ScenePlacingTests
         Check.That(d.Find(image) != 0 && Near(Where(d, d.Find(image)).Position, new(-96, 0, 95)), "until it has to follow");
         d.StopStreaming();
     }
+
+    /// <summary>Two scenes open at once, the second with its root set off from the origin: what goes over stands where it stood.</summary>
+    [Test]
+    public static void EntitiesMoveToAnotherScene()
+    {
+        using var place = new SceneCellsTests.Place();
+        var from = place.Open(reach: 500);
+        SceneCellsTests.Look(from, 4, 4);
+        PrefabFile.SaveText(Path.Combine(place.Project.Scenes, "isle", "scene.json"), """
+            {"Version": 1, "NextId": 9, "Nodes": [{"Id": 1, "Components": {"Name": {"Value": "isle"}, "LocalTransform": {"Position": [100, 0, 0]}}}, {"Id": 2, "Parent": "1", "Prefab": "box", "Components": {"LocalTransform": {}}}]}
+            """);
+        var to = new SceneDocument(place.Project, "isle", all: false);
+        var were = (All(from), All(to));
+        from.Selected = "2";
+        from.Pick("8");
+        var stood = from.Tops().ConvertAll(id => from.World.Get<WorldTransform>(id).Position);
+        Check.That(from.MoveTo(to) == 2, "two moved");
+        Check.That(to.Selection.Count == 2 && to.Picked().TrueForAll(id => to.NodeOf(id).Prefab == "box" && to.World.ChildCount(id) == 1 && int.Parse(to.NodeOf(id).Path) >= 9), "they are selected there, whole, with ids of that scene");
+        var stand = to.Picked().ConvertAll(id => to.World.Get<WorldTransform>(id).Position);
+        Check.That(stood.Zip(stand).All(p => N.Vector3.Distance(p.First, p.Second) < 1e-3f), $"{string.Join(" ", stood)} became {string.Join(" ", stand)}");
+        Check.That(from.Find("2") == 0 && from.Find("8") == 0 && from.Dirty && to.Dirty && All(from) == were.Item1 - 4 && All(to) == were.Item2 + 4, "and gone here");
+        from.Undo();
+        Check.That(from.Find("2") != 0 && from.Find("8") != 0 && All(from) == were.Item1 && All(to) == were.Item2 + 4, "each scene has its own step");
+        to.Undo();
+        Check.That(!from.Dirty && !to.Dirty && All(to) == were.Item2, "to undo");
+        from.Select([]);
+        bool refused = false;
+        try { from.MoveTo(to); } catch (InvalidOperationException) { refused = true; }
+        Check.That(refused && !to.Dirty, "the root stays");
+        from.StopStreaming();
+
+        static int All(SceneDocument d) => d.All().Count();
+    }
 }

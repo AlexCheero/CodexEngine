@@ -74,6 +74,9 @@ public sealed class FrameContext : IDisposable
     public MeshLibrary Library;
     /// <summary>The ground, when the game has a terrain. After setting it or taking it off call <see cref="StockFrame.Apply"/> again.</summary>
     public TerrainRenderer Terrain;
+    /// <summary>Other grounds beside it, each a terrain of its own. Call <see cref="StockFrame.Apply"/> again after the first one comes or the last one goes.</summary>
+    public readonly List<TerrainRenderer> MoreTerrains = new();
+    internal bool HasTerrain => Terrain != null || MoreTerrains.Count > 0;
 
     /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
@@ -209,9 +212,23 @@ public sealed class FrameContext : IDisposable
     internal void SeeTerrain()
     {
         if (SunShadows != null) PlaceSun();
-        Terrain.Update();
         // (without perspective size on the screen says nothing: all at the finest level)
-        Terrain.Cull(new VisibilityView { Frustum = Frustum, Eye = Eye, PixelScale = Perspective ? Scene.Height * .5f * Projection.M22 : 0, CasterVolume = SunShadows?.Reach });
+        var view = new VisibilityView { Frustum = Frustum, Eye = Eye, PixelScale = Perspective ? Scene.Height * .5f * Projection.M22 : 0, CasterVolume = SunShadows?.Reach };
+        if (Terrain != null) See(Terrain);
+        foreach (var more in MoreTerrains) See(more);
+        void See(TerrainRenderer terrain) { terrain.Update(); terrain.Cull(in view); }
+    }
+
+    internal void DrawTerrainCasters(DirectionalShadowMap map)
+    {
+        Terrain?.DrawCasters(map);
+        foreach (var more in MoreTerrains) more.DrawCasters(map);
+    }
+
+    internal void DrawTerrainCasters(LocalShadowAtlas atlas)
+    {
+        Terrain?.DrawCasters(atlas);
+        foreach (var more in MoreTerrains) more.DrawCasters(atlas);
     }
 
     /// <summary>Takes the sun of an entity.</summary>
@@ -223,6 +240,8 @@ public sealed class FrameContext : IDisposable
 
     public void Dispose()
     {
+        foreach (var more in MoreTerrains) more.Dispose();
+        MoreTerrains.Clear();
         Terrain?.Dispose(); Library?.Dispose(); Meshes?.Dispose(); Sky?.Dispose(); Post?.Dispose(); Temporal?.Dispose(); Occlusion?.Dispose();
         LocalShadows?.Dispose(); Lights?.Dispose(); SunShadows?.Dispose(); Scene?.Dispose(); picture?.Dispose(); copier?.Dispose();
         Terrain = null; Library = null; Meshes = null; Sky = null; Post = null; Temporal = null; Occlusion = null;

@@ -8,8 +8,8 @@ namespace CodexEngine.Rendering.Frame;
 /// <summary>
 /// Puts the scenery of a baked scene that the main camera sees, or that may cast a shadow into its view, into the
 /// <see cref="FrameContext"/>'s lists, beside what <see cref="MeshGatherSystem"/> put there. Each of the
-/// <see cref="SceneCells"/>' cells has a <see cref="VisibilityGrid"/>, made when the cell comes. Nothing to do in a world without
-/// that service.
+/// <see cref="SceneSet"/>'s scenes' cells has a <see cref="VisibilityGrid"/>, made when the cell comes. Nothing to do in a world
+/// without a scene.
 /// </summary>
 [System(ESystemCategory.LateUpdate)]
 public sealed class SceneryGatherSystem : EcsSystem
@@ -27,7 +27,7 @@ public sealed class SceneryGatherSystem : EcsSystem
     readonly FrameContext frame;
     readonly List<Shown> cells = new();
     readonly Func<BoundingSphere, bool> casts;
-    SceneCells scene;
+    SceneSet scenes;
     int revision = -1;
 
     /// <summary>How many items the last tick put into the lists: seen, and casting.</summary>
@@ -44,8 +44,8 @@ public sealed class SceneryGatherSystem : EcsSystem
     public override void Tick(EcsWorld world)
     {
         Seen = Casting = 0;
-        if (!world.TryService(out SceneCells now)) return;
-        if (now != scene || now.Revision != revision) Sort(now);
+        if (!world.TryService(out SceneSet now)) return;
+        if (now != scenes || now.Revision != revision) Sort(now);
         if (cells.Count == 0 || frame.Library == null) return;
         // (without perspective nothing is smaller for being far away)
         bool flat = frame.Projection.M44 == 1;
@@ -87,12 +87,12 @@ public sealed class SceneryGatherSystem : EcsSystem
     }
 
     /// <summary>Cells came or went: keeps the grids of those that stayed.</summary>
-    void Sort(SceneCells now)
+    void Sort(SceneSet now)
     {
-        if (now != scene) cells.Clear();
-        scene = now; revision = now.Revision;
-        cells.RemoveAll(s => s.Revision != s.Cell.Revision || !now.Active.Contains(s.Cell));
-        foreach (var cell in now.Active)
+        if (now != scenes) cells.Clear();
+        scenes = now; revision = now.Revision;
+        cells.RemoveAll(s => s.Revision != s.Cell.Revision || !now.All.Any(scene => scene.Active.Contains(s.Cell)));
+        foreach (var scene in now.All) foreach (var cell in scene.Active)
             if (cell.Scenery.Length > 0 && !cells.Exists(s => s.Cell == cell)) cells.Add(Make(cell));
     }
 

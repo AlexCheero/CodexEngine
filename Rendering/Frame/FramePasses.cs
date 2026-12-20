@@ -60,7 +60,7 @@ public sealed class FrameBeginPass : FramePass
         if (!viewer.Take(world, Frame)) Frame.Jittered = Frame.Projection;
         if (Frame.MakeScene() && Frame.Host != null) StockFrame.Check(Frame.Host);
         if (Frame.SmoothsInTime) Frame.Jittered = Frame.Temporal.Jitter(Frame.Projection, Frame.Scene.Width, Frame.Scene.Height);
-        if (Frame.Terrain != null) Frame.SeeTerrain();
+        if (Frame.HasTerrain) Frame.SeeTerrain();
         Frame.Shown = null;
         Frame.SunShadowsReady = Frame.LocalShadowsReady = false;
     }
@@ -107,7 +107,7 @@ public sealed class SunShadowPass : FramePass
         for (int cascade = 0; cascade < map.Cascades; cascade++)
         {
             map.BeginCascade(cascade);
-            Frame.Terrain?.DrawCasters(map);
+            Frame.DrawTerrainCasters(map);
             Frame.Meshes.Camera(map.ViewProjection, Matrix.Identity, Frame.Eye);
             for (int i = 0; i < Frame.Casters.Count; i++)
             {
@@ -160,7 +160,7 @@ public sealed class LocalShadowPass : FramePass
         atlas.Begin();
         while (atlas.NextFace())
         {
-            Frame.Terrain?.DrawCasters(atlas);
+            Frame.DrawTerrainCasters(atlas);
             Frame.Meshes.Camera(atlas.ViewProjection, Matrix.Identity, Frame.Eye);
             for (int i = 0; i < Frame.Casters.Count; i++)
             {
@@ -211,7 +211,7 @@ public sealed class SkyPass : FramePass
 }
 
 /// <summary>
-/// Draws <see cref="FrameContext.Terrain"/> under the light the meshes have. <see cref="StockFrame.Apply"/> switches it off when there
+/// Draws <see cref="FrameContext.Terrain"/> and those beside it under the light the meshes have. <see cref="StockFrame.Apply"/> switches it off when there
 /// is none.
 /// </summary>
 [System(ESystemCategory.Draw)]
@@ -224,7 +224,12 @@ public sealed class TerrainPass : FramePass
 
     public override void Tick(EcsWorld world)
     {
-        var terrain = Frame.Terrain;
+        if (Frame.Terrain != null) Draw(Frame.Terrain);
+        foreach (var more in Frame.MoreTerrains) Draw(more);
+    }
+
+    void Draw(TerrainRenderer terrain)
+    {
         var effect = terrain.Material;
         if (Frame.SunShadows != null) Frame.SunShadows.BindReceiver(effect, Frame.SunShadowsReady);
         else { effect.Parameters["SunDirection"].SetValue(Frame.SunDirection); effect.Parameters["ShadowMetrics"].SetValue(Vector4.Zero); }
@@ -241,7 +246,7 @@ public sealed class TerrainPass : FramePass
 
     public override void Check(List<string> problems)
     {
-        Want(Frame.Terrain, nameof(Frame.Terrain), problems);
+        if (!Frame.HasTerrain) Want(Frame.Terrain, nameof(Frame.Terrain), problems);
         Want(Frame.Lights, nameof(Frame.Lights), problems);
         Want(Frame.Meshes, nameof(Frame.Meshes), problems);
     }

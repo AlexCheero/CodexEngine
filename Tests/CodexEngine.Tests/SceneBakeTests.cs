@@ -376,6 +376,92 @@ static class SceneBakeTests
         Check.That(frame.Opaque.Count == 0, "gone with their cells");
     }
 
+    /// <summary>A second scene, sea, with ids the first has too and terrain tiles of its own from x 80 on.</summary>
+    static string Sea(Yard yard, int tileX = 2, float spacing = 5)
+    {
+        string folder = Path.Combine(yard.Project.Scenes, "sea"), ground = Path.Combine(yard.Project.Content, "seabed");
+        foreach (string old in new[] { folder, ground }) if (Directory.Exists(old)) Directory.Delete(old, true);
+        var files = TerrainFiles.Create(ground, new TerrainSettings { Spacing = spacing, TileSamples = 9, Materials = [], Layers = [new() { Name = "walk", Cell = spacing, Derived = true }] });
+        var tile = new TerrainTile { X = tileX, Z = 0, Heights = new ushort[81] };
+        Array.Fill(tile.Heights, files.Settings.SampleOf(2));
+        files.Save(tile);
+        float x = tileX * 8 * spacing + 5;
+        PrefabFile.SaveText(Path.Combine(folder, "scene.json"), """
+            {"Version": 1, "NextId": 310, "Nodes": [{"Id": 1, "Components": {"Name": {"Value": "sea"}, "LocalTransform": {}, "SceneGrid": {"CellSize": 10}, "TerrainRef": {"Folder": "seabed"}}}]}
+            """);
+        PrefabFile.SaveText(Path.Combine(folder, "cells", $"{(int)x / 10}_0.scene.json"), "{\"Version\": 1, \"Nodes\": [{\"Id\": 2, \"Parent\": \"1\", \"Prefab\": \"box\", \"Components\": {\"LocalTransform\": {\"Position\": [" + x + ", 2, 5]}}}]}");
+        var report = SceneBake.Bake(SceneSource.Open(folder, yard.Project.Prefabs), yard.Project.BakedOf("sea"), new() { Content = yard.Project.Content, CellSize = 20, Copied = Copied });
+        Check.That(report.Done, Text(report.Errors));
+        return yard.Project.BakedOf("sea");
+    }
+
+    [Test]
+    public static void SeveralScenesShareAWorld()
+    {
+        using var yard = new Yard();
+        Ground(yard);
+        foreach (string file in Directory.GetFiles(yard.File("cells"))) File.Delete(file);
+        PrefabFile.SaveText(yard.File("cells/0_0.scene.json"), "{\"Version\": 1, \"Nodes\": [{\"Id\": 2, \"Parent\": \"1\", \"Prefab\": \"box\", \"Components\": {\"LocalTransform\": {\"Position\": [5, 2, 5]}}}]}");
+        Check.That(yard.Bake().Done, "the first");
+        string sea = Sea(yard);
+
+        using var game = new Game(yard, load: 200, unload: 300).Go(40, 5);
+        var set = game.World.Service<SceneSet>();
+        var ground = game.World.Service<Terrain>();
+        int Boxes(string scene) { int n = 0; foreach (int id in Ids(game.World.Filter().With<FromScene>().With<Crate>().Build())) if (game.World.Get<FromScene>(id).Scene == FromScene.NumberOf(scene)) n++; return n; }
+        Check.That(ground.Tiles.Count == 4 && game.Top(100, 5) == null && Boxes("land") == 1 && Boxes("sea") == 0, "one alone");
+        int before = set.Revision;
+
+        var cells = new SceneCells(sea, game.World, yard.Prefabs(Copied), game.Collision, layer: 3);
+        var streamer = new WorldStreamer<SceneCell>(cells, cells.Streaming(200, 300));
+        Check.That(streamer.Preload(new(40, 0, 5), TimeSpan.FromSeconds(20)), "the second comes");
+        Check.That(set.All.Count == 2 && set.Find("sea") == cells && set.Find("land") == game.Cells && game.World.Service<SceneCells>() == game.Cells && set.Revision != before, "both are known");
+        Check.That(Boxes("land") == 1 && Boxes("sea") == 1 && FromScene.NumberOf("land") != FromScene.NumberOf("sea"), "the same id in each, told apart by the scene");
+        Check.That(cells.Terrain == ground && ground.Tiles.Count == 5 && MathF.Abs(game.Top(100, 30).Value - 2) < .01f && MathF.Abs(game.Top(30, 30).Value - 2) < .01f, "one ground to stand on");
+
+        bool Refused(string folder) { try { _ = new SceneCells(folder, game.World, yard.Prefabs(Copied), game.Collision, layer: 3); return false; } catch (InvalidOperationException) { return true; } }
+        Check.That(Refused(sea) && set.All.Count == 2, "not the same one twice");
+
+        streamer.Dispose(); cells.Dispose();
+        Check.That(set.All.Count == 1 && ground.Tiles.Count == 4 && Boxes("land") == 1 && Boxes("sea") == 0, "it goes alone");
+        Check.That(game.Top(100, 30) == null && MathF.Abs(game.Top(30, 30).Value - 2) < .01f, "and leaves the other its ground");
+        Check.That(Refused(Sea(yard, tileX: 1)), "a tile both have");
+        Check.That(Refused(Sea(yard, spacing: 4)), "grounds that do not fit");
+        Check.That(set.All.Count == 1 && ground.Tiles.Count == 4, "and nothing changed");
+    }
+
+    [Test]
+    public static void TheSceneryOfSeveralScenesIsDrawn()
+    {
+        using var yard = new Yard();
+        yard.Bake();
+        string folder = Path.Combine(yard.Project.Scenes, "far");
+        foreach (string file in Directory.GetFiles(yard.Place.Scene, "*.json", SearchOption.AllDirectories))
+            PrefabFile.SaveText(Path.Combine(folder, Path.GetRelativePath(yard.Place.Scene, file)), File.ReadAllText(file));
+        Check.That(SceneBake.Bake(SceneSource.Open(folder, yard.Project.Prefabs), yard.Project.BakedOf("far"), new() { Content = yard.Project.Content, CellSize = 20, Copied = Copied }).Done, "baked");
+        using var game = new Game(yard).Go(20, 20);
+        var frame = new FrameContext { Library = new MeshLibrary(name => new StaticMeshRenderer.Batch(new Microsoft.Xna.Framework.BoundingSphere(default, 1))) };
+        game.World.SetService(frame);
+        game.World.SetService(new CameraTarget { Width = 100, Height = 100 });
+        var pipeline = new EcsPipeline<ESystemCategory>(game.World, ESystemCategory.LateUpdate);
+        pipeline.Register(ESystemCategory.LateUpdate, w => new CameraSystem(w));
+        pipeline.Register(ESystemCategory.LateUpdate, w => new MeshGatherSystem(w));
+        pipeline.Register(ESystemCategory.LateUpdate, w => new SceneryGatherSystem(w));
+        int camera = game.World.Create();
+        game.World.Add(camera, new Camera { FieldOfView = MathF.PI / 2, Near = .1f, Far = 500 });
+        game.World.Add(camera, new WorldTransform { Position = new(30, 5, 100), Rotation = N.Quaternion.Identity, Scale = 1 });
+        game.World.Add<ActiveCamera>(camera);
+        int Seen() { pipeline.Tick(ESystemCategory.LateUpdate); return frame.Opaque.Count; }
+        int one = Seen();
+        var cells = new SceneCells(yard.Project.BakedOf("far"), game.World, yard.Prefabs(Copied), game.Collision, layer: 3);
+        var streamer = new WorldStreamer<SceneCell>(cells, cells.Streaming(30, 40));
+        Check.That(streamer.Preload(new(20, 0, 20), TimeSpan.FromSeconds(20)), "the second comes");
+        int both = Seen();
+        streamer.Dispose(); cells.Dispose();
+        int left = Seen();
+        Check.That(one > 0 && both == one * 2 && left == one, $"{one} seen, {both} with the second, {left} after it");
+    }
+
     [Test]
     public static void TheProjectsCommands()
     {

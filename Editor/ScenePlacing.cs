@@ -162,6 +162,35 @@ public sealed partial class SceneDocument
     }
 
     /// <summary>
+    /// Moves the selected entities, with all below them, to another open scene, where they stand as they stood here; they are selected there.
+    /// They get ids of that scene, and it is a step to undo in each of the two. Refused as a whole when one of them has to stay.
+    /// </summary>
+    public int MoveTo(SceneDocument other)
+    {
+        if (other == this) return 0;
+        var tops = Tops();
+        if (!tops.TrueForAll(id => CanLeave(id) && NodeOf(id).Layer == null)) throw new InvalidOperationException("nothing moved: the root, a layer and parts of a nested prefab stay");
+        tops.ForEach(Free);
+        foreach (int id in tops)
+            if (World.Have<SceneLayer>(id)) other.Into(SceneSource.LayerName(World.Get<SceneLayer>(id).Name.ToString()));
+        Settle(); other.Settle();
+        var stood = tops.ConvertAll(id => World.Get<WorldTransform>(id));
+        var branches = Branches(tops);
+        // (whose image it was is a matter of this scene's ids)
+        foreach (var branch in branches) foreach (var node in branch) node.Components.Remove(nameof(SymmetryOf));
+        var made = other.Make(branches.ConvertAll(b => (other.Root, b)));
+        for (int i = 0; i < made.Count; i++) other.Place(other.Find(made[i]), stood[i]);
+        other.Revision++;
+        other.Select(made);
+        other.Settle();
+        Take(tops);
+        Revision++;
+        Select([]);
+        Settle();
+        return made.Count;
+    }
+
+    /// <summary>
     /// Sets a new entity down, or a prefab, at a place in the scene and at its images, all one change. The first is selected.
     /// Returns them.
     /// </summary>

@@ -72,6 +72,10 @@ public sealed class EntityEditor
     bool OfScene => document is SceneDocument;
     /// <summary>The scene's ground, or null.</summary>
     Runtime.Terrains.Terrain Ground => (document as SceneDocument)?.Terrain?.Terrain;
+    /// <summary>Scenes shown beside the open one: the mouse meets what is in them too.</summary>
+    public IReadOnlyList<SceneDocument> Together = [];
+    /// <summary>A click took something of another scene: that one becomes the open one.</summary>
+    public Action<SceneDocument> Enter;
     public int Selected => document?.Find(document.Selected) ?? 0;
 
     public void Show(EntityDocument shown)
@@ -282,7 +286,18 @@ public sealed class EntityEditor
         }
         if (!click || Gizmo.Dragging) return;
         int id = Markers ? Near() : 0;
-        if (id == 0) id = Under(mx, my, []).Id;
+        if (id == 0)
+        {
+            (id, _, var of) = Under(mx, my, []);
+            if (id != 0 && of != document)
+            {
+                // (it alone: what is selected there from before is not seen here)
+                Enter((SceneDocument)of);
+                document.Selected = document.NodeOf(Whole(id)).Path;
+                Reveal(Selected);
+                return;
+            }
+        }
         if (id == 0) return;
         // In a scene a nested prefab as a whole; what is inside it when that is selected already.
         if (OfScene && Whole(id) is var whole && (input.Ctrl || !document.World.IsWithin(chosen, whole))) id = whole;
@@ -327,10 +342,30 @@ public sealed class EntityEditor
         return best;
     }
 
-    /// <summary>The surface under a pixel: whose mesh (0: the terrain), and where, or null for none. Entities being placed, with what is below them, are seen past.</summary>
-    (int Id, N.Vector3? At) Under(int x, int y, List<int> past)
+    /// <summary>
+    /// The surface under a pixel, in any scene that is shown: whose mesh (0: a terrain), where, or null for none, and in which
+    /// document. Entities being placed, with what is below them, are seen past.
+    /// </summary>
+    (int Id, N.Vector3? At, EntityDocument Of) Under(int x, int y, List<int> past)
     {
         var (from, direction) = view.Ray(x, y);
+        float nearest = float.MaxValue;
+        int best = 0;
+        EntityDocument of = null;
+        Meet(document, past);
+        if (OfScene) foreach (var other in Together) if (other != document) Meet(other, null);
+        return (best, of == null ? null : from + direction * nearest, of);
+
+        void Meet(EntityDocument d, List<int> seenPast)
+        {
+            if (Cast(d, from, direction, seenPast, ref nearest) is not { } hit) return;
+            best = hit; of = d;
+        }
+    }
+
+    /// <summary>What of one document a ray meets nearer than <paramref name="nearest"/>: a mesh's entity, 0 for its terrain, or null.</summary>
+    int? Cast(EntityDocument document, N.Vector3 from, N.Vector3 direction, List<int> past, ref float nearest)
+    {
         // The balls round the meshes first; then the triangles of those the ray goes through, the nearest ball first.
         near.Clear();
         foreach (int id in document.Shown(pick: true))
@@ -341,18 +376,22 @@ public sealed class EntityEditor
             var middle = at.Position + N.Vector3.Transform(mesh.Center * at.Scale, at.Rotation) - from;
             float radius = mesh.Radius * MathF.Abs(at.Scale), along = N.Vector3.Dot(middle, direction), off = middle.LengthSquared() - along * along;
             if (off > radius * radius || along < -radius) continue;
-            if (past.Exists(p => document.World.IsWithin(id, p))) continue;
+            if (past != null && past.Exists(p => document.World.IsWithin(id, p))) continue;
             near.Add((along - MathF.Sqrt(radius * radius - Math.Max(0, off)), id));
         }
         near.Sort();
-        int best = 0; float nearest = float.MaxValue;
+        int? best = null;
         foreach (var (begins, id) in near)
         {
             if (begins > nearest) break;
             if (meshes.Get(document.World.Get<MeshRef>(id).Mesh).Raycast(in document.World.Get<WorldTransform>(id), from, direction) is { } t && t < nearest) { nearest = t; best = id; }
         }
-        if (Ground?.TryRaycast(from, direction, Math.Min(nearest, 8000), out var ground) == true) return (0, ground);
-        return (best, best == 0 ? null : from + direction * nearest);
+        if ((document as SceneDocument)?.Terrain?.Terrain.TryRaycast(from, direction, Math.Min(nearest, 8000), out var ground) == true)
+        {
+            nearest = N.Vector3.Distance(from, ground);
+            best = 0;
+        }
+        return best;
     }
 
     // ---------------------------------------------------------------- over the picture
@@ -549,14 +588,14 @@ public sealed class EntityEditor
     }
 
     /// <summary>Keys as a list by folder; the one clicked, or null. "*" finds those with unsaved changes.</summary>
-    public static string List(EditorUi ui, IEnumerable<string> keys, string wanted, string chosen, Func<string, bool> dirty)
+    public static string List(EditorUi ui, IEnumerable<string> keys, string wanted, string chosen, Func<string, bool> dirty, Func<string, bool> beside = null)
     {
         string clicked = null;
         foreach (var folder in keys.Distinct().Order(StringComparer.Ordinal).GroupBy(k => k.LastIndexOf('/') is >= 0 and var i ? k[..i] : ""))
         {
             var found = folder.Where(k => wanted.Length == 0 || (wanted == "*" ? dirty(k) : k.Contains(wanted, StringComparison.OrdinalIgnoreCase))).ToList();
             if (found.Count == 0 || !ui.Section($"{(folder.Key == "" ? "(top)" : folder.Key)} ({found.Count})")) continue;
-            foreach (var k in found) if (ui.Item(k[(k.LastIndexOf('/') + 1)..], k == chosen, dirty(k), help: k)) clicked = k;
+            foreach (var k in found) if (ui.Item(k[(k.LastIndexOf('/') + 1)..], k == chosen, dirty(k), beside?.Invoke(k) == true ? Ink : null, k)) clicked = k;
         }
         return clicked;
     }

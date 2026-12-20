@@ -314,6 +314,7 @@ Sizes are relative (S, M, L). Each ends with its docs: `Docs/Editor.md` for what
 | S10 (built) | Bake button and live link | `Bake` and `Play` project keys; derived layers shown; a running game reloads a changed cell | M | S3 |
 | S11 (built) | Generated layers | a tool-written layer nested read-only, hand changes kept in `Inside`, orphans listed | M | S4 |
 | S12 | The stock frame in the editor | the editor's view is `Docs/Modularity.md` M7 | - | M7 |
+| S13 (built) | Several scenes together | the editor shows, picks in and saves several, `MOVE HERE` between them; `SceneSet`: several baked scenes in one world | M | S4, S5 |
 
 A first useful slice for an RTS map: S2, S5, S6, S7, S8, then a game-side bake. For a streamed city: S1 to S4, S9,
 S10, S11. S1 serves any game with attached parts and needs none of the rest.
