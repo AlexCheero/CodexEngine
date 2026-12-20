@@ -85,6 +85,13 @@ namespace Microsoft.Xna.Framework.Graphics
 			private set;
 		}
 
+		/// <summary>The sampler slot a texture parameter was compiled to (the vertex stage's after the pixel ones), or -1.</summary>
+		public int TextureSlot
+		{
+			get;
+			internal set;
+		} = -1;
+
 		#endregion
 
 		#region Internal Variables

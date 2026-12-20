@@ -27,11 +27,11 @@ public sealed class Inspector
 
     static int Order(string name) => name switch { nameof(Name) => 0, nameof(LocalTransform) => 1, nameof(MeshRef) => 2, _ => 3 };
 
-    public void Draw(PrefabDocument document, int id)
+    public void Draw(EntityDocument document, int id)
     {
         var node = document.NodeOf(id);
         ui.Label(document.Title(id), EditorUi.Ink);
-        ui.Label(node.Inside ? $"part of {NestedIn(document, id)}: changes are kept here only" : node.Prefab != null ? $"the prefab {node.Prefab}" : $"entity {node.Path}");
+        ui.Label(node is { Inside: true, Layer: not null } ? $"entity {node.Path[(node.Path.IndexOf('/') + 1)..]} of {node.Layer}: changes are kept in this scene" : node.Inside ? $"part of {NestedIn(document, id)}: changes are kept here only" : node.Prefab != null ? $"the prefab {node.Prefab}" : $"entity {node.Path}");
         int picked = document.Selection.Count;
         if (picked > 1) ui.Label($"{picked} selected, this is the last: only v (paste) changes all", EditorUi.Amber);
         var changed = document.ChangedHere(id);
@@ -69,12 +69,12 @@ public sealed class Inspector
         }
     }
 
-    void Paste(PrefabDocument document)
+    void Paste(EntityDocument document)
     {
         foreach (int id in document.Picked()) document.Set(id, copied.Type, ComponentJson.Read(copied.Value, copied.Type.Default()));
     }
 
-    static string NestedIn(PrefabDocument document, int id)
+    static string NestedIn(EntityDocument document, int id)
     {
         while (document.NodeOf(id).Inside) id = document.World.ParentOf(id);
         return document.NodeOf(id).Prefab;
@@ -206,9 +206,9 @@ public sealed class Inspector
         var text = symbol.ToString();
         bool changed = ui.Text(id, ref text, help ?? "empty", clears: false);
         if (changed) value = Symbol.Of(text);
-        if (info?.GetCustomAttribute<AssetPathAttribute>() is not { } asset || !ui.Fold(id + ".pick", "choose a file")) return changed;
+        if (info?.GetCustomAttribute<AssetPathAttribute>() is not { } asset || !ui.Fold(id + ".pick", asset.Extension == "" ? "choose a folder" : "choose a file")) return changed;
         string search = searches.GetValueOrDefault(id, "");
-        ui.Text(id + ".search", ref search, "search files");
+        ui.Text(id + ".search", ref search, asset.Extension == "" ? "search folders" : "search files");
         searches[id] = search;
         int shown = 0;
         foreach (var path in project.Assets(asset.Extension))

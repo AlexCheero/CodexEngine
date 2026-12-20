@@ -33,6 +33,8 @@ public sealed class DirectionalShadowMap : IDisposable
     readonly BoundingFrustum widest = new(Matrix.Identity);
     readonly Vector4[] cascadeData = new Vector4[MaxCascades];
     int current;
+    const uint Placed = 1, Drawn = 2;
+    Frame.CallOrder calls;
 
     public Vector3 Direction { get; private set; }
     public int Cascades => radius.Length;
@@ -41,6 +43,8 @@ public sealed class DirectionalShadowMap : IDisposable
 
     /// <summary>A cascade's view-projection as placed by the last <see cref="Position(Vector3)"/>: its caster volume (GPU culling).</summary>
     public Matrix CascadeViewProjection(int cascade) => viewProjection[cascade];
+    /// <summary>How wide a texel of the cascade being drawn is, in metres.</summary>
+    public float Texel => 2 * radius[current] / resolution;
 
     /// <param name="resolution">Texels along one side of each cascade.</param>
     /// <param name="radius">Half the width of the widest cascade, in world units.</param>
@@ -81,12 +85,14 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>Centres every cascade on one point.</summary>
     public void Position(Vector3 center)
     {
+        calls.Took(Placed, forgets: Drawn);
         for (int i = 0; i < radius.Length; i++) Place(i, center);
     }
 
     /// <summary>Places each cascade ahead of the eye by a share of its own size, so most of it lies in view.</summary>
     public void Position(Vector3 eye, Vector3 forward)
     {
+        calls.Took(Placed, forgets: Drawn);
         for (int i = 0; i < radius.Length; i++) Place(i, eye + forward * (radius[i] * Lead));
     }
 
@@ -179,6 +185,8 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>Binds and clears the atlas and starts the first cascade.</summary>
     public void Begin()
     {
+        calls.After(Placed, "DirectionalShadowMap.Begin", "Position");
+        calls.Took(Drawn);
         // DirectionalShadows.inc.slang reserves pixel sampler 1 for this target.
         if (gpu.Textures[1] == depth) gpu.Textures[1] = null;
         gpu.SetRenderTarget(depth);
@@ -192,6 +200,7 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>Directs drawing to one cascade's tile. Draw its casters with <see cref="ViewProjection"/>.</summary>
     public void BeginCascade(int index)
     {
+        calls.After(Drawn, "DirectionalShadowMap.BeginCascade", "Begin since the last Position");
         current = index;
         gpu.Viewport = new Viewport(index * resolution, 0, resolution, resolution);
     }
@@ -199,6 +208,8 @@ public sealed class DirectionalShadowMap : IDisposable
     /// <summary>Call after switching to the colour target. Disable for independently lit preview scenes.</summary>
     public void BindReceiver(Effect material, bool enabled)
     {
+        if (enabled) calls.After(Drawn, "DirectionalShadowMap.BindReceiver", "Begin since the last Position");
+        Frame.SamplerSlots.Check(material, "ShadowTexture", 1, "DirectionalShadowMap.BindReceiver");
         var p = material.Parameters;
         p["SunDirection"].SetValue(Direction);
         p["ShadowBasis"].SetValue(basis);

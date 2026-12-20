@@ -45,7 +45,7 @@ public sealed class StaticMeshRenderer : IDisposable
         internal MapSlot(string name,Texture2D current,bool ready){Name=name;Current=current;Ready=ready;}
     }
     /// <summary>Collects triangles by base texture, cutoff and authored material. Opaque spans come first.</summary>
-    sealed class Grouping(StaticMeshRenderer owner,string model)
+    sealed class Grouping(StaticMeshRenderer owner,string model,Func<string,Texture2D> texture = null)
     {
         readonly Dictionary<(string Texture,float Cutoff,SurfaceMaterial Material),List<int>> groups=new();
         readonly Dictionary<(string,uint),SurfaceMaterial> known=new();
@@ -75,7 +75,7 @@ public sealed class StaticMeshRenderer : IDisposable
                 {
                     var m=key.Material;
                     if(m.Blend!=blend)continue;
-                    spans.Add(new(indices.Count,faces.Count/3,owner.Texture(key.Texture),key.Cutoff,
+                    spans.Add(new(indices.Count,faces.Count/3,texture!=null?texture(key.Texture):owner.Texture(key.Texture),key.Cutoff,
                         owner.Map(m.Normal,FlatNormal),owner.Map(m.Mask,PlainMask),owner.Map(m.Glow,NoGlow),m.Factors,m.Emission,m.Blend));
                     indices.AddRange(faces);
                 }
@@ -91,11 +91,13 @@ public sealed class StaticMeshRenderer : IDisposable
         /// <summary>Has surfaces for <see cref="DrawBlended"/>.</summary>
         public bool HasBlended => Spans.Length>0 && Spans[^1].Blend;
 
-        internal Batch(StaticMeshRenderer owner,IEnumerable<(Geometry Geometry,Matrix World)> entries,string model)
+        /// <summary>For tests without a device: bounds and no surfaces.</summary>
+        internal Batch(BoundingSphere bounds){Bounds=bounds;Spans=[];}
+        internal Batch(StaticMeshRenderer owner,IEnumerable<(Geometry Geometry,Matrix World)> entries,string model,Func<string,Texture2D> texture = null)
         {
             var vertices=new List<SurfacePoint>();
             var min=new Vector3(float.MaxValue);var max=new Vector3(float.MinValue);
-            var groups=new Grouping(owner,model);
+            var groups=new Grouping(owner,model,texture);
             foreach(var (g,world) in entries)
             {
                 var normal=Matrix.Transpose(Matrix.Invert(world));
@@ -168,7 +170,7 @@ public sealed class StaticMeshRenderer : IDisposable
     readonly Dictionary<string, Texture2D> textures = new();
     readonly EffectParameter world, viewProjection, eye, albedo, cutoff;
     // Absent from effects that shade the base texture alone.
-    readonly EffectParameter normalMap, maskMap, glowMap, factors, emission;
+    readonly EffectParameter normalMap, maskMap, glowMap, factors, emission, blendedSurface;
     readonly SurfaceMaterials materials;
     // Map streaming. The game thread owns the slots; one worker reads the requested files in order.
     readonly Dictionary<string, MapSlot> maps = new();
@@ -220,6 +222,7 @@ public sealed class StaticMeshRenderer : IDisposable
         glowMap = shader.Parameters["GlowMap"];
         factors = shader.Parameters["Material"];
         emission = shader.Parameters["Emission"];
+        blendedSurface = shader.Parameters["BlendedSurface"];
 
         // The plain mask is full metalness and smoothness for the material's scales, no occlusion and 4% reflectance.
         foreach (var (name, color) in new[] { ("", Color.White), (FlatNormal, new Color(128, 128, 255)),
@@ -235,6 +238,8 @@ public sealed class StaticMeshRenderer : IDisposable
 
     /// <summary>Combine meshes by material in world or model space. The caller owns the resulting GPU buffers.</summary>
     public Batch CreateBatch(IEnumerable<(Geometry Geometry, Matrix World)> meshes) => new(this, meshes, null);
+    /// <summary>The same with base textures from elsewhere than this renderer's folder: the caller finds and owns them.</summary>
+    public Batch CreateBatch(IEnumerable<(Geometry Geometry, Matrix World)> meshes, Func<string, Texture2D> texture) => new(this, meshes, null, texture);
     public Batch CreateBatch(BakedSceneLight light) => new(this,light);
 
     /// <summary>The file name, kind-id, tells this model's materials from another's that look alike.</summary>
@@ -382,14 +387,17 @@ public sealed class StaticMeshRenderer : IDisposable
         shader.CurrentTechnique=technique ?? (InspectFrame ? frameTechnique : surfaceTechnique);world.SetValue(transform);
         DrawSpans(batch,false,everySurface);
     }
-    /// <summary>Draws the blended surfaces over the finished opaque scene with a technique that returns premultiplied colour.</summary>
-    public void DrawBlended(Batch batch,Matrix transform,EffectTechnique technique)
+    /// <summary>
+    /// Draws the blended surfaces over the finished opaque scene with a technique that returns premultiplied colour.
+    /// <paramref name="everySurface"/>: the opaque ones too, for a mesh seen through as a whole.
+    /// </summary>
+    public void DrawBlended(Batch batch,Matrix transform,EffectTechnique technique,bool everySurface = false)
     {
-        if(!batch.HasBlended)return;
+        if(!everySurface && !batch.HasBlended)return;
         var blend=gpu.BlendState;var depth=gpu.DepthStencilState;
         gpu.BlendState=blended;gpu.DepthStencilState=DepthStencilState.DepthRead;
         shader.CurrentTechnique=technique;world.SetValue(transform);
-        DrawSpans(batch,true,false);
+        DrawSpans(batch,true,everySurface);
         gpu.BlendState=blend;gpu.DepthStencilState=depth;
     }
     void DrawSpans(Batch batch,bool blend,bool every)
@@ -400,7 +408,7 @@ public sealed class StaticMeshRenderer : IDisposable
             if(!every && span.Blend!=blend)continue;
             albedo.SetValue(span.Map);cutoff.SetValue(span.Cutoff);
             normalMap?.SetValue(span.Normal.Current);maskMap?.SetValue(span.Mask.Current);glowMap?.SetValue(span.Glow.Current);
-            factors?.SetValue(span.Factors);emission?.SetValue(span.Emission);
+            factors?.SetValue(span.Factors);emission?.SetValue(span.Emission);blendedSurface?.SetValue(span.Blend?1f:0f);
             shader.CurrentTechnique.Passes[0].Apply();
             gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,batch.Vertices.VertexCount,span.Start,span.Primitives);
         }

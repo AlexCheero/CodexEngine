@@ -21,6 +21,14 @@ namespace CodexECS
         /// <summary>Starts or extends this system's declaration. Call from the constructor.</summary>
         protected ComponentAccess Declare() => Access ??= new ComponentAccess();
 
+        internal SystemOrder Ordering;
+
+        /// <summary>
+        /// Starts or extends what this system states about its place in the tick: what must have happened before it and
+        /// what it makes. Call from the constructor; it is checked when the pipeline is made and costs a tick nothing.
+        /// </summary>
+        protected SystemOrder Order() => Ordering ??= new SystemOrder();
+
         /// <summary>
         /// Before Tick: the unfinished jobs of earlier systems that conflict with this system's declaration.
         /// After Tick: the jobs this system left running, which later systems that conflict will wait for.

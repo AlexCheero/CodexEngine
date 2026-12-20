@@ -1,0 +1,36 @@
+using Microsoft.Xna.Framework;
+
+namespace CodexEngine.Rendering.Frame;
+
+/// <summary>One mesh to draw this frame.</summary>
+public struct DrawItem
+{
+    public StaticMeshRenderer.Batch Mesh;
+    public Matrix World;
+    /// <summary>Multiplies the mesh's colours.</summary>
+    public Vector3 Tint;
+    /// <summary>Below 1 the whole mesh is seen through.</summary>
+    public float Opacity;
+    /// <summary>In the world.</summary>
+    public BoundingSphere Bounds;
+    /// <summary>The entity it was gathered from, 0 for none.</summary>
+    public int Entity;
+}
+
+/// <summary>The meshes of a frame, in one array that is kept and doubled when it is full.</summary>
+public sealed class DrawList
+{
+    public int Count;
+    public DrawItem[] Items = new DrawItem[256];
+
+    public void Clear() => Count = 0;
+
+    /// <summary>A further item, empty. The reference holds until the next call.</summary>
+    public ref DrawItem Add()
+    {
+        if (Count == Items.Length) Array.Resize(ref Items, Count * 2);
+        ref var item = ref Items[Count++];
+        item = default;
+        return ref item;
+    }
+}

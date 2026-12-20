@@ -54,6 +54,9 @@ public sealed class LocalShadowAtlas : IDisposable
     const int Empty = -1, Stale = int.MinValue;
     int frame, cursor, current = -1;
     BoundingSphere reach;
+    readonly Comparison<int> staleFirst;
+    const uint Chosen = 1, Begun = 2, Unfinished = 4;
+    Frame.CallOrder calls;
 
     /// <summary>Lights that may hold shadows at once, up to the rows the atlas was made with.</summary>
     public int MaxLights { get; set; }
@@ -86,6 +89,12 @@ public sealed class LocalShadowAtlas : IDisposable
         effect = new Effect(gpu, File.ReadAllBytes(effectPath));
         depth = new RenderTarget2D(gpu, tile * 6, tile * rows, false, SurfaceFormat.Single, DepthFormat.Depth24, 0, RenderTargetUsage.PreserveContents);
         none = new Texture2D(gpu, 1, 1, false, SurfaceFormat.Single);
+        // (kept: made in Select it would be garbage every frame. The cursor moves only after the sort)
+        staleFirst = (a, b) =>
+        {
+            int age = faces[a].Drawn.CompareTo(faces[b].Drawn);
+            return age != 0 ? age : ((a - cursor + faces.Length) % faces.Length).CompareTo((b - cursor + faces.Length) % faces.Length);
+        };
         none.SetData(new[] { float.MaxValue });
         lights = new Row[rows];
         faces = new Face[rows * 6];
@@ -100,6 +109,7 @@ public sealed class LocalShadowAtlas : IDisposable
     /// </summary>
     public void Select(ClusteredLights lights, Vector3 eye, BoundingFrustum view)
     {
+        calls.Took(Chosen | Unfinished, forgets: Begun);
         frame++;
         queue.Clear();
         candidates.Clear();
@@ -152,12 +162,7 @@ public sealed class LocalShadowAtlas : IDisposable
                 if (face.Seen) queue.Add(r * 6 + f);
             }
         }
-        int start = cursor;
-        queue.Sort((a, b) =>
-        {
-            int age = faces[a].Drawn.CompareTo(faces[b].Drawn);
-            return age != 0 ? age : ((a - start + faces.Length) % faces.Length).CompareTo((b - start + faces.Length) % faces.Length);
-        });
+        queue.Sort(staleFirst);
         int budget = Math.Max(1, FacesPerFrame);
         if (queue.Count > budget) queue.RemoveRange(budget, queue.Count - budget);
         if (queue.Count > 0) cursor = (queue[^1] + 1) % faces.Length;
@@ -227,6 +232,8 @@ public sealed class LocalShadowAtlas : IDisposable
     /// <summary>Binds the atlas for drawing. Follow with <see cref="NextFace"/> until it returns false.</summary>
     public void Begin()
     {
+        calls.After(Chosen, "LocalShadowAtlas.Begin", "Select");
+        calls.Took(Begun);
         bool stale = false;
         for (int r = 0; r < rows && !stale; r++)
             for (int f = 0; f < 6; f++) stale |= lights[r].Kept && faces[r * 6 + f].Drawn == Stale;
@@ -249,7 +256,8 @@ public sealed class LocalShadowAtlas : IDisposable
     /// </summary>
     public bool NextFace()
     {
-        if (next >= queue.Count) { current = -1; return false; }
+        calls.After(Begun, "LocalShadowAtlas.NextFace", "Begin since the last Select");
+        if (next >= queue.Count) { current = -1; calls.Took(0, forgets: Unfinished); return false; }
         current = queue[next++];
         ref readonly var light = ref lights[current / 6];
         reach = new BoundingSphere(light.Position, light.Far);
@@ -290,6 +298,7 @@ public sealed class LocalShadowAtlas : IDisposable
     /// </summary>
     public void Apply(ClusteredLights lights)
     {
+        calls.Outside(Unfinished, "LocalShadowAtlas.Apply", "NextFace returned false");
         if (held.Count == 0) return;
         for (int i = 0; i < lights.Visible; i++)
         {
@@ -304,6 +313,8 @@ public sealed class LocalShadowAtlas : IDisposable
         var p = material.Parameters;
         var atlas = p["LocalShadowAtlas"];
         if (atlas == null) return;
+        calls.Outside(Unfinished, "LocalShadowAtlas.BindReceiver", "NextFace returned false");
+        Frame.SamplerSlots.Check(material, "LocalShadowAtlas", -1, "LocalShadowAtlas.BindReceiver");
         atlas.SetValue(enabled ? depth : none);
         p["LocalShadowGrid"].SetValue(new Vector4(1f / 6, 1f / rows, tile, spread));
         p["LocalShadowDepth"].SetValue(new Vector4(MaxRange, NearShare, enabled ? Strength : 0, 0));

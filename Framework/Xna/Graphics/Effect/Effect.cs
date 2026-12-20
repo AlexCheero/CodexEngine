@@ -203,7 +203,10 @@ namespace Microsoft.Xna.Framework.Graphics
 
 			// Textures go to their slots, as FNA bound an effect's sampler registers (a parameter left null keeps
 			// whatever the slot holds).
+			// A parameter this pass does not sample may still hold the target it draws into: no mistake, so not checked.
 			EffectProgram.Parameter[] all = p.Parameters;
+			GraphicsDevice.Textures.ignoreTargets = true;
+			GraphicsDevice.VertexTextures.ignoreTargets = true;
 			for (int i = 0; i < all.Length; i += 1)
 			{
 				int slot = all[i].Slot;
@@ -224,6 +227,9 @@ namespace Microsoft.Xna.Framework.Graphics
 					}
 				}
 			}
+
+			GraphicsDevice.Textures.ignoreTargets = false;
+			GraphicsDevice.VertexTextures.ignoreTargets = false;
 
 			// Sampler states the effect names override those fields of the slot's state.
 			EffectProgram.SamplerOverride[] overrides = p.Samplers;
@@ -306,6 +312,7 @@ namespace Microsoft.Xna.Framework.Graphics
 					(uint) p.StorageSize,
 					this
 				);
+				parameter.TextureSlot = p.Slot;
 				byIndex[i] = parameter;
 				parameters.Add(parameter);
 			}

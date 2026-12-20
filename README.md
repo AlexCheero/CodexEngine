@@ -6,10 +6,10 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 | --- | --- |
 | `CodexECS` | Entity storage, filters, systems and the pipeline, plus jobs, command buffers and pipeline assets |
 | `CodexNetworking` | Transport, serialization, snapshots and ECS synchronization |
-| `Runtime` | Pure entity presets, prefabs (trees of entities in JSON files), math, Jolt simulation primitives and the shared scene and mesh formats |
+| `Runtime` | Pure entity presets, prefabs (trees of entities in JSON files), math, Jolt simulation primitives, terrain heights and layers, and the shared scene and mesh formats |
 | `Framework` | The XNA-shaped framework (forked from FNA) over Vulkan, SDL3 and OpenAL: see `Docs/Vulkan-port.md` |
-| `Rendering` | Static and skinned mesh rendering, Forward+ clustered lights, GPU assets, Slang shader sources |
-| `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, an editor of particle effects (`Docs/Particles.md`) and a viewer of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |
+| `Rendering` | Static and skinned mesh rendering, Forward+ clustered lights, the state a frame's systems share (`Frame/`), GPU assets, Slang shader sources |
+| `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, an editor of particle effects (`Docs/Particles.md`) and an editor of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |
 | `Godot` | Editor-authored presets and components, content baking and integration with the consuming Godot project |
 | `ThirdParty` | Gum sources, plus BRUTAL notices and attribution |
 | `Ui` | Screens authored in the Gum tool, drawn by Gum's FNA runtime on `CodexEngine.Framework`: host, screen lookups, a standalone preview |
@@ -18,6 +18,41 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 The runtime consumes the Ahwoo BRUTAL Jolt package pinned in `Runtime/CodexEngine.Runtime.csproj`. The ECS and networking directories track their upstream repositories, [Codex ECS](https://github.com/AlexCheero/ECS) and [CodexNetworking](https://github.com/AlexCheero/CodexNetworking).
 
 `TextTable` (`Runtime/Localization`, namespace `CodexEngine.Localization`) holds a game's text in every language it ships. `Get(key)` and `Format(key, args)` return a row in the current language, falling back to the source language and then to the key. `Translate(text)` takes text written in the source language, as UI code drawing English literals passes it, and finds the row whose source text it is, ignoring case and keeping a leading indent; a row with positional fields (`Level {0}`) also matches text already formatted in English, and the values it reads back go into the translation. `Read` loads `{"Languages": [...], "Strings": {key: {code: text}}}`, and `Merge` adds a language from a flat `{key: text}` object, so translations can live apart from a table a tool rewrites. `Missing(code)` lists the rows a language lacks, and `Characters(code)` lists the characters its texts use, for baking and checking font glyphs. The pseudo locale `qps` accents and brackets the source text, so a capture shows any text that bypasses the table. Fonts and layout stay with the game's own UI.
+
+Cameras are entities. A `Camera` component (`Runtime/Cameras`, namespace `CodexEngine.Cameras`) is a view from the entity's `WorldTransform` along its -Z, so a camera can be the child of a car, part of a prefab, or moved by a controller with `Transforms.Set`. Tag the ones to consider with `ActiveCamera`, give the world a `CameraTarget` service (the window keeps its size in it) and list `CameraSystem` in `LateUpdate` after `TransformSystem`: it works out each one's `CameraView` (view and projection, right-handed, depth 0 to 1, not jittered) and puts `MainCamera` on the one with the highest `Priority`, the lowest id among equals. What draws reads `CameraView` on the `MainCamera` entity and nothing else, and states `Needs<CamerasComposed>()`. That is the seam: a game whose view is made another way, such as one that mirrors X, lists a system of its own in place of `CameraSystem` that writes the same components and makes the same mark. These components are for the picture only: never simulation state, never replicated.
+
+`FrameContext` (`Rendering/Frame`, namespace `CodexEngine.Rendering.Frame`) is the service the systems that draw a frame share: the view, the sun, the targets, the clock, the quality tier, the lists of what to draw and the rendering parts described below. `new FrameContext(gpu, effects, textures)` takes the folder of the engine's compiled effects (`Content` beside the program, where a build puts them) and the folder of the `.btex` textures, and makes the parts that need nothing more; then the game sets `Quality` and calls `MakeShadows(radius, casterDepth)` for the shadow maps that tier wants, and sets `Library` to a `MeshLibrary` over its content folder and `Sky` to its sky. A part a game does not want stays null. `MeshGatherSystem`, in `LateUpdate` after the cameras, clears the lists and fills them from `MeshRef` and `WorldTransform`: `Opaque` and `Blended` with what the camera sees, `Casters` with what reaches the sun's shadow map, in view or not; of those `SunShadowPass` draws the ones whose shadow can fall into view. `SmallestDrawn` leaves out meshes fewer pixels across than that (0, the default: none). A mesh with glass in it is in both `Opaque` and `Blended`. One with `Opacity` below 1 casts no shadow. The sun is the entity with the lowest id that has a `SunLight` (`Runtime/Lighting`), shining along its -Z; without one it stays as the game set it. The stock passes draw with `Surface.slang`'s `StaticLit` and `StaticGlass`, which light a Lambert surface in linear light by the sun, the sky's colour and the local lights, and take `MeshRef.Tint` and `Opacity`; a game's own material can take them from the `DrawItem`.
+
+`StockFrame.Default()` is the engine's frame as a pipeline asset: `CameraSystem`, `MeshGatherSystem` and `SceneryGatherSystem` in `LateUpdate`, and in `Draw` the group `Frame`, with one pass (`FramePass`, a system) for each rendering part, in the order the parts need. Use it as it is:
+
+```csharp
+world.SetService(frame);                        // the FrameContext above
+world.SetService(new CameraTarget { Width = width, Height = height });
+var host = new PipelineHost(world, StockFrame.Default());
+StockFrame.Apply(host, quality);                // switches off the passes the tier does not use, and the terrain's without one
+StockFrame.Check(host);                         // throws, listing every part that is missing or made wrongly
+// each frame:
+host.Tick(ESystemCategory.LateUpdate);
+host.Tick(ESystemCategory.Draw);
+```
+
+Change it as any pipeline: here a pass of the game's own, between the opaque meshes and the occlusion.
+
+```csharp
+var asset = StockFrame.Default();
+asset.Find(ESystemCategory.Draw, "Frame/Scene").Children.Insert(3, new PipelineEntry { Name = typeof(MyDecalPass).FullName });
+
+[System(ESystemCategory.Draw)]
+public sealed class MyDecalPass : FramePass
+{
+    public MyDecalPass(EcsWorld world) : base(world) => Order().Needs<OpaqueDrawn>().Before<OcclusionPass>();
+    public override void Tick(EcsWorld world) { /* draw on Frame.Scene, which is bound */ }
+}
+```
+
+Or leave it: list the passes wanted in a pipeline of the game's own, in a `*.pipeline.json` too, or call the parts by hand as the next paragraphs say. The marks a pass can need are in `Rendering/Frame/FrameMarks.cs`; a list in a wrong order fails when it is made and names both passes. `OcclusionPass` stays on in every tier, as it finishes the depth that later passes read, and asks the tier itself whether to darken. A view without perspective gets neither occlusion nor temporal smoothing. Without a `Sky` the frame shows `Backdrop`. With `Area` set the picture fills that part of `Output`, which must then keep its contents.
+
+In the Debug configuration (symbol `CODEX_FRAME_CHECKS`) the parts also throw when called out of turn, by a pass or by hand: a `Bind` with no `Build` since `Begin`, a shadow map drawn before `Position`, a `Resolve` with no `Jitter`. They also check that the sun's `ShadowTexture` is on sampler 1 and that no other texture of the effect shares a sampler with the parts'.
 
 `DirectionalShadowMap` takes a direction toward the sun, a texture resolution, a coverage radius and a light-space depth on either side of the centre, in world units. It can hold up to four nested cascades in one atlas, each a third as wide as the next, and filters with 4, 9 or 16 comparisons. Call `Position(eye, forward)` before collecting casters. On culling workers, use `Reaches` to find what can cast at all, independently of camera visibility. Call `Begin`, then for each cascade call `BeginCascade`, draw the casters that pass `Intersects` and render from `ViewProjection` using the stock `StaticShadow` and `AnimatedShadow` techniques or your own depth-writing material. `Intersects` leaves out a caster that a smaller cascade holds whole, so most casters are drawn once. Switch to the scene target and call `BindReceiver(material, true)` before drawing lit surfaces. Custom effects can include `Rendering/Shaders/DirectionalShadows.hlsl` and multiply direct sunlight by `SunVisibility(worldPosition, worldNormal)`. The include reserves pixel sampler 1. It takes screen-space derivatives, so call it before the first branch of a pixel shader: with a branch ahead of it, flat ground shadowed itself.
 
@@ -76,7 +111,23 @@ On FNA Gum draws containers, sprites, nine-slices, text and filled or stroked re
 
 ## Pipelines and jobs
 
-A pipeline asset is a JSON file with one ordered list of systems per category (`Init`, `Update`, `LateUpdate`, `FixedUpdate`, `LateFixedUpdate`, `OnEnable`, `OnDisable`, `Reactive`). Each entry holds the system's full type name and its `Active` and `NonPausable` flags. `PipelineAsset.Load(path).Build(world)` creates every system through its constructor taking one `EcsWorld`, and `PipelineHost` ticks the categories. Systems reach shared objects with `world.Service<T>()`. Mark a system with `[System(ESystemCategory.FixedUpdate)]` to offer it in the editor.
+A pipeline asset is a JSON file with one ordered list of systems per category (`Init`, `Update`, `LateUpdate`, `FixedUpdate`, `LateFixedUpdate`, `OnEnable`, `OnDisable`, `Reactive`, `Draw`). `Draw` is the picture: a game's window ticks it once a frame after `LateUpdate`. Each entry holds the system's full type name and its `Active` and `NonPausable` flags. `PipelineAsset.Load(path).Build(world)` creates every system through its constructor taking one `EcsWorld`, and `PipelineHost` ticks the categories. Systems reach shared objects with `world.Service<T>()`. Mark a system with `[System(ESystemCategory.FixedUpdate)]` to offer it in the editor.
+
+An entry can also be a group: a name with entries of its own, to any depth, or with another asset's entries of the same category (`Include`, a key that is the file `<key>.pipeline.json` beside the one that names it, or whatever the resolver given to `Build` returns).
+
+```json
+{"LateUpdate":[
+  {"Name":"Game.CameraSystem"},
+  {"Group":"Frame","Children":[
+    {"Group":"Shadows","Active":false,"Children":[{"Name":"Game.SunShadowSystem"}]},
+    {"Group":"Weather","Include":"Passes/Weather"}
+  ]}
+]}
+```
+
+In code: `asset.Group(category, "Frame").Add<T>().Group("Shadows").Add<U>()`, and `asset.Include(category, "Weather", other)`, which copies the other's entries at that moment. A tree ticks exactly as the flat list of its systems read from top to bottom: sync points, gating and batch groups take no notice of a group's border. What a group adds is a name, a switch and a pause rule over all that is below it (`host.Switch(category, "Frame/Shadows", on)`; a system runs when it and every group above it are active, and ticks while paused when it or a group above it is `NonPausable`), and a handle to tick that run alone: keep `host.Node(category, "Frame")` and call `host.Tick(category, node)`, which ends with a sync point of its own. A pipeline filled by hand does the same with `BeginGroup`, `Register`, `EndGroup`. A system still stands once in a category, whatever group it is in. `asset.Where(keep)` keeps the groups and drops those it empties; `asset.Flatten(category, list)` gives the systems in tick order with the flags they end up with.
+
+A system can state what its place in the tick must be, from its constructor: `Order().Needs<GridBuilt>().Makes<PathsFound>()`. A mark is any type, usually an empty struct beside the system that makes it. `Needs<T>()` asks for an earlier active system that makes `T` with none that `Ends<T>()` in between; `Needs<T>(optional: true)` asks only when some active system makes `T` at all, for one that also runs in a part of the pipeline; `After<TSystem>()` and `Before<TSystem>()` hold when both are listed. The list alone sets the order and nothing is sorted: the statements are checked when the pipeline is made (`PipelineAsset.Build`, so a subset made with `Where` too) and at each `PipelineHost.Switch`, which puts the switch back when it would break one. An unmet need throws a `PipelineOrderException` that names both systems; a thing made twice, made for nobody or ended for nothing, and a system in a category its `[System]` does not name, only go to `pipeline.OrderWarnings`. `FixedUpdate` and `LateFixedUpdate` are one sequence, `Update`, `LateUpdate` and `Draw` another; marks do not carry into the next tick. A pipeline filled by hand calls `pipeline.CheckOrder(problems, category => category, groups)` after its last `Register`. A tick does nothing for any of it. `CodexEditor.exe --check-pipelines` prints the same problems for every pipeline of a project without making a system, and exits with 1 on an error.
 
 `JobScheduler` runs single and batched jobs in dependency order. Give one to `EcsWorld.Jobs`; `RangeWorkers` exposes the scheduler it dispatches on. `filter.ScheduleParallel(body)` hands a body batches of pages to iterate. Jobs cannot change structure: they record into `world.CreateCommandBuffer()`, which plays back at the next sync point in an order that does not depend on thread assignment.
 
@@ -86,13 +137,105 @@ An `EcsBatchSystem` works through its entities a batch at a time on the job thre
 
 Work that one entity does to another in a fixed order cannot move into batches, but what it computes about itself first often can. A batch can read a body and work a result out into storage of its own, and the ordered pass takes the result when its turn comes, if it still stands. `RigidBody.Revision` counts what has been done to a body by hand since (an impulse, a velocity or pose set, its removal) and `CollisionWorld.Revision(layerMask)` what has been added, removed, moved or reshaped by hand in those layers; the solver's own motion counts for neither. Equal counts mean a pose, velocity, sleep state or query answer read earlier in the step still holds. Hand the result over by swapping array references, not by copying: the arrays a job thread wrote are in that processor's cache, and reading them all back on the owning thread costs most of what the threads saved.
 
-`PhysicsStepSystem` and `BodySampleSystem` are the collision world as pipeline systems. A game adds a `PhysicsStepRequest` to an entity, lists both systems, and reads each entity's `BodySample` afterwards. They need the world's `CollisionWorld` service.
+`PhysicsStepSystem` and `BodySampleSystem` are the collision world as pipeline systems. A game adds a `PhysicsStepRequest` to an entity, lists both systems, the step first (the sampler needs `PhysicsStepped`), and reads each entity's `BodySample` afterwards. They need the world's `CollisionWorld` service.
 
 Making and removing moving bodies allocates nothing once warm: the collision world reuses a removed body's collider and node, a removed joint and a disposed `BodyCollisionGroup` (once its last body has gone) for later ones, after the next solver step, so anything still holding them within the step sees them as they were. A `RigidBody` copy kept past its body's removal is stale: its `Collider` reads null and what it does goes nowhere. Drop references to colliders, joints and groups you have disposed; they may stand for something else later. Query probe shapes are cached per thread by kind and size (128 sets of 4), so a few hundred sizes stay made.
 
 ## Prefabs and the native editor
 
-Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), whether the children came with a prefab or were attached in play. Prefabs are JSON files of such trees, edited with `Tools/EditProject.ps1 -Project <game>`. See `Docs/Editor.md`.
+Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), whether the children came with a prefab or were attached in play. Prefabs are JSON files of such trees, edited with `Tools/EditProject.ps1 -Project <game>`. `Transforms.Set` moves an entity and `TransformSystem`, listed in the pipeline, brings the `WorldTransform`s below it up to date; nothing moved, nothing runs. See `Docs/Editor.md`.
+
+## Scenes
+
+A scene (`Runtime/Scenes`) is a prefab-shaped level in a folder, cut into files: `scene.json` (the root, its settings and what has no other place), `cells/<x>_<z>.scene.json` and `layers/<name>.scene.json`, each in the prefab file's format. `SceneSource` reads and writes them with no window; it is for tools and for a game's bake, not for the running game.
+
+```csharp
+var scene = SceneSource.Open("Content/Scenes/harbour", prefabs);   // a PrefabLibrary; loads scene.json only
+scene.LoadAll();                                                    // or LoadCell(x, z), LoadLayer(name), Unload(x, z)
+foreach (int id in scene.World.DescendantsOf(scene.Root)) Look(scene.StableIdOf(id), scene.NodeOf(id).Prefab, scene.World.Get<WorldTransform>(id));
+int crate = scene.Add(new PrefabNode { Prefab = "Props/crate" }, scene.Root);
+Transforms.Set(scene.World, crate, in place);
+scene.Save();                                                       // writes only the files something changed in
+```
+
+- `SceneGrid` on the root gives the cell size, 0 for none. Right under the root, an entity with a `SceneLayer` is kept in that layer's file, any other in the cell it stands in; what is below it goes along. `Save` moves it to another file when that changed, with its id, and deletes a cell's file with nothing left in it.
+- Ids are unique in the whole scene, and `NextId` in `scene.json` is the next one given. `StableIdOf` is the id, the same on every run; for an entity inside a nested prefab it is a negative hash of the instance's id and the path inside. A game puts it on what it spawns as `FromScene`.
+- A file that is wrong (an id twice or not below `NextId`, a prefab that is not there, a parent in another file) fails naming the file and the entity, and leaves what is loaded as it was. Two cells that were never loaded together are not compared.
+- Components no given assembly has are kept as they are.
+- A layer's file with `"Generated": true` at its top is a tool's: `Save` refuses changes to it. `Override(layer)` makes `scene.json` nest it and keep the changes; its entities then hang under the one that nests it (`OverrideOf`), with the same stable ids. `DropOverrides` goes back, `WithLost` names those with changes to entities that are gone. See `Docs/Editor.md`, "Generated layers".
+- `SymmetryOf` is the editor's: it says whose mirrored image an entity is. A game has no use for it.
+- `IsScenery(id, copied)` says what is only looked at: a mesh, when neither it nor anything above it has a component the game copies. Names and what says where a thing stands do not count.
+- For tools: `Create` makes a scene in an empty folder, `Keys` finds those under one, `ReadCell` reads and resolves a cell on any thread and `Take` makes its entities on the one that owns the scene, `Texts` and `Restore` take and put back files' contents (an entity that is the same stays the same entity), `ChangedOutside` names files that changed on disk. The editor's `SCENES` is made with them (`Docs/Editor.md`, "The scenes").
+
+### The bake and the run-time cells
+
+`SceneBake.Bake(source, folder, options)` makes a scene into what a game loads, with no device: for each run-time cell the scenery as a flat list, one mesh to collide with, what to spawn, and the terrain tiles the cell lies on. `CodexEditor.exe --bake <scene>` runs it from the command line. A game that wants something else writes its own over `SceneSource`.
+
+```csharp
+var report = SceneBake.Bake(SceneSource.Open("Content/Scenes/harbour", prefabs), "Content/Baked/Scenes/harbour",
+    new() { Content = "Content", CellSize = 64, Copied = copied });  // CellSize 0: one cell, for a scene loaded whole
+if (!report.Done) foreach (string error in report.Errors) Console.Error.WriteLine(error);
+
+var cells = new SceneCells("Content/Baked/Scenes/harbour", world, prefabs, collision, layer);
+var streamer = new WorldStreamer<SceneCell>(cells, cells.Streaming(load: 300, unload: 360));
+streamer.Update(player, velocity);      // each frame, between ticks
+streamer.Dispose(); cells.Dispose();    // in this order
+```
+
+- `copied` is the predicate the game's `PrefabLibrary` was made with; give both the same. A tree with a copied component in it is spawned, through the library, and gets a `FromScene` on each of its entities: tell them apart by its `StableId`, as the order cells come in differs. Meshes that are no part of something that lives are scenery. With none given a tree is scenery when it has meshes and nothing but names and places besides, else it is spawned whole.
+- A thing placed as its prefab is spawns that prefab. One with changes, or made in the scene, spawns a prefab of the scene's own, made in the library when its cell comes and kept; equal ones share it.
+- The root's own components (besides `SceneGrid` and `TerrainRef`) are an entity that is there from the start: `cells.Root`.
+- Nothing is written when something is wrong, and all of it is said, naming the entity: an id twice, a prefab or mesh that is not there, a change to an entity its prefab no longer has, a `GroundSnap` entity off the ground (`GroundSlack`), anything outside the terrain. The same scene gives the same bytes; files that are as they should be are not touched.
+- `Load` reads a cell, builds its collision shape and reads its prefabs and tiles on the streamer's threads; `Activate` adds and spawns, and costs about the entities spawned against `ActivationBudget`.
+- A terrain tile is added to the world's `Terrain` service (made if there is none) with the first cell on it and taken out with the last.
+- The scenery is drawn by `SceneryGatherSystem`, in the stock frame after `MeshGatherSystem`: it needs the `SceneCells` service, which registers itself. There are no coarser levels of a mesh in it yet. A game with its own renderer reads `cells.Active` and each cell's `Scenery`.
+- `cells.Watch()` looks for another bake from then on and `cells.Update()`, once a frame between ticks, puts the changed cells and tiles in place of the old. Their entities are deleted and spawned anew, with what the game did to them. For working on a scene, not for play. A prefab changed on disk, another cell size or other terrain settings need a new start.
+
+## Terrain
+
+`Terrain` (`Runtime/Terrain`) answers what the ground is at a point: its height, its normal, and the value of any layer the game declared. It is a service over square tiles that are added and removed as they stream. A scene says which terrain it stands on with a `TerrainRef` on one of its entities.
+
+```csharp
+var files = new TerrainFiles("Content/Scenes/harbour/terrain");    // reads terrain.json and which tiles there are
+var terrain = new Terrain(files.Settings);
+foreach (var (x, z) in files.Tiles) terrain.Add(files.Load(x, z));  // Load on any thread, Add on the one that owns the terrain
+world.SetService(terrain);
+
+terrain.TryHeight(x, z, out float metres);                          // false where no tile is loaded
+terrain.TryHeightSteps(xMillimetres, zMillimetres, out long steps); // integers only: the same on every machine
+byte cover = terrain.Layer("Cover").At(x, z);                       // keep the layer, it stays the same object
+```
+
+- A height is `Base + sample * Step` metres, the sample a 16-bit integer. A cell is two triangles, cut from sample (i, j) to (i + 1, j + 1), in both queries; what draws the ground or collides with it must cut it the same way. A simulation that must be bit-exact uses the integer query.
+- Tile (x, z) begins at x and z times the tile's size from the world's origin and has `TileSamples` (2^n + 1) samples a side, those on an edge shared with the neighbour. `Add` refuses a tile that does not meet its loaded neighbours and names the sample. A point on the far edge of the last tile is still on the terrain.
+- `SetSample` changes a sample in every loaded tile that has it. `Revision(x, z)` is another number after each change to a tile's heights and after it is added anew: make what came from the tile again then. A layer has revisions of its own.
+- `SetSamples`, `SetMaterials`, `SetWeights` and `ClearWeights` change rectangles and whole lists. `Changes` is another number after each change of anything.
+- `TryRaycast` finds where a ray first meets the surface, without a physics world. `GroundSeat.TrySeat` is where an entity with a `GroundSnap` stands, in the editor as in a game.
+- Queries allocate nothing and may come from any thread while no tile is added, removed or changed.
+
+It collides as one static body for each tile, `CollisionNode.AddHeightField(heights, side, spacing)`, cut along the same diagonal. `TerrainBodies` keeps them:
+
+```csharp
+var bodies = new TerrainBodies(collisionWorld, terrain, layer);
+bodies.Update();        // after tiles came, went or changed: makes those tiles' bodies again, else it costs nothing
+```
+
+The body is within 2 mm of the samples, so a ray cast down and `TryHeight` agree to a centimetre. A simulation that must be bit-exact asks the terrain, not the body.
+
+`TerrainRenderer` (`Rendering`) draws it: patches of 32 x 32 cells at four levels of detail, with skirts that close the gaps between levels, the tile's four materials blended, under the sun, shadows, local lights and fog of every surface (`LitSurface.inc.slang`). In the stock frame it is one field:
+
+```csharp
+frame.Terrain = new TerrainRenderer(gpu, frame.Effect("Terrain"), terrain, content, cache);   // pictures by the paths terrain.json names
+StockFrame.Apply(host, quality);                                                             // TerrainPass is on while there is one
+```
+
+It follows the terrain by itself and uploads only the patches that changed. `CoarserBelow` is how small a patch is on the screen, in pixels, when its next level is drawn. `ShowLayer` lays a layer over the ground in colours. A material without a picture is drawn in one colour. Without the stock frame: `Update`, `Cull`, `DrawCasters` in each shadow map, the light's bindings on `Material`, `Draw`; `TerrainPass` shows how.
+
+`TerrainImage` gives and takes the heights of all loaded tiles as one 16-bit grey PNG.
+
+The folder: `terrain.json` (`Spacing` and each layer's `Cell` in whole millimetres, given in metres), and for each tile `h_<x>_<z>.r16` (raw, low byte first), `w_<x>_<z>.png` (RGBA weights of up to four materials, which `tiles.json` names) and `<layer>_<x>_<z>.png` (8-bit grey). A layer with `"Derived": true` is the game's bake's to write, with `TerrainFiles.SaveLayer`; `Save` leaves it alone and `SetCell` refuses it. Keys of `terrain.json` the engine does not know are kept.
+
+`PngImage` reads and writes 8- and 16-bit PNGs with no device. It is what the layers and the texture preparation go through.
 
 ## Codex Editor (Godot)
 
@@ -100,4 +243,4 @@ Run `Edit.cmd` on Windows to open the standalone Godot .NET authoring project. T
 
 Projects that embed the workbench enable `res://addons/codex_engine/plugin.cfg` in their Godot project and store their entity presets in `res://Entities`. A project can set `codex/editor/entity_palette` to its own C# script derived from `EntityWorkbenchPalette` to expose game-specific components.
 
-The Pipeline dock, beside the Inspector, edits pipeline assets. Pick a `*.pipeline.json`, then add, remove, reorder (arrows or drag), activate and deactivate systems per category. The pause toggle on a row keeps that system ticking while the pipeline is paused, and a name in the warning colour is a system the game no longer exports. It looks for the files in the folder named by the `codex/editor/pipeline_directory` project setting, then `res://Pipelines`, then `Content/Pipelines` of the game the standalone editor sits in. The systems on offer come from `systems.json` in that folder, which the game writes from `SystemCatalog.ExportJson()`.
+The Pipeline dock, beside the Inspector, edits flat pipeline assets; one with groups or includes is only shown there and is edited in `CodexEditor` (`Docs/Editor.md`, "The pipelines"). Pick a `*.pipeline.json`, then add, remove, reorder (arrows or drag), activate and deactivate systems per category. The pause toggle on a row keeps that system ticking while the pipeline is paused, and a name in the warning colour is a system the game no longer exports. It looks for the files in the folder named by the `codex/editor/pipeline_directory` project setting, then `res://Pipelines`, then `Content/Pipelines` of the game the standalone editor sits in. The systems on offer come from `systems.json` in that folder, which the game writes from `SystemCatalog.ExportJson()`.

@@ -25,6 +25,9 @@ public sealed class PrefabLibrary
     public string PathOf(string key) => Path.Combine(Folder, key.Replace('/', Path.DirectorySeparatorChar) + PrefabFile.Extension);
     public bool Has(string key) => loaded.ContainsKey(key) || File.Exists(PathOf(key));
 
+    /// <summary>It was asked for before, or made.</summary>
+    internal bool Loaded(string key) => loaded.ContainsKey(key);
+
     public string[] Keys()
     {
         if (!Directory.Exists(Folder)) return [];
@@ -52,10 +55,27 @@ public sealed class PrefabLibrary
 
     public int Spawn(EcsWorld world, string key) => Get(key).Spawn(world);
 
-    /// <summary>A file with the prefabs in it opened out, level by level: the root first, parents before children, each one's children together.</summary>
-    public List<PrefabPart> Resolve(PrefabFile file, string key) => Resolve(file, [key]);
+    /// <summary>A prefab read and its values worked out: all but its entities, which <see cref="Take"/> makes.</summary>
+    internal sealed record Reading(string Key, List<PrefabPart> Parts, List<(ComponentType Type, object Value)>[] Values);
 
-    List<PrefabPart> Resolve(PrefabFile file, List<string> within)
+    /// <summary>The slow half of <see cref="Get"/>, from any thread. Null for <paramref name="file"/>: the key's own.</summary>
+    internal Reading Read(string key, PrefabFile file, Dictionary<string, PrefabFile> known)
+    {
+        var parts = Resolve(file ?? PrefabFile.Load(PathOf(key)), key, known);
+        return new(key, parts, Prefab.ValuesOf(Components, key, parts, unknown: false));
+    }
+
+    /// <summary>The quick half, on the library's thread. One that is loaded already stays.</summary>
+    internal Prefab Take(Reading read) => loaded.TryGetValue(read.Key, out var p) ? p : loaded[read.Key] = new Prefab(this, read.Key, read.Parts, read.Values);
+
+    /// <summary>A file with the prefabs in it opened out, level by level: the root first, parents before children, each one's children together.</summary>
+    /// <remarks>Reads files only: from any thread.</remarks>
+    public List<PrefabPart> Resolve(PrefabFile file, string key) => Resolve(file, key, new(StringComparer.Ordinal));
+
+    /// <summary>The same for several files in turn: a nested prefab's file is read once for all that share <paramref name="read"/>.</summary>
+    internal List<PrefabPart> Resolve(PrefabFile file, string key, Dictionary<string, PrefabFile> read) => Resolve(file, [key], read);
+
+    List<PrefabPart> Resolve(PrefabFile file, List<string> within, Dictionary<string, PrefabFile> read)
     {
         string At(string what) => $"{string.Join(" > ", within)}: {what}";
         var parts = new List<PrefabPart>();
@@ -71,7 +91,12 @@ public sealed class PrefabLibrary
                 continue;
             }
             if (within.Contains(node.Prefab)) throw new InvalidDataException(At($"{node.Prefab} is inside itself"));
-            var inner = Resolve(PrefabFile.Load(PathOf(node.Prefab)), [.. within, node.Prefab]);
+            if (!read.TryGetValue(node.Prefab, out var nested))
+            {
+                if (!File.Exists(PathOf(node.Prefab))) throw new FileNotFoundException(At($"entity {path} is the prefab {node.Prefab}, which is not there"), PathOf(node.Prefab));
+                read[node.Prefab] = nested = PrefabFile.Load(PathOf(node.Prefab));
+            }
+            var inner = Resolve(nested, [.. within, node.Prefab], read);
             for (int i = 0; i < inner.Count; i++)
             {
                 var p = inner[i];
@@ -80,12 +105,19 @@ public sealed class PrefabLibrary
                 if (i == 0) { p.Path = path; p.Prefab = node.Prefab; p.Bases.Insert(0, node.Prefab); p.Inside = false; }
                 else { p.Path = path + "/" + p.Path; p.Prefab = null; p.Inside = true; }
                 p.Base = PrefabPart.Copy(p.Components);
+                // (what is lost inside the nested one is for its own file to say)
+                p.Lost = null; p.Gone = null;
                 parts.Add(p);
             }
             inner[0].Change(node.Components, node.Removed);
+            if (node.Inside.Count == 0) continue;
+            var byPath = inner.ToDictionary(p => p.Path, StringComparer.Ordinal);
             foreach (var change in node.Inside)
-                // (one for an entity the nested prefab no longer has says nothing any more)
-                inner.Find(p => p.Path == path + "/" + change.Node)?.Change(change.Components, change.Removed);
+                // (one for an entity the nested prefab no longer has says nothing, and is kept to be told of)
+                if (!byPath.TryGetValue(path + "/" + change.Node, out var changed)) (inner[0].Lost ??= new()).Add(change);
+                else if (change.Removed.Contains(PrefabChange.Everything)) (inner[0].Gone ??= new()).Add(change.Node);
+                else changed.Change(change.Components, change.Removed);
+            if (inner[0].Gone is { } gone) LeaveOut(inner, gone, parts, parents);
         }
 
         var children = new Dictionary<string, List<int>>(StringComparer.Ordinal);
@@ -104,12 +136,27 @@ public sealed class PrefabLibrary
         if (order.Count != parts.Count) throw new InvalidDataException(At($"{parts.Count - order.Count} entities hang under none of the others"));
         return order;
     }
+
+    /// <summary>Takes entities of the nested prefab that was read last, with all below them, out of the parts.</summary>
+    static void LeaveOut(List<PrefabPart> inner, List<string> gone, List<PrefabPart> parts, List<string> parents)
+    {
+        int first = parts.Count - inner.Count;
+        var paths = gone.Select(g => inner[0].Path + "/" + g).ToHashSet(StringComparer.Ordinal);
+        var above = parents.GetRange(first, inner.Count);
+        parts.RemoveRange(first, inner.Count); parents.RemoveRange(first, inner.Count);
+        for (int i = 0; i < inner.Count; i++)
+        {
+            if (paths.Contains(above[i])) paths.Add(inner[i].Path);
+            if (paths.Contains(inner[i].Path)) continue;
+            parts.Add(inner[i]); parents.Add(above[i]);
+        }
+    }
 }
 
 /// <summary>A prefab ready to spawn.</summary>
 public sealed class Prefab
 {
-    readonly struct Part(IComponentDefault[] defaults, BitMask mask, int parent)
+    internal readonly struct Part(IComponentDefault[] defaults, BitMask mask, int parent)
     {
         public readonly IComponentDefault[] Defaults = defaults;
         public readonly BitMask Mask = mask;
@@ -135,28 +182,14 @@ public sealed class Prefab
     public readonly int Root;
     public readonly int[] Entities;
 
-    internal Prefab(PrefabLibrary library, string key, List<PrefabPart> parts)
+    internal Prefab(PrefabLibrary library, string key, List<PrefabPart> parts, List<(ComponentType Type, object Value)>[] read = null)
     {
         Key = key;
         Base = parts[0].Prefab;
         Bases = parts[0].Bases.ToArray();
         World = library.World;
-        var all = new Part[parts.Count];
-        var values = new List<(ComponentType Type, object Value)>[parts.Count];
-        for (int i = 0; i < parts.Count; i++)
-        {
-            values[i] = new();
-            foreach (var (name, json) in parts[i].Components)
-            {
-                var type = library.Components.Find(name) ?? throw new InvalidDataException($"{key}, entity {parts[i].Path}: no component called {name}");
-                try { values[i].Add((type, ComponentJson.Read(json, type.Default()))); }
-                catch (Exception e) when (e is InvalidOperationException or FormatException or InvalidDataException or ArgumentOutOfRangeException)
-                { throw new InvalidDataException($"{key}, entity {parts[i].Path}, {name}: {e.Message}", e); }
-            }
-            all[i] = Make(values[i], parts[i].Parent);
-        }
-        Entities = new int[all.Length];
-        Build(library.World, all, Group(all), Entities);
+        var values = read ?? ValuesOf(library.Components, key, parts, unknown: false);
+        Entities = MakeIn(library.World, PartsOf(values, parts));
         Root = Entities[0];
         Transforms.Update(library.World, Root);
 
@@ -170,6 +203,7 @@ public sealed class Prefab
             if (i > 0 && holds[i] && !library.World.Have<PrefabOnly>(Entities[i])) holds[parts[i].Parent] = true;
         }
         var kept = new List<Part>();
+        var paths = new List<string>();
         var to = new int[parts.Count];
         for (int i = 0; i < parts.Count; i++)
         {
@@ -178,10 +212,50 @@ public sealed class Prefab
             if (skip) continue;
             if (link) values[i].Add((null, new FromPrefab { Source = library.World.GetById(Entities[i]) }));
             kept.Add(Make(values[i], i == 0 ? -1 : to[parts[i].Parent]));
+            paths.Add(parts[i].Path);
         }
+        Paths = paths.ToArray();
         spawned = kept.ToArray();
         below = Group(spawned);
         ids = new int[spawned.Length];
+    }
+
+    /// <summary>The components of each part as values. One no assembly has is an error, or left out with <paramref name="unknown"/>.</summary>
+    internal static List<(ComponentType Type, object Value)>[] ValuesOf(ComponentCatalog components, string key, List<PrefabPart> parts, bool unknown)
+    {
+        var values = new List<(ComponentType Type, object Value)>[parts.Count];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = new();
+            foreach (var (name, json) in parts[i].Components)
+            {
+                var type = components.Find(name);
+                if (type == null && unknown) continue;
+                if (type == null) throw new InvalidDataException($"{key}, entity {parts[i].Path}: no component called {name}");
+                try { values[i].Add((type, ComponentJson.Read(json, type.Default()))); }
+                catch (Exception e) when (e is InvalidOperationException or FormatException or InvalidDataException or ArgumentOutOfRangeException)
+                { throw new InvalidDataException($"{key}, entity {parts[i].Path}, {name}: {e.Message}", e); }
+            }
+        }
+        return values;
+    }
+
+    static Part[] PartsOf(List<(ComponentType Type, object Value)>[] values, List<PrefabPart> parts)
+    {
+        var all = new Part[values.Length];
+        for (int i = 0; i < all.Length; i++) all[i] = Make(values[i], parts[i].Parent);
+        return all;
+    }
+
+    /// <summary>Parts of a file read and ready to be made in a world that is not the library's, without the components no assembly has.</summary>
+    internal static Part[] Read(ComponentCatalog components, string key, List<PrefabPart> parts) => PartsOf(ValuesOf(components, key, parts, unknown: true), parts);
+
+    /// <summary>Makes all the parts' entities, none left out, and returns them. With <paramref name="root"/> that entity is the first one.</summary>
+    internal static int[] MakeIn(EcsWorld world, Part[] parts, int root = 0)
+    {
+        var ids = new int[parts.Length];
+        Build(world, parts, Group(parts), ids, root);
+        return ids;
     }
 
     static Part Make(List<(ComponentType Type, object Value)> values, int parent)
@@ -231,6 +305,10 @@ public sealed class Prefab
             d.Apply(world, id);
         }
     }
+
+    /// <summary>The entities the last <see cref="Spawn(EcsWorld)"/> made, the root first, and what each is in the prefab: its path.</summary>
+    internal ReadOnlySpan<int> Spawned => ids;
+    internal readonly string[] Paths;
 
     /// <summary>How many entities a copy is.</summary>
     public int SpawnCount => spawned.Length;

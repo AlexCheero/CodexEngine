@@ -22,6 +22,8 @@ public sealed class TemporalAntialiasing : IDisposable
     Matrix lastViewProjection;
     bool hasHistory;
     int index;
+    const uint Jittered = 1;
+    Frame.CallOrder calls;
 
     /// <summary>The share of each new frame in the result. Lower is smoother and slower to follow change.</summary>
     public float Weight { get; set; } = .1f;
@@ -63,6 +65,7 @@ public sealed class TemporalAntialiasing : IDisposable
     /// </summary>
     public Matrix Jitter(Matrix projection, int width, int height)
     {
+        calls.Took(Jittered);
         index = index % 8 + 1;
         Offset = new Vector2(Halton(index, 2) - .5f, Halton(index, 3) - .5f);
         return Shift(projection, 2 * Offset.X / width, 2 * Offset.Y / height);
@@ -86,6 +89,8 @@ public sealed class TemporalAntialiasing : IDisposable
     /// </summary>
     public Texture2D Resolve(Texture2D source, Texture2D depth, Matrix view, Matrix projection)
     {
+        calls.After(Jittered, "TemporalAntialiasing.Resolve", "Jitter since the last Resolve");
+        calls.Took(0, forgets: Jittered);
         if (previous == null || previous.Width != source.Width || previous.Height != source.Height)
         {
             previous?.Dispose(); next?.Dispose();

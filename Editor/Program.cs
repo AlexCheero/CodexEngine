@@ -7,13 +7,21 @@ public static class Program
 {
     const string Usage = """
         CodexEditor.exe [--project <folder or codex.project.json>] [--open Folder/prefab] [--select name] [--size 1600x900]
-                        [--pipeline [name]] the game's pipelines in place of the prefabs, at the one named (Pipeline.Build)
+                        [--pipeline [name]] the game's pipelines in place of the prefabs, at the one named (Pipeline.Build);
+                                            --select then names a system or a group's path (Frame/Shadows)
+                        [--scene [name]]    the game's scenes in place of the prefabs, at the one named; --select then names an
+                                            entity or gives its id
+                        [--at x,y,z[,yaw,pitch]] with --scene: where the view stands, and how it is turned (degrees; pitch down)
                         [--particles [Folder/effect]] the game's particle effects in place of the prefabs, at the one named
                         [--capture f.png]   one picture of the window, then out (saves nothing)
                         [--at .1,.5,1]      with --particles and --capture: pictures at these seconds (f_1.png, f_2.png, ...; one: f.png)
                         [--particles-on-cpu] the particles moved on the CPU, not the GPU
         CodexEditor.exe --particle-fields                          every field of an effect's file, its default and what it does (no window)
         CodexEditor.exe --check-particles [name begins] [--project ...]  reads and plays the effects, prints what each does; 1 when one is bad (no window)
+        CodexEditor.exe --check-pipelines [name begins] [--project ...]  prints what is wrong with the order of the pipelines' systems; 1 when one could not be built (no window)
+        CodexEditor.exe --bake [scene] [--out folder] [--cell metres] [--project ...]  the stock bake of one scene, or of all: cells for SceneCells,
+                        written under Baked/Scenes in the content folder; the cells are the scene's own unless --cell says
+                        how large (0: one); 1 when something is wrong with a scene (no window)
         Without --project: the first codex.project.json in the current folder or above it, then in the editor's own or above that.
         """;
 
@@ -34,11 +42,15 @@ public static class Program
             return 1;
         }
         if (args.Contains("--check-particles")) return ParticleTools.Check(project.Particles, Value("--check-particles"));
+        if (args.Contains("--check-pipelines")) return PipelineTools.Check(new PipelineCatalog(project), Value("--check-pipelines"));
+        if (args.Contains("--bake")) return BakeTools.Bake(project, Value("--bake"), Value("--out"), Value("--cell") is { } metres ? float.Parse(metres) : null);
         var size = (Arg("--size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
         string pipeline = Arg("--pipeline") is { } name && !name.StartsWith("--") ? name : null;
-        float[] moments = Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
+        bool scenes = args.Contains("--scene");
+        float[] place = scenes ? Arg("--at")?.Split(',').Select(float.Parse).ToArray() : null;
+        float[] moments = scenes ? null : Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
         if (args.Contains("--particles") && Arg("--capture") != null) moments ??= [.5f];
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu")));
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place));
         app.Run();
         return 0;
     }

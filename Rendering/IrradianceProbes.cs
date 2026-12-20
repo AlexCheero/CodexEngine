@@ -150,6 +150,7 @@ public sealed class IrradianceProbes : IDisposable
 
     public void Bind(Effect material)
     {
+        Frame.SamplerSlots.Check(material, "ProbeAtlas", -1, "IrradianceProbes.Bind");
         material.Parameters["ProbeAtlas"].SetValue(atlas);
         material.Parameters["ProbeOriginStep"].SetValue(new Vector4(origin,inverseStep));
         material.Parameters["ProbeSize"].SetValue(size);

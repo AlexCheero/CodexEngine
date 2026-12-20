@@ -19,6 +19,8 @@ namespace CodexECS
         OnDisable       = 1 << 6,
         /// <summary>Created with the pipeline and never ticked: it subscribes to world reactions itself.</summary>
         Reactive        = 1 << 7,
+        /// <summary>The picture: a game's window ticks it once a frame, after LateUpdate.</summary>
+        Draw            = 1 << 8,
     }
 
     /// <summary>The categories an editor offers a system under.</summary>

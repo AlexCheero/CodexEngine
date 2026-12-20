@@ -31,16 +31,23 @@ A prefab is a tree of entities with components, in `<key>.prefab.json`:
 ```
 
 - Everything about an entity is in its components, name and transform too. `Parent` is the place in the tree. Fields left out have the component's default.
-- `Prefab` nests another one. `Components` then holds only the fields changed on its root, `Removed` the components taken off it, `Inside` the same for entities further in, by path.
+- `Prefab` nests another one. `Components` then holds only the fields changed on its root, `Removed` the components taken off it, `Inside` the same for entities further in, by path. `"Removed": ["*"]` in `Inside` leaves that entity out, with all below it.
+- A change in `Inside` for an entity the nested prefab no longer has does nothing. The editor keeps it in the file and lists it (in a scene under `LOST OVERRIDES`).
 - Which components there are: every public unmanaged `IComponent` struct in the assemblies given to `ComponentCatalog`, by type name. Nothing is registered by hand.
   `[NotAuthored]` leaves one out. `Entity` fields are not saved.
 - `PrefabLibrary.Get(key)` keeps each prefab as live entities in `library.World`, read with the same `Get` and `ChildrenOf` as any. `Spawn(world, key)` copies it into a game's world;
   each copy has `FromPrefab`, the entity it came from. An entity with `PrefabOnly`, and what is below it, is not copied: for data every copy shares.
   A game can also say which component types are copied at all (`PrefabLibrary`'s `copied`: its live state, say); then an entity with none of them is not made. `Prefab.Give` adds a component
   every copy starts with, worked out when the game loads the prefab; `Prefab.Spawn(world, root)` makes the copy on an entity that is there already, `Prefab.Complete(world, id)` gives one only the components it lacks.
-- `Transforms.Update(world, root)` writes the `WorldTransform`s of a tree from its `LocalTransform`s. It is called where a tree has moved; no system runs it by itself.
+- `Transforms` (`Runtime/Entities/Transforms.cs`) keeps `WorldTransform`s current. `Transforms.Set(world, id, local)` moves an entity in its parent's space and tags it with `TransformMoved`;
+  `TransformSystem`, listed in `LateFixedUpdate` (and `LateUpdate` when a frame moves things too), works out the tree below each tagged one and takes the tags off. With nothing tagged it is not ticked. It makes the order mark `TransformsCurrent`: a system that reads places states `Order().Needs<TransformsCurrent>()`.
+  - A driven root has no `LocalTransform`: the game writes its `WorldTransform` from its own pose components and calls `Transforms.Touch(world, id)`; its children follow.
+  - A `WorldTransform` is worked out, not simulation state. After a rollback the game writes its driven roots' places and calls `Transforms.TouchAll(world)`.
+  - `SetParent` leaves the transforms as they are, so the entity moves with its new parent: call `Touch` after it. `Transforms.SetParentKeepingPlace(world, child, parent)` leaves it where it stands.
+  - A spawned copy has its prefab's `WorldTransform`s: give its root a place with `Set` (or write it and `Touch`).
+  - `Transforms.Update(world, root)` and `UpdateBelow(world, root)` do a tree at once, where waiting for the system will not do.
 
-Fields are refined with `[Tooltip]`, `[Range]`, `[Degrees]` (kept in radians), `[AssetPath(".brm")]` (on a `Symbol`) and `[Sphere]` (a radius drawn in the view).
+Fields are refined with `[Tooltip]`, `[Range]`, `[Degrees]` (kept in radians), `[AssetPath(".brm")]` (on a `Symbol`; an empty ending for a folder) and, drawn in the view with grips to drag on the selected entity, `[Sphere]` (a radius) and `[Box]` (a `Vector3` of half extents). `[Path]` on a component makes the entity's children the points of a line, in their order: each is moved as any entity, Shift+click in the view adds one at the end. They come from the attribute alone, in prefabs and scenes. Ctrl on a grip: steps of 10 cm.
 
 ## The editor (`Editor/`, CodexEditor.exe)
 
@@ -51,8 +58,10 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Name` | the window's title |
 | `Assemblies` | built assemblies with the game's components, systems and pipelines |
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
-| `Content`, `Prefabs`, `Particles` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`) |
+| `Content`, `Prefabs`, `Particles`, `Scenes` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`, `Content/Scenes`) |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
+| `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
+| `Play` | the command `PLAY HERE` starts the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
 
 To set a game up:
 
@@ -63,17 +72,19 @@ To set a game up:
 
 On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.
 
+The view is drawn by the engine's stock frame (`README.md`, `StockFrame`) over a world of the view's own (`Editor/EntityPicture.cs`): every `MeshRef` with its tint and opacity, a fixed sun with shadows (a scene's own `SunLight` instead, when it has one), and occlusion (not in `FLAT`). Nothing of it is added to the prefab. A game's own materials and lights are not in it.
+
 - Add a component with ADD COMPONENT, take one off with its x. A change on an entity of a nested prefab is kept in the open file only and shows in amber; right click the component's title to go back.
 - The `c` in a component's title copies its values; on any entity, of any open prefab, `v` then pastes them over the same component, or `PASTE <component>` adds it.
 - `+ ENTITY`, `+ PREFAB` (then click one in the list), `COPY` (Ctrl+D), `DELETE` (Del). Drag an entity in the tree onto another to hang it there; it stays where it is in the view.
 - Left click picks. Handles: `MOVE` (W) arrows and squares, `TURN` (E) a ring round each axis, `SIZE` (R) one handle, as a transform has one scale.
   Ctrl while dragging: whole centimetres, steps of 5 degrees, tenths of the size.
-  `OWN AXES` (X) lays the arrows and rings along the entity's own axes instead of the prefab's (the last one picked, with several); Ctrl then steps the way moved, not the place. Arrow keys, Page Up and Page Down nudge by 5 mm (Shift 1 mm, Ctrl 5 cm).
+  `LOCAL` (X) lays the arrows and rings along the entity's own axes instead of the prefab's (the last one picked, with several); Ctrl then steps the way moved, not the place. Arrow keys, Page Up and Page Down nudge by 5 mm (Shift 1 mm, Ctrl 5 cm).
   Alt+click puts the entity on the surface under the mouse.
 - Ctrl+click, in the tree or the view, picks several or lets one go. Moving, turning (about the last one picked), size, `COPY`, `DELETE` and pasting a component then go for all of them;
   the inspector shows and changes the last one picked. An entity below another picked one goes along with it once.
   Dragging one of them in the tree hangs all of them under the new parent, each staying where it is in the view; not under one of themselves or what is below it.
-- Right drag turns the view, the middle button slides it, F frames all, Shift+F the entity.
+- Right drag turns the view, the middle button slides it, F frames what is selected, Shift+F all. 1 to 4 look from the front, the side, the top and the back, 5 is `FLAT`, 7 the plan: straight down, flat.
 - `MAKE IT A PREFAB`: the selected entity and all below it become a prefab file by the name in the box under the search, nested here in their place. Place and turn stay here, its root is at its own origin.
   The file is written at once and undo leaves it. When other prefabs change entities below the one selected, they are listed and it asks for a second click: those changes would be lost.
 - Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved`).
@@ -81,14 +92,107 @@ On the left are the prefabs, and under them the open one's entities; in the midd
 The prefab files, with the box under the search for the name (`Folder/name`; with the box empty, the button fills in a first guess to change). Undo does not cover these:
 
 - `NEW`: an empty prefab, written with SAVE. `COPY`: a file like the open prefab, unsaved changes included, written at once.
-- `RENAME`: the open prefab gets the name, in every prefab that nests it or is made from it too, open ones and their undo steps included. Only the key changes in those files. The `Name` component stays.
-- `DELETE`: refused while other prefabs use it; they are listed above the others, to open. Otherwise a second click deletes it; the file goes to `.codex/deleted`.
-- The editor knows prefab files only. A game's data, tools and code may name prefab keys too: search the project for the old key after renaming, and before deleting.
+- `RENAME`: the open prefab gets the name, in every prefab and scene that nests it or is made from it too, open ones and their undo steps included. Only the key changes in those files. The `Name` component stays.
+- `DELETE`: refused while other prefabs or scenes use it; they are listed above the others, to open. Otherwise a second click deletes it; the file goes to `.codex/deleted`.
+- The editor knows prefab and scene files only. A game's data, tools and code may name prefab keys too: search the project for the old key after renaming, and before deleting.
 
 - The entities that came with a nested prefab are moved or deleted in that prefab, not here.
 
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
-Meshes are `.brm`, textures `.btex` or `.png`. The editor edits prefabs; it does not run a game's systems.
+Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's systems.
+
+### The scenes
+
+`SCENES` (N) shows the project's scenes (`README.md`, "Scenes") in place of the prefabs; N again goes back. `--scene [name]` starts there, `--at x,y,z[,yaw,pitch]` (degrees) says where the view stands, and
+`--select` and `--capture` work as for prefabs. What is said above of entities, handles, the inspector, copying, picking several, undo and `MAKE IT A PREFAB` holds here too. Different is:
+
+- Left: the scenes, with `NEW` (by the name in the box; `Folder/name` too), then the open one's entities under the file each is kept in: `scene`, `cells/x_z`, `layers/name`. A file with unsaved changes is amber. Nested prefabs start folded.
+- Which file an entity is in follows from its place and its `SceneLayer`; moving it across a cell's border moves it to the other file, with its id. `SceneGrid` on the root gives the cells their size; their borders are drawn: blue loaded, grey not loaded, amber with changes not saved, red when the file could not be read.
+- `scene.json` and the layers are always loaded. Without a cell size so is everything; with one, only the cells near the view are ("Cells, layers and looking for things").
+- `+ PREFAB` opens the palette ("Placing"). `+ ENTITY` puts the new one beside the selected one, at the point the middle of the view looks at.
+- A click takes the whole prefab; clicking it again goes to the entity inside it. Arrow keys, Page Up and Page Down nudge by 10 cm (Shift 1 cm, Ctrl 1 m).
+- The right button held: the mouse looks round and W A S D, Q and E fly; the wheel then changes the speed (0.5 to 128 m/s) and Shift makes it four times that. With the button up those keys are the handles' again. The wheel alone goes nearer, the middle button slides.
+- A `Camera` is drawn as the outline of what it sees, a `SunLight` as an arrow the way it shines. `THROUGH` shows the selected camera's view until Esc. `LocalLight`s are not in the picture.
+- SAVE writes the files that changed, and only those. When one of them changed on disk since it was read, none is written and it is named; SAVE again overwrites it, `RELOAD` reads it anew.
+- Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-scenes/<scene>`).
+- `T` or `TERRAIN`: the brushes for the ground ("The terrain").
+- There is no button to rename or delete a scene: it is a folder, do it there.
+
+#### Cells, layers and looking for things
+
+- Cells within `REACH` metres (300) of the view or of what it looks at are read on other threads and appear one a frame. Those farther away go again, but not one with changes not saved or with something selected. `LOAD ALL` takes them all at once. Their sections in the list are folded until opened or until something in them is clicked in the view.
+- Undo loads the cells its step was in. A new `CellSize` loads all of them, and everything stays loaded until it is saved.
+- `LAYERS` lists each layer with `SHOWN`/`HIDDEN` and `FREE`/`LOCKED`. A locked one is seen but not clicked on, and nothing changes it. Both, and `REACH`, are how the editor shows the scene: they are kept in `.codex/view/scenes/`, not in the scene.
+- A click on a layer's name, or a name typed in the box, makes it the one new entities go to. `MOVE TO LAYER` puts the selected ones there, whole with the prefab they are part of; with an empty box it takes them out of their layer.
+- `FIND` looks through all the scene's files, loaded or not, with what is not saved: by name, prefab or id, by a component (the start of its name will do), or both. What a nested prefab brings with it counts. A click on one found loads its cell and goes there; `SELECT THEM` selects all and loads their cells.
+
+#### Generated layers
+
+A layer that a tool writes, not a hand:
+
+1. The tool writes `layers/<name>.scene.json` with `"Generated": true` beside `"Version"`. Each entity has the scene's root as its `Parent`, or another one of the file, and the same `Id` for the same thing on every run. The ids are the scene's: give the tool a range of its own (from 1000000 on, say). They may be above `NextId`.
+2. In the editor the layer is seen and selected, and nothing changes it or is put in it; `SAVE` never writes the file. After another run of the tool, `RELOAD`.
+3. `OVERRIDE HERE`, beside the layer's name or over a selected entity's components, lets it be changed. `scene.json` then nests the layer's file as a prefab (an entity with `"Prefab": "layers/<name>.scene.json"`) and keeps what is changed in `Inside` and what is deleted in `Removed`. The file is still the tool's, and entities nobody changed follow it. Stable ids stay as they were.
+4. `DELETED` lists the layer's entities deleted here, to put back. `AS GENERATED` gives up all changes to the layer. Right click on an amber component gives up one.
+5. When a run leaves out an entity that was changed here, the change is listed under `LOST OVERRIDES`. It stays in `scene.json`, and works again when the entity is back, until `LET GO`. Until then a bake calls it an error.
+
+Not possible in an overridden layer: copying its entities, hanging others under them, moving the layer as a whole. `GroundSnap` entities of a layer that is not overridden do not follow the terrain brushes: the tool puts them on the new ground.
+
+#### Placing
+
+1. `+ PREFAB`: the palette, the ten used last on top. Click a prefab to take it into the hand.
+2. Click in the view: one stands on the ground or mesh under the mouse (with neither, at height 0), with a `GroundSnap`. Drag: a row, one every `GAP` metres, all one step to undo.
+3. Ctrl held: on the crossings of a grid `GRID` metres wide (1). `TURN`, or [ and ] (15 degrees, with Shift 1), turns it; `RANDOM` turns each another way.
+4. Esc puts it out of the hand, Esc again closes the palette.
+
+`SYM` in the top bar is the brushes' symmetry ("The terrain"), and holds for entities too: mirrored in X, in Z, in both, or turned about the origin. What is placed, moved, turned, sized, copied, deleted or given another transform in the inspector is so at its images as well, also in cells not loaded.
+An image has a `SymmetryOf` that names the first of its group. It is turned as a mirror shows it, not itself mirrored. One moved away by itself (with symmetry off) no longer follows; moved back to within 5 cm, it does. Heights are not mirrored: each stands on its own ground. `+ ENTITY` makes images too; other components changed in the inspector are not copied to them.
+
+#### Baking and playing
+
+- `BAKE`, beside `NEW`, runs the project's `Bake` with `{scene}` (the scene's name) and `{at}` (where the view stands, as `--at` takes it: x,y,z,yaw,pitch) filled in, on the files as they are saved. Its output shows over the foot of the view, `x` stops it and then closes the panel. It went well when it ends with 0; the terrain's layers marked `"Derived": true` are then read again.
+- A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written.
+- `BAKED CELLS` beside `LOAD ALL` draws the borders of the cells the stock bake made, in violet.
+- `PLAY HERE` saves, bakes and, when that went well, starts `Play`. The game is left to itself: it runs on when the editor closes.
+- To see a change in a game that is already running, the game calls `SceneCells.Watch()` (`README.md`, "The bake and the run-time cells"); then `SAVE` and `BAKE` are enough.
+
+The editor knows nothing of what a bake writes. The command is run by `Editor/ProjectCommand.cs`.
+
+The work is in `Editor/SceneLoading.cs` (cells, layers, generated ones), `SceneFinder.cs` and `ScenePlacing.cs` (placing, images), none of which needs a window; `ScenePanels.cs`, `PlacingTools.cs` and `FieldShapes.cs` are the mouse and the panels.
+
+### The terrain
+
+`TERRAIN` (T) gives the mouse in a scene's view to a brush, and the panel on the right to the terrain the scene names with a `TerrainRef`; T again goes back to the entities. All its tiles are loaded. The ground is drawn, stood on and clicked in both modes, and `ALL` frames it.
+
+To make a map's ground from nothing:
+
+1. `NEW` scene, T. Give the size (the whole's side in metres), the spacing (metres from height to height) and the cells of a tile's side, then `NEW TERRAIN`: flat ground at height 0 with its middle at the origin. It is named on the scene's root and written with `SAVE` into the scene's `terrain` folder. Heights reach from -200 m to 455 m in steps of a centimetre.
+2. Under `LEVELS` add the heights plateaus lie on. They are `"Levels"` in `terrain.json`.
+3. Choose the symmetry with `SYM` in the top bar: off, mirrored in X, in Z, in both, or turned about the origin (how often: `TURNS` beside it). Every brush then works at all images at once, to the same numbers.
+4. Shape it with the brushes, `SAVE`.
+
+The brushes; `SIZE`, `PUSH` (strength) and `SOFT` (the share of the size over which it fades out) are in the top bar, `[` and `]` change the size:
+
+| Brush | What a drag does |
+| --- | --- |
+| `RAISE`, `LOWER` | lifts or digs; the strength is in metres a second |
+| `SMOOTH` | evens out |
+| `FLATTEN`, `HEIGHT` | brings the ground to the height under the first click, or to the one given |
+| `NOISE` | hills and hollows as long as it is held; how far apart is given on the right, `OTHER HILLS` takes another pattern |
+| `STAMP` | one click lays a picture down, white as high as the strength in metres. Load it under `PICTURE` with `AS STAMP` |
+| `PLATEAU` | snaps to the level chosen, or to the nearest |
+| `RAMP` | two clicks, an even slope between them, twice the size wide. Begin and end on the ground it is to join: the heights are those under the clicks |
+| `CLIFF` | steepens what lies between two levels |
+| `MATERIAL` | paints the material chosen. A tile takes four; a fifth is refused with a message until one of them is painted away |
+| `LAYER` | paints a value of the layer chosen, with the layer shown as colours. A layer with `"Derived": true` is shown, not painted |
+
+- Materials: `+ MATERIAL` adds one by its name and its picture's path under the content. Its normal map (`"Normal"`) and the metres one repeat covers (`"Scale"`, 4) are set in `terrain.json`, as layers are; `RELOAD` reads them.
+- `PICTURE`: `EXPORT` writes the whole terrain as one 16-bit grey PNG, `IMPORT` gives it the heights of one of the same size in samples.
+- A stroke is one step of undo, among those of the entities. It keeps the rectangles that changed.
+- Entities with a `GroundSnap` where the ground changed are put back on it when the stroke ends, in the same step.
+- `SAVE` writes the tiles that changed. A file of the folder that changed outside is named first, as with a scene's. `RELOAD` reads the folder again, and undo brings back what was here. Tiles not saved when the window closes wait with the scene.
+
+The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `TerrainDocument.cs` (files) and `Symmetry.cs`, none of which needs a window; `TerrainTools.cs` is the mouse and the panel.
 
 ### The particle effects
 
@@ -97,22 +201,45 @@ starts there. `Docs/Particles.md` has the rest: the files, the fields, checking 
 
 ### The pipelines
 
-`PIPELINES` (P) shows the game's pipelines in place of the prefabs, to look at only; P again goes back. `--pipeline [name]` starts there, with `--capture f.png` for a picture.
+`PIPELINES` (P) shows the game's pipelines in place of the prefabs; P again goes back. `--pipeline [name]` starts there, `--select` then names a system or a group's path (`Frame/Shadows`), and `--capture f.png` takes a picture. Those kept in a `*.pipeline.json` are edited here; one built in code is read-only, and the line over its systems says so (`built in code: Pipeline.Build`).
 
 Which there are is found, not listed (`Editor/PipelineCatalog.cs`):
 
 - every public static method of `Assemblies` that returns a `PipelineAsset` and needs no argument (optional ones keep their defaults);
 - one that needs only a `PipelineAsset` (the part a client predicts, say): it is given the first pipeline its class makes;
+- the same of the engine's own rendering: `StockFrame.Default`, the stock frame;
 - every `*.pipeline.json` under `Content`.
 
-A pipeline put together anywhere else (inside a method of the game's window, or in an assembly not listed) is not shown.
+A pipeline put together anywhere else (inside a method of the game's window, or in an assembly not listed) is not shown. Nor is one that is filled by hand as an `EcsPipeline` (`Register` calls, as MassFrontier's `MatchPipeline.Build` does): there is no `PipelineAsset` to find.
 
 - Left: the pipelines, and every component their systems name with how many do. Click a component to mark its systems; the others go dim, or away with `ONLY ITS SYSTEMS`. The end of a system's row then says what it does with it.
-- Middle: the systems by category, in the order they tick. A coloured bar joins batch systems that run as one parallel group (the two colours only tell neighbours apart). `jobs`: it declares its access and may run beside jobs. `off`, `ticks paused`: the entry's flags. Red: no loaded assembly has that system.
-- Right: the selected system: its summary and source line (click to open the file), how it runs, what gates it, its group, filters, components and services.
+- Middle: the systems by category, in the order they tick, with their groups (`README.md`, "Pipelines and jobs") as a tree: `-` and `+` fold a group, and its row says how many systems are below it. An included file's group starts folded, its rows dimmed: they are changed in their own file (`OPEN` on the right). A coloured bar joins batch systems that run as one parallel group (the two colours only tell neighbours apart). `jobs`: it declares its access and may run beside jobs. `off`, `ticks paused`: the entry's flags. A row that is dim is off, itself or by a group above it. Red: an error, the pipeline cannot be built (an order statement that does not hold, or a system no loaded assembly has). Amber: a warning. A folded group takes the colour of what is in it.
+- Right: the selected system: its summary and source line (click to open the file), what it states about its order (`ORDER`: what is wrong, what it needs and from which system, what it makes and for which), how it runs, what gates it, its parallel group, filters, components and services. For a group: its systems and the marks they make and need taken together, those from outside apart. With nothing selected (`n ERRORS, n WARNINGS`): everything that is wrong.
+
+Editing a file:
+
+| | |
+|---|---|
+| `+ SYSTEM` | a list to search, those whose `[System]` names the category first. The one clicked goes after the selected entry, or to the end of the selected group; a category's `+` adds at its end |
+| `+ GROUP` | an empty group there, by the name typed in the box over the systems |
+| `+ INCLUDE` | a group there whose entries are another file's |
+| `GROUP`, `UNGROUP`, `RENAME` | the selected entries (Ctrl+click, Shift+click; next to each other) become a group by the name in the box; a group gives its place to its entries, which keep what its flags did to them; a group takes the name in the box |
+| `UP`, `DOWN` (Alt+Up, Alt+Down), dragging | the selected entries move; from the end of a group, out of it. Drag them between rows, onto a group (to its end) or onto a category |
+| `active`, `ticks paused` on the right | the flags, of all that is selected |
+| `DELETE` (Del), `UNDO` (Ctrl+Z), `REDO` (Ctrl+Y) | 300 steps back |
+| `SAVE` (Ctrl+S), `RELOAD` | refused when the file changed on disk since it was read; `SAVE` again overwrites it |
+| `NEW` | an empty `Pipelines/<name>.pipeline.json` in the content |
+
+What would leave a file that cannot be read or built (a system twice in a category, two groups of one name side by side, a ring of includes) is refused and said. An order error is not: it shows in red until the list is put right. What is not saved when the editor closes waits in `.codex/unsaved-pipelines` and is taken up at the next start.
+
+`CodexEditor.exe --check-pipelines [name begins] [--project ...]` opens no window: it prints every problem of every pipeline found and exits with 1 when one has an error.
+
+The Godot dock edits flat files only: one with groups or includes is shown there and cannot be saved from it.
 
 A system is read from its compiled code, never constructed, so this is what its own methods name:
 
+- `Order()` statements are read there too, a subclass's and its base's; what a helper states for it is not. `PipelineAsset.Build` has the last word.
+- An event (a component with `[Replicated(ReplicationFlags.Event)]`) that a system filters for before the first system that adds one is a warning: it is gone by the next tick. A system that itself removes the event is not warned about, and one that adds it through a helper is not seen, so this can be wrong.
 - What the functions it calls do with components is not followed.
 - `sets` means a field of the component is assigned there (`=`, `+=`), or the whole of it. A `ref` handed to a function, or a change to a vector's X inside it, shows as `uses`.
 - A filter passed through a helper shows the helper's name (`+ Own()`), not what it adds. `may gate`: whether it gates is worked out when the system is made.

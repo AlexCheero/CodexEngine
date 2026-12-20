@@ -2,12 +2,21 @@
 #include "SurfaceInterface.inc.slang"
 #include "Mesh.vert.inc.slang"
 #include "Yard.frag.inc.slang"
+#include "Lit.frag.inc.slang"
 #include "Inspection.frag.inc.slang"
 
 
 
 //! technique StaticYard
 //!   pass P0 vertex=StaticVertex fragment=YardFragment
+
+
+// The stock frame's (Rendering/Frame): opaque and cut-out surfaces, then what is seen through, premultiplied.
+//! technique StaticLit
+//!   pass P0 vertex=StaticVertex fragment=LitFragment
+
+//! technique StaticGlass
+//!   pass P0 vertex=StaticVertex fragment=LitGlass
 
 
 //! technique StaticFrame

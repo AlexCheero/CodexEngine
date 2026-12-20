@@ -48,7 +48,7 @@ A port is done when all of these hold:
 | Parallel job | `filter.ScheduleParallel(body, pagesPerBatch, dependsOn)`; declared access `Declare().Read<T>().Write<T>()`, `Dependency`, `CompleteDependency()` | `Jobs/FilterJobs.cs`, `EcsSystem.cs` |
 | Scheduler | `world.Jobs = new RangeWorkers(n).Scheduler`; `JobScheduler.ScheduleRange / Run / Schedule`; `JobScheduler.CurrentThreadIndex` | `Jobs/JobScheduler.cs`, `Runtime/Jobs/RangeWorkers.cs` |
 | Structural changes from jobs | `world.CreateCommandBuffer()` each tick; played back at the next sync point ordered by sort key; `world.ReserveCommands<T>()` once at setup for a T that batches add or set (no allocation at the first such command on a thread) | `Jobs/EntityCommandBuffer.cs`, `EcsWorld.Jobs.cs` |
-| Pipeline | `PipelineAsset.Load(path)` or built in code with `asset.Add<TSystem>(category)`; `new PipelineHost(world, asset)`, `host.Start()`, `host.Tick(category)`; `asset.Where(type => ...)` for a subset | `Pipeline/PipelineAsset.cs` |
+| Pipeline | `PipelineAsset.Load(path)` or built in code with `asset.Add<TSystem>(category)`; `new PipelineHost(world, asset)`, `host.Start()`, `host.Tick(category)`; `asset.Where(type => ...)` for a subset; named groups of systems, to any depth: `asset.Group(category, "Frame").Add<TSystem>()`, `host.Switch(category, "Frame", on)`, `host.Tick(category, host.Node(category, "Frame"))` | `Pipeline/PipelineAsset.cs`, `EcsPipeline.cs` |
 | Freeing a handle a component holds | a static `Cleanup(ref T)` method on the component struct: the ECS calls it when the component is removed, its entity deleted, or a restore drops the slot | `ComponentMeta.cs` |
 | Services | `world.SetService<T>(obj)`, `world.Service<T>()`, `world.TryService<T>(out s)` | `EcsWorld.Jobs.cs` |
 | Snapshot / rollback | `SimulationRegistry` (`RegisterFromAttributes`, `Seal`), `SimulationLoop` (`Start`, `Advance`, `Rollback`, `TryHash`), `WorldHash` | `CodexNetworking/History/` |
@@ -66,6 +66,11 @@ A port is done when all of these hold:
 | Navigation | Layered grids and flow fields (`LayeredNavigationGrid`, `LayeredNavigation`: `Rebuild`, `Next`, `RouteCost`); lockstep-safe raster grids: `NavigationRaster` (blocked cells, owner stamps, exact `ClearSweep` / `DiscClear`, `Clearance`), `LayeredNavigationGrid.FromRaster` with `ClearanceClasses.Collapse`, the integer API on `NavPoint` (`Resolve`, `ClearWalkSegment`, `Seek`, `SnapGoal`, `Rebuild`), and any-angle legs over a raster grid's field (`Anchor`, `Remaining`, `Leg`, `RemainingFrom`, `FarthestLegEnd`) | `Runtime/Navigation/`, `Docs/Raster-navigation.md` |
 | Sound | `SoundBudget`, `OneShotBank` (one-shots); `LoopBudget`, `LoopBank` (looped voices, virtualized) | `Audio/` |
 | Local lights | `LocalLight`, `LightFlash`, `world.Spawn(light)`, `LightFlashSystem` | `Runtime/Lighting/` |
+| The sun as an entity | `SunLight` | `Runtime/Lighting/` |
+| Cameras | `Camera`, `ActiveCamera`, `CameraSystem`; read `CameraView` on the `MainCamera` entity | `Runtime/Cameras/` |
+| A scene's source files, for tools and bakes | `SceneSource`, `SceneGrid`, `SceneLayer`, `GroundSnap`; `FromScene` on what a scene spawned | `Runtime/Scenes/` |
+| The frame itself | `StockFrame.Default()`, a pipeline of `FramePass` systems; `StockFrame.Apply`, `Check` | `Rendering/Frame/` |
+| What a frame draws | `FrameContext` service, `MeshGatherSystem` (from `MeshRef`), `MeshLibrary` | `Rendering/Frame/` |
 
 ## 3. Where state goes
 
@@ -153,7 +158,7 @@ Rules that follow from the table:
 7. A filter built in a constructor gates the system: with every such filter empty, `Tick` is not called. Build a
    filter with `Build(gateSystem: false)` when it is a lookup aid and must not gate.
 8. Categories: simulation systems are `FixedUpdate` (and `LateFixedUpdate` for end-of-tick bookkeeping); presentation
-   systems are `Update` / `LateUpdate`; `Init` creates the first entities. Simulation and presentation systems are
+   systems are `Update` / `LateUpdate` / `Draw`; `Init` creates the first entities. Simulation and presentation systems are
    never in the same category list.
 9. The pipeline is built in code (`new PipelineAsset().Add<T>(category)...`) or loaded from `*.pipeline.json`; either
    way one place lists every system in order. When the list is a JSON asset, write `systems.json` from
@@ -162,6 +167,9 @@ Rules that follow from the table:
 10. A system that only the server runs (AI, spawning) and one that the predicting client also runs (movement of the
     owned avatar) are told apart by a game-side marker (an attribute or an interface), and the client's prediction
     pipeline is `asset.Where(type => marked)`.
+11. Where a wrong order has cost time, state it: `Order().Needs<GridBuilt>()` in the reader's constructor and
+    `Order().Makes<GridBuilt>()` in the maker's (`Pipeline/SystemOrder.cs`). Building the pipeline, or a subset of it,
+    then fails naming both systems. It checks the list, it does not sort it. A pipeline filled by hand calls `CheckOrder`.
 
 ## 6. `ref` and `in`
 

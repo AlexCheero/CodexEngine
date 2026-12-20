@@ -78,6 +78,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// </summary>
     public void BeginScene(RenderTarget2D scene)
     {
+        calls.Took(Begun);
         Prepare(scene);
         targets[0] = new RenderTargetBinding(scene);
         gpu.SetRenderTargets(targets);
@@ -87,6 +88,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// <summary>Scene colour and depth must preserve their contents across target switches.</summary>
     public void BeginOpaque(RenderTarget2D scene)
     {
+        calls.Took(Begun);
         Prepare(scene);
         gpu.SetRenderTarget(ambientDepth);
         gpu.Clear(ClearOptions.Target,NoSurface,1,0);
@@ -97,7 +99,15 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// <summary>
     /// Ends the opaque pass without occlusion: the scene alone stays bound and <see cref="Surfaces"/> can be read.
     /// </summary>
-    public void EndOpaque() => gpu.SetRenderTarget((RenderTarget2D)targets[0].RenderTarget);
+    public void EndOpaque()
+    {
+        calls.After(Begun, "ScreenSpaceAmbientOcclusion.EndOpaque", "BeginScene or BeginOpaque since the last opaque pass ended");
+        calls.Took(0, forgets: Begun);
+        gpu.SetRenderTarget((RenderTarget2D)targets[0].RenderTarget);
+    }
+
+    const uint Begun = 1;
+    Frame.CallOrder calls;
 
     void Prepare(RenderTarget2D scene)
     {
@@ -127,6 +137,8 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// </summary>
     public void Apply(Matrix projection, float radius, float strength)
     {
+        calls.After(Begun, "ScreenSpaceAmbientOcclusion.Apply", "BeginScene or BeginOpaque since the last opaque pass ended");
+        calls.Took(0, forgets: Begun);
         gpu.SetRenderTarget(occlusion);
         var blend = gpu.BlendState;
         var depth = gpu.DepthStencilState;

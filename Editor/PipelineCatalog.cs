@@ -7,18 +7,16 @@ using E = System.Reflection.Emit;
 
 namespace CodexEngine.Editor;
 
-/// <summary>A pipeline the project has: made by its code or read from a file.</summary>
-public sealed record PipelineSource(string Name, string Help, Func<PipelineAsset> Open);
+/// <summary>A pipeline the project has: made by its code, or read from a file (then <paramref name="File"/>, else null).</summary>
+public sealed record PipelineSource(string Name, string Help, Func<PipelineAsset> Open, string File = null);
 
 /// <summary>
-/// The project's pipelines, found by themselves: every public static method of the game's assemblies that returns a
+/// The project's pipelines, found by themselves: every public static method of the game's assemblies, and of the engine's rendering, that returns a
 /// <see cref="PipelineAsset"/> and needs nothing given, or only the pipeline it takes its part from (it is given the first
 /// one its class makes), and every *.pipeline.json of the content. Making the list of a pipeline runs none of its systems.
 /// </summary>
 public sealed class PipelineCatalog
 {
-    const string Ending = ".pipeline.json";
-
     readonly EditorProject project;
     readonly Dictionary<Type, SystemFacts> facts = new();
     public readonly List<PipelineSource> Sources = new();
@@ -28,7 +26,8 @@ public sealed class PipelineCatalog
         this.project = project;
         // (the game's assemblies came after the catalog may first have looked)
         SystemCatalog.Refresh();
-        foreach (var assembly in project.Assemblies)
+        // (the engine's own stock frame after the game's)
+        foreach (var assembly in project.Assemblies.Append(typeof(Rendering.Frame.StockFrame).Assembly))
             foreach (var type in TypesOf(assembly))
             {
                 if (type.ContainsGenericParameters) continue;
@@ -44,8 +43,17 @@ public sealed class PipelineCatalog
                         Sources.Add(new(name, $"Made by {type.FullName}.{maker.Name} from {first.Name}", () => Make(maker, Make(first, null))));
                 }
             }
-        foreach (var file in project.Assets(Ending))
-            Sources.Add(new(file[..^Ending.Length], file, () => PipelineAsset.Load(Path.Combine(project.Content, file))));
+        foreach (var file in project.Assets(PipelineDocument.Ending)) AddFile(file[..^PipelineDocument.Ending.Length]);
+    }
+
+    /// <summary>The pipeline of a file of the content, by its key; made known when it was not.</summary>
+    public PipelineSource AddFile(string key)
+    {
+        if (Sources.Find(s => s.File != null && s.Name.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } known) return known;
+        var path = PipelineDocument.PathOf(project.Content, key);
+        var source = new PipelineSource(key, key + PipelineDocument.Ending, () => PipelineAsset.Load(path), path);
+        Sources.Add(source);
+        return source;
     }
 
     static ParameterInfo[] Needs(MethodInfo maker) => maker.GetParameters().Where(p => !p.IsOptional).ToArray();
@@ -105,7 +113,36 @@ public sealed class SystemFacts
     public readonly List<FilterFacts> Filters = new();
     public readonly Dictionary<Type, ComponentUse> Components = new();
     public readonly SortedSet<string> Services = new(StringComparer.Ordinal);
+    /// <summary>What it states about its order (SystemOrder), in the order its code says it.</summary>
+    public readonly List<(Type Mark, bool Optional)> Needs = new();
+    public readonly List<Type> Makes = new(), Ends = new(), After = new(), Before = new();
     internal SystemSource Source;
+    static readonly Dictionary<Type, bool> events = new();
+
+    public OrderFacts OrderOf(string path, ESystemCategory category, bool active) => new()
+    {
+        System = Type, Path = path, Category = category, Active = active, Needs = Needs, Makes = Makes, Ends = Ends, After = After, Before = Before,
+    };
+
+    /// <summary>
+    /// A component that lives one tick: it carries a ReplicatedAttribute whose flags have Event. Told by names, as the
+    /// editor does not know the networking library.
+    /// </summary>
+    public static bool IsEvent(Type component)
+    {
+        if (events.TryGetValue(component, out bool known)) return known;
+        bool found = false;
+        try
+        {
+            foreach (var data in component.GetCustomAttributesData())
+                if (data.AttributeType.Name == "ReplicatedAttribute")
+                    foreach (var flags in data.ConstructorArguments)
+                        if (flags.ArgumentType.IsEnum && flags.ArgumentType.GetField("Event")?.GetRawConstantValue() is { } one)
+                            found |= (Convert.ToInt64(flags.Value) & Convert.ToInt64(one)) != 0;
+        }
+        catch (Exception e) when (Unresolved(e)) { }
+        return events[component] = found;
+    }
 
     public SystemFacts(Type type)
     {
@@ -190,6 +227,13 @@ public sealed class SystemFacts
         }
         else if (owner == typeof(ComponentAccess)) Note(given, called.Name == "Write" ? ComponentUse.Writes : ComponentUse.Reads);
         else if (owner == typeof(EcsSystem)) Declares |= called.Name == "Declare";
+        else if (owner == typeof(SystemOrder))
+        {
+            // (what a generic helper states is not known here)
+            if (given is not { IsGenericParameter: false }) return;
+            if (called.Name == "Needs") Needs.Add((given, last == true));
+            else (called.Name switch { "Makes" => Makes, "Ends" => Ends, "After" => After, "Before" => Before, _ => null })?.Add(given);
+        }
         else if (owner == typeof(EcsWorld) && called.Name is "Service" or "TryService" or "SetService")
         {
             if (given is { IsGenericParameter: false }) Services.Add(NameOf(given));

@@ -130,6 +130,21 @@ public sealed class EditorUi : IDisposable
 
     bool IsOver(Rectangle r) => held == null && panel.Contains(mouse.X, mouse.Y) && r.Contains(mouse.X, mouse.Y);
     bool Visible(Rectangle r) => r.Intersects(panel);
+
+    /// <summary>Scrolls the panel, from the next frame on, so that the next row is in sight.</summary>
+    public void ScrollHere()
+    {
+        if (y >= panel.Y && y + Row <= panel.Bottom) return;
+        scrolls[panelId] = Math.Max(0, y - top - panel.Height / 2);
+    }
+
+    /// <summary>The next row of a long list is out of sight: then it takes its place and is not to be laid out.</summary>
+    public bool SkipRow()
+    {
+        if (rowCells > 0 || y + Row > panel.Y && y < panel.Bottom) return false;
+        y += Row;
+        return true;
+    }
     void Fill(Rectangle r, Color c) => batch.Draw(pixel, r, c);
 
     void Write(string s, int x, int y, Color c, int width)
@@ -162,14 +177,24 @@ public sealed class EditorUi : IDisposable
     }
 
     /// <summary>A section's title; clicked, it folds. True: its rows show.</summary>
-    public bool Section(string title, Color? ink = null, string help = null) => Section(title, ink, help, [], out _);
+    /// <param name="closed">It is folded until clicked.</param>
+    /// <param name="open">It is opened now, however it was.</param>
+    public bool Section(string title, Color? ink = null, string help = null, bool closed = false, bool open = false)
+    {
+        string id = panelId + "#" + title;
+        if (open && closed) folded.Add(id); else if (open) folded.Remove(id);
+        return Section(title, ink, help, [], out _, closed);
+    }
 
     /// <summary>A section with small buttons at its end, the first one last: each a sign and what it does. <paramref name="sign"/>: the one clicked, or 0.</summary>
-    public bool Section(string title, Color? ink, string help, ReadOnlySpan<(char Sign, string Help)> signs, out char sign)
+    public bool Section(string title, Color? ink, string help, ReadOnlySpan<(char Sign, string Help)> signs, out char sign) => Section(title, ink, help, signs, out sign, closed: false);
+
+    bool Section(string title, Color? ink, string help, ReadOnlySpan<(char Sign, string Help)> signs, out char sign, bool closed)
     {
         y += 4;
         var r = Next();
         string id = panelId + "#" + title;
+        SeeRow(r);
         bool over = IsOver(r);
         int at = over && mouse.X < r.Right ? (r.Right - 1 - mouse.X) / Row : -1;
         if (at >= signs.Length) at = -1;
@@ -177,7 +202,8 @@ public sealed class EditorUi : IDisposable
         if (at >= 0) tip = signs[at].Help;
         sign = at >= 0 && Clicked ? signs[at].Sign : '\0';
         if (over && at < 0 && Clicked && !folded.Remove(id)) folded.Add(id);
-        bool open = !folded.Contains(id);
+        // (for one closed at first the set holds those that were opened)
+        bool open = folded.Contains(id) == closed;
         if (Visible(r))
         {
             Fill(r, Bar);
@@ -202,21 +228,43 @@ public sealed class EditorUi : IDisposable
         return open;
     }
 
-    /// <summary>The mouse is on the row laid out last (also while something is dragged).</summary>
+    /// <summary>The mouse is on the row laid out last (also while something is dragged): a section's title, a tree's line, an entry.</summary>
     public bool OnRow { get; private set; }
+    /// <summary>How far down that row the mouse is, 0 at its top to 1.</summary>
+    public float RowPart => Math.Clamp((mouse.Y - lastRow.Y) / (float)Math.Max(1, lastRow.Height), 0, 1);
+    Rectangle lastRow;
+    /// <summary>The left button is down, and where the mouse is: for what is dragged between rows.</summary>
+    public bool MouseDown => mouse.LeftButton == ButtonState.Pressed;
+    public int MouseY => mouse.Y;
 
-    /// <summary>A line of a tree. Pressed: the mouse went down on it; toggled: on its - or +.</summary>
-    public (bool Pressed, bool Toggled) Branch(string text, int depth, bool hasChildren, bool open, bool selected, Color ink, bool target)
+    void SeeRow(Rectangle r)
+    {
+        lastRow = r;
+        // (with the gap below it: what is let go between two rows is on one of them)
+        OnRow = panel.Contains(mouse.X, mouse.Y) && new Rectangle(r.X, r.Y, r.Width, Row).Contains(mouse.X, mouse.Y);
+    }
+
+    /// <summary>Shows where something dragged would go at the row laid out last: a line above it (-1) or below it (1), or all of it (0).</summary>
+    public void MarkRow(int where) =>
+        Fill(where == 0 ? lastRow : new Rectangle(lastRow.X, where < 0 ? lastRow.Y - 2 : lastRow.Bottom, lastRow.Width, 2), where == 0 ? Amber * .4f : Amber);
+
+    /// <summary>A line of a tree, with words at its <paramref name="end"/> and a <paramref name="bar"/> as <see cref="Entry"/> has. Pressed: the mouse went down on it; toggled: on its - or +.</summary>
+    public (bool Pressed, bool Toggled) Branch(string text, int depth, bool hasChildren, bool open, bool selected, Color ink, bool target,
+        string end = "", Color? endInk = null, Color? bar = null, string help = null)
     {
         var r = Next();
         int at = r.X + 4 + depth * font.Advance * 2;
         bool over = IsOver(r), overSign = hasChildren && over && mouse.X < at + font.Advance * 2;
-        OnRow = panel.Contains(mouse.X, mouse.Y) && r.Contains(mouse.X, mouse.Y);
+        SeeRow(r);
+        if (over && help != null) tip = help;
         if (Visible(r))
         {
             if (selected || over || target) Fill(r, target ? Amber * .5f : selected ? On : Over);
+            if (bar is { } c) Fill(new Rectangle(r.X, r.Y, 4, Row), c);
             if (hasChildren) Write(open ? "-" : "+", at, r.Y + 2, Dim, r.Right - at);
-            Write(text, at + font.Advance * 2, r.Y + 2, ink, r.Right - at - font.Advance * 2);
+            int tail = Math.Min(end.Length * font.Advance, r.Width / 2);
+            Write(text, at + font.Advance * 2, r.Y + 2, ink, r.Right - at - font.Advance * 2 - (tail > 0 ? tail + font.Advance : 0));
+            if (tail > 0) Write(end, r.Right - 2 - tail, r.Y + 2, selected ? Ink : endInk ?? Dim, tail);
         }
         return (over && !overSign && Clicked, overSign && Clicked);
     }
@@ -255,6 +303,7 @@ public sealed class EditorUi : IDisposable
     public bool Entry(string text, bool selected, Color ink, string end = "", Color? endInk = null, Color? bar = null, string help = null)
     {
         var r = Next();
+        SeeRow(r);
         bool over = IsOver(r);
         if (over && help != null) tip = help;
         if (Visible(r))

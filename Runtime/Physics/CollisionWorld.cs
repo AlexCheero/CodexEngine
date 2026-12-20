@@ -100,8 +100,22 @@ public sealed class CollisionNode : IDisposable
         using var compound=CollisionWorld.CreateCompoundShape(parts);
         return Add(compound,trigger);
     }
-    /// <summary>Add indexed static geometry directly from a content bake, in node-local space.</summary>
-    public Collider AddMesh(ReadOnlySpan<float3> vertices, ReadOnlySpan<IndexedTriangle> triangles, bool trigger = false)
+    /// <summary>
+    /// Adds indexed static geometry directly from a content bake, in node-local space: flat positions (xyz) and three indices a
+    /// triangle. Triangles with less than <paramref name="minimumArea"/> square metres are left out; null when none is left.
+    /// </summary>
+    public Collider AddMesh(ReadOnlySpan<float> positions, ReadOnlySpan<int> indices, bool trigger = false, float minimumArea = 1e-4f)
+    {
+        using var shape = PreparedShape.Mesh(positions, indices, minimumArea);
+        return shape == null ? null : Add(shape.Live, trigger);
+    }
+    /// <summary>Adds the ground as a grid of heights (<see cref="PreparedShape.HeightField"/>), the first at the node's origin.</summary>
+    public Collider AddHeightField(ReadOnlySpan<float> heights, int side, float spacing)
+    {
+        using var shape = PreparedShape.HeightField(heights, side, spacing);
+        return Add(shape.Live, false);
+    }
+    internal Collider AddMesh(ReadOnlySpan<float3> vertices, ReadOnlySpan<IndexedTriangle> triangles, bool trigger = false)
     {
         using var settings = MeshShapeSettings.Create(vertices, triangles, ReadOnlySpan<PhysicsMaterial>.Empty);
         using Shape shape = MeshShape.Create(settings);

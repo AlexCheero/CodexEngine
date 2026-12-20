@@ -72,52 +72,18 @@ public sealed class RangeAttribute(float min, float max) : Attribute { public fl
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class DegreesAttribute : Attribute { }
 
-/// <summary>A <see cref="Symbol"/> that names a file of this ending under the content folder.</summary>
+/// <summary>A <see cref="Symbol"/> that names a file of this ending under the content folder, or a folder there when the ending is empty.</summary>
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class AssetPathAttribute(string extension) : Attribute { public string Extension => extension; }
 
-/// <summary>A length drawn as a sphere about the entity.</summary>
+/// <summary>A length drawn as a sphere about the entity, its edge dragged in the view.</summary>
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class SphereAttribute : Attribute { }
 
-/// <summary>World transforms from local ones, down the trees.</summary>
-public static class Transforms
-{
-    /// <summary>An entity's place given its parent's.</summary>
-    public static WorldTransform Compose(in WorldTransform parent, in LocalTransform local) => new()
-    {
-        Rotation = parent.Rotation * local.Rotation,
-        Position = parent.Position + Vector3.Transform(local.Position * parent.Scale, parent.Rotation),
-        Scale = parent.Scale * local.Scale,
-    };
+/// <summary>A <see cref="Vector3"/> of half extents drawn as a box about the entity, turned with it, its faces dragged in the view.</summary>
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class BoxAttribute : Attribute { }
 
-    /// <summary>The local transform that puts an entity at <paramref name="world"/> under that parent.</summary>
-    public static LocalTransform Relative(in WorldTransform parent, in WorldTransform world)
-    {
-        var back = Quaternion.Conjugate(parent.Rotation);
-        return new()
-        {
-            Rotation = Quaternion.Normalize(back * world.Rotation),
-            Position = Vector3.Transform(world.Position - parent.Position, back) / parent.Scale,
-            Scale = world.Scale / parent.Scale,
-        };
-    }
-
-    /// <summary>
-    /// Writes the <see cref="WorldTransform"/> of <paramref name="root"/> and of everything below it (added where missing).
-    /// Walks parents before children; for children made together that is memory order.
-    /// </summary>
-    public static void Update(EcsWorld world, int root)
-    {
-        int above = world.ParentOf(root);
-        Place(world, root, above);
-        foreach (int id in world.DescendantsOf(root)) Place(world, id, world.ParentOf(id));
-    }
-
-    static void Place(EcsWorld world, int id, int parent)
-    {
-        ref var to = ref world.GetOrAddComponent<WorldTransform>(id);
-        var from = parent != 0 && world.Have<WorldTransform>(parent) ? world.Get<WorldTransform>(parent) : new WorldTransform { Rotation = Quaternion.Identity, Scale = 1 };
-        to = world.Have<LocalTransform>(id) ? Compose(in from, in world.Get<LocalTransform>(id)) : from;
-    }
-}
+/// <summary>The entities right under one with this component are the points of a line, in their order; each is moved like any entity.</summary>
+[AttributeUsage(AttributeTargets.Struct)]
+public sealed class PathAttribute : Attribute { }

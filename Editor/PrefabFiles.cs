@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CodexEngine.Runtime.Entities;
+using CodexEngine.Runtime.Scenes;
 
 namespace CodexEngine.Editor;
 
@@ -21,8 +22,20 @@ public static class PrefabFiles
     public static List<string> UsersOf(PrefabLibrary library, string key) =>
         library.Keys().Where(k => PrefabFile.Load(library.PathOf(k)).Nodes.Exists(n => n.Prefab == key)).ToList();
 
-    /// <summary>The prefabs that change some of a prefab's entities, or hang others on them, however deep it is nested in them.</summary>
-    public static List<string> ChangersOf(PrefabLibrary library, string key, IReadOnlySet<string> entities)
+    /// <summary>The files of all scenes under some folders, with a name for each to show.</summary>
+    public static List<(string Name, string Path)> SceneFiles(params IEnumerable<string> folders) =>
+        folders.SelectMany(folder => SceneSource.Keys(folder).SelectMany(key =>
+        {
+            var at = SceneDocument.FolderOf(folder, key);
+            return SceneSource.FilesOf(at).Select(file => ($"{key}/{file}", Path.Combine(at, file)));
+        })).ToList();
+
+    /// <summary>Those of some files that nest a prefab.</summary>
+    public static List<string> UsersOf(List<(string Name, string Path)> files, string key) =>
+        files.Where(f => PrefabFile.Load(f.Path).Nodes.Exists(n => n.Prefab == key)).Select(f => f.Name).ToList();
+
+    /// <summary>The prefabs that change some of a prefab's entities, or hang others on them, however deep it is nested in them. The names of the <paramref name="scenes"/>' files that do come after them.</summary>
+    public static (List<string> Prefabs, List<string> Scenes) ChangersOf(PrefabLibrary library, string key, IReadOnlySet<string> entities, List<(string Name, string Path)> scenes)
     {
         var files = library.Keys().ToDictionary(k => k, k => PrefabFile.Load(library.PathOf(k)));
         bool Reaches(PrefabFile file, string path)
@@ -36,7 +49,8 @@ public static class PrefabFiles
             }
             return false;
         }
-        return files.Where(f => f.Value.Nodes.Exists(n => Reaches(f.Value, n.Parent) || n.Inside.Exists(c => Reaches(f.Value, $"{n.Id}/{c.Node}")))).Select(f => f.Key).ToList();
+        bool Changes(PrefabFile file) => file.Nodes.Exists(n => Reaches(file, n.Parent) || n.Inside.Exists(c => Reaches(file, $"{n.Id}/{c.Node}")));
+        return (files.Where(f => Changes(f.Value)).Select(f => f.Key).ToList(), scenes.Where(s => Changes(PrefabFile.Load(s.Path))).Select(s => s.Name).ToList());
     }
 
     /// <summary>A file's text with another key for a prefab it uses. The rest of the text stays as it was written.</summary>
@@ -53,14 +67,14 @@ public static class PrefabFiles
         return PrefabFile.Parse(edited).ToText() == wanted ? edited : wanted;
     }
 
-    /// <summary>Gives a prefab's file another key, in the files that use it too; returns how many those were. When one cannot be written all are put back.</summary>
-    public static int Rename(PrefabLibrary library, string old, string now)
+    /// <summary>Gives a prefab's file another key, in the files that use it too, those of scenes among them; returns how many those were. When one cannot be written all are put back.</summary>
+    public static int Rename(PrefabLibrary library, string old, string now, List<(string Name, string Path)> scenes)
     {
         string from = library.PathOf(old), to = library.PathOf(now);
         var changes = new List<(string Path, string Was, string Text)>();
-        foreach (var key in library.Keys())
+        foreach (string path in library.Keys().Select(library.PathOf).Concat(scenes.Select(s => s.Path)))
         {
-            string path = library.PathOf(key), was = File.ReadAllText(path), text;
+            string was = File.ReadAllText(path), text;
             try { text = Renamed(was, old, now); }
             catch (Exception e) when (e is JsonException or InvalidDataException or InvalidOperationException or FormatException) { throw new InvalidDataException($"nothing renamed, {path}: {e.Message}", e); }
             if (text != was) changes.Add((path, was, text));

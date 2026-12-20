@@ -92,7 +92,10 @@ public sealed class ClusteredLights : IDisposable
     /// Leaves the clusters empty, for a view that no light should reach: a menu's preview, a view drawn before the
     /// frame's lights are known. <see cref="Bind"/> then binds nothing lit.
     /// </summary>
-    public void BuildEmpty() => seenCount = 0;
+    public void BuildEmpty() { seenCount = 0; calls.Took(Built); }
+
+    const uint Begun = 1, Built = 2;
+    Frame.CallOrder calls;
 
     /// <param name="capacity">The most lights one view can hold. Past it the view keeps the nearest for their range.</param>
     /// <param name="perCluster">The most lights one cluster lists, up to <see cref="MaxPerCluster"/>.</param>
@@ -123,7 +126,7 @@ public sealed class ClusteredLights : IDisposable
     }
 
     /// <summary>Starts the frame's list of lights.</summary>
-    public void Begin() => gatheredCount = 0;
+    public void Begin() { gatheredCount = 0; calls.Took(Begun, forgets: Built); }
 
     /// <summary>
     /// Adds one light to the frame. <paramref name="scale"/> dims its colour. <paramref name="key"/> names the
@@ -174,6 +177,8 @@ public sealed class ClusteredLights : IDisposable
     /// </summary>
     public void Build(Matrix view, Matrix projection, JobScheduler jobs = null)
     {
+        calls.After(Begun, "ClusteredLights.Build", "Begin");
+        calls.Took(Built);
         viewProjection = view * projection;
         frustum.Matrix = viewProjection;
         float near = MathF.Max(Near, 1e-3f), far = MathF.Max(Far, near * 2);
@@ -305,6 +310,7 @@ public sealed class ClusteredLights : IDisposable
         var p = effect.Parameters;
         var lights = p["ClusterLights"];
         if (lights == null) return;
+        calls.After(Built, "ClusteredLights.Bind", "Build since the last Begin");
         if (!uploaded && seenCount > 0) { tableBuffer.SetData<Vector4>(table.AsSpan(0, seenCount * 4)); uploaded = true; }
         gpu.SetStorageBuffer(TableBinding, tableBuffer);
         gpu.SetStorageBuffer(ListBinding, listBuffer);

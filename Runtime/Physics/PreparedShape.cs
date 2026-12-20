@@ -17,16 +17,14 @@ public sealed class PreparedShape : IDisposable
     bool disposed;
     PreparedShape(Shape shape) => Shape = shape;
 
-    /// <summary>A static triangle mesh in node-local space. Degenerate triangles are left out, which Jolt otherwise
-    /// turns into NaN contacts.</summary>
-    public static PreparedShape Mesh(ReadOnlySpan<float3> vertices, ReadOnlySpan<IndexedTriangle> triangles)
+    internal static PreparedShape Mesh(ReadOnlySpan<float3> vertices, ReadOnlySpan<IndexedTriangle> triangles)
     {
         using var settings = MeshShapeSettings.Create(vertices, triangles, ReadOnlySpan<PhysicsMaterial>.Empty);
         return new(MeshShape.Create(settings));
     }
 
-    /// <summary>A static mesh from flat position (xyz) and index arrays, skipping triangles with less than
-    /// <paramref name="minimumArea"/> square metres.</summary>
+    /// <summary>A static triangle mesh in node-local space from flat position (xyz) and index arrays, skipping triangles with less
+    /// than <paramref name="minimumArea"/> square metres: Jolt turns degenerate ones into NaN contacts. Null when none is left.</summary>
     public static PreparedShape Mesh(ReadOnlySpan<float> positions, ReadOnlySpan<int> indices, float minimumArea = 1e-4f)
     {
         var vertices = new float3[positions.Length / 3];
@@ -42,6 +40,23 @@ public sealed class PreparedShape : IDisposable
         }
         if (faces.Count == 0) return null;
         return Mesh(vertices, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(faces));
+    }
+
+    /// <summary>
+    /// The ground as a grid of <paramref name="side"/> by <paramref name="side"/> heights, row after row along x, rows along z, the
+    /// first at the node's origin. A cell is cut from (i, j) to (i + 1, j + 1), as <see cref="Terrains.Terrain"/> cuts it. The solver
+    /// keeps the heights packed, within two millimetres of those given.
+    /// </summary>
+    public static unsafe PreparedShape HeightField(ReadOnlySpan<float> heights, int side, float spacing)
+    {
+        if (side < 4 || heights.Length != side * side) throw new ArgumentException($"{heights.Length} heights are no grid of {side} by {side}, at least 4 by 4");
+        if (!(spacing > 0)) throw new ArgumentException($"the spacing is {spacing}");
+        fixed (float* first = heights)
+        {
+            using var settings = HeightFieldShapeSettings.Create(first, float3.Zero, new float3(spacing, 1, spacing), (uint)side, null, ReadOnlySpan<PhysicsMaterial>.Empty);
+            settings.SetBitsPerSample(settings.CalculateBitsPerSampleForError(.002f));
+            return new(HeightFieldShape.Create(settings));
+        }
     }
 
     /// <summary>One static compound of primitive parts.</summary>

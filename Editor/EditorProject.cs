@@ -22,14 +22,22 @@ public sealed class EditorProject
         public string Build { get; set; }
         public string Prefabs { get; set; } = "Content/Prefabs";
         public string Content { get; set; } = "Content";
+        /// <summary>The folder of its scenes, each a folder in it.</summary>
+        public string Scenes { get; set; } = "Content/Scenes";
         /// <summary>The folder of its particle effects.</summary>
         public string Particles { get; set; } = "Content/Particles";
+        /// <summary>The command that bakes a scene, run in the project's folder with {scene} and {at} filled in. None: the stock bake.</summary>
+        public string Bake { get; set; }
+        /// <summary>The command that starts the game in a scene at a place, the same way.</summary>
+        public string Play { get; set; }
         /// <summary>Folders with textures, besides a Textures folder next to a mesh's own.</summary>
         public string[] Textures { get; set; } = [];
     }
 
-    public readonly string Root, Name, Content, Particles;
+    public readonly string Root, Name, Content, Particles, Scenes;
     public readonly string[] Textures;
+    /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
+    public readonly string Bake, Play;
     public readonly ComponentCatalog Components;
     /// <summary>The game's own assemblies, as the file lists them.</summary>
     public readonly Assembly[] Assemblies;
@@ -46,6 +54,8 @@ public sealed class EditorProject
         Name = file.Name ?? Path.GetFileName(Root);
         Content = Path.Combine(Root, file.Content);
         Particles = Path.Combine(Root, file.Particles);
+        Scenes = Path.Combine(Root, file.Scenes);
+        Bake = file.Bake; Play = file.Play;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
@@ -77,11 +87,36 @@ public sealed class EditorProject
         return folders.Select(f => Path.Combine(f, assembly.GetName().Name + ".pdb")).FirstOrDefault(File.Exists);
     }
 
+    /// <summary>Where the stock bake writes a scene.</summary>
+    public string BakedOf(string scene) => Path.Combine(Content, "Baked", "Scenes", scene.Replace('/', Path.DirectorySeparatorChar));
+
     /// <summary>Where changes not saved when the editor closed wait for its next start.</summary>
     public string Unsaved => Path.Combine(Root, ".codex", "unsaved");
 
+    /// <summary>Where scenes not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedScenes => Path.Combine(Root, ".codex", "unsaved-scenes");
+
+    /// <summary>Where the editor keeps how something is shown: never part of the game's files.</summary>
+    string ViewFile(string name) => Path.Combine(Root, ".codex", "view", name.Replace('/', Path.DirectorySeparatorChar) + ".json");
+
+    /// <summary>What was kept by a name, or a new one; one that cannot be read is no loss.</summary>
+    public T KeptView<T>(string name) where T : new()
+    {
+        try { return File.Exists(ViewFile(name)) ? JsonSerializer.Deserialize<T>(File.ReadAllText(ViewFile(name))) ?? new T() : new T(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new T(); }
+    }
+
+    public void KeepView<T>(string name, T value)
+    {
+        try { PrefabFile.SaveText(ViewFile(name), JsonSerializer.Serialize(value)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.WriteLine("editor: " + e.Message); }
+    }
+
     /// <summary>Where particle effects not saved when the editor closed wait for its next start.</summary>
     public string UnsavedParticles => Path.Combine(Root, ".codex", "unsaved-particles");
+
+    /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
 
     /// <summary>Where the files of prefabs deleted in the editor go.</summary>
     public string Deleted => Path.Combine(Root, ".codex", "deleted");
@@ -90,7 +125,9 @@ public sealed class EditorProject
     public string[] Assets(string extension)
     {
         if (assets.TryGetValue(extension, out var known)) return known;
-        var found = Directory.Exists(Content) ? Directory.GetFiles(Content, "*" + extension, SearchOption.AllDirectories).Select(f => Path.GetRelativePath(Content, f).Replace('\\', '/')).ToArray() : [];
+        // (no ending: the field names a folder)
+        var found = Directory.Exists(Content) ? (extension == "" ? Directory.GetDirectories(Content, "*", SearchOption.AllDirectories)
+            : Directory.GetFiles(Content, "*" + extension, SearchOption.AllDirectories)).Select(f => Path.GetRelativePath(Content, f).Replace('\\', '/')).ToArray() : [];
         Array.Sort(found, StringComparer.OrdinalIgnoreCase);
         return assets[extension] = found;
     }

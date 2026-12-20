@@ -37,6 +37,9 @@ public struct BodySample : IComponent
     public bool Supported;
 }
 
+/// <summary>Order mark: the solver has advanced this tick and the bodies are where it left them.</summary>
+public struct PhysicsStepped { }
+
 /// <summary>
 /// Advances the solver for every PhysicsStepRequest, then starts reading body poses back into their transforms
 /// as a job. Systems that touch bodies afterwards are sync points or declare PhysicsBodies, so they wait for it.
@@ -52,6 +55,7 @@ public sealed class PhysicsStepSystem : EcsSystem
         physics = world.Service<CollisionWorld>();
         requests = world.Filter().With<PhysicsStepRequest>().Build();
         Declare().Write<PhysicsBodies>().Write<PhysicsStepRequest>();
+        Order().Makes<PhysicsStepped>();
     }
 
     public override void Tick(EcsWorld world)
@@ -92,6 +96,7 @@ public sealed class BodySampleSystem : EcsBatchSystem
         bodies = world.Filter().With<BodySample>().Build();
         samples = world.GetComponentsPool<BodySample>();
         sample = Sample;
+        Order().Needs<PhysicsStepped>();
     }
 
     public override EcsFilter Entities => bodies;

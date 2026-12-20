@@ -3,11 +3,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The parts of a frame called out of turn throw (Frame/FrameChecks.cs). -->
+    <DefineConstants Condition="'$(Configuration)' == 'Debug'">$(DefineConstants);CODEX_FRAME_CHECKS</DefineConstants>
     <ShaderOutputDir>$(MSBuildProjectDirectory)/obj/cfx/$(Configuration)</ShaderOutputDir>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
     <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
+    <InternalsVisibleTo Include="CodexEngine.Tests" />
     <ProjectReference Include="../Tools/ShaderCompiler/CodexEngine.ShaderCompiler.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <!-- Slang effects (Tools/ShaderCompiler/CompileShaders.targets), loaded from Content/<name>.cfx at run time. -->

@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using CodexEngine.Rendering;
 using CodexEngine.Runtime.Entities;
 using Foundry.Content;
 using Microsoft.Xna.Framework;
@@ -7,75 +7,33 @@ using N = System.Numerics;
 
 namespace CodexEngine.Editor;
 
-[StructLayout(LayoutKind.Sequential, Pack = 4)]
-public struct EditorVertex : IVertexType
-{
-    public Vector3 Position, Normal;
-    public Color Color;
-    public Vector2 Uv;
-    public static readonly VertexDeclaration Layout = new(
-        new VertexElement(0, VertexElementFormat.Vector3, VertexElementUsage.Position, 0),
-        new VertexElement(12, VertexElementFormat.Vector3, VertexElementUsage.Normal, 0),
-        new VertexElement(24, VertexElementFormat.Color, VertexElementUsage.Color, 0),
-        new VertexElement(28, VertexElementFormat.Vector2, VertexElementUsage.TextureCoordinate, 0));
-    readonly VertexDeclaration IVertexType.VertexDeclaration => Layout;
-}
-
 /// <summary>A .brm mesh ready to draw and to click on.</summary>
-public sealed class EditorMesh : IDisposable
+public sealed class EditorMesh
 {
     readonly Geometry geometry;
-    readonly VertexBuffer vertices;
-    readonly IndexBuffer indices;
-    readonly Texture2D[] textures;
+    readonly Func<string, Texture2D> texture;
     public readonly N.Vector3 Min = new(float.MaxValue), Max = new(float.MinValue);
+    /// <summary>A ball round it.</summary>
+    public N.Vector3 Center => (Min + Max) / 2;
+    public float Radius => N.Vector3.Distance(Min, Max) / 2;
 
-    public EditorMesh(GraphicsDevice gpu, Geometry geometry, Func<string, Texture2D> texture)
+    public EditorMesh(Geometry geometry, Func<string, Texture2D> texture)
     {
-        this.geometry = geometry;
-        var corners = new EditorVertex[geometry.Colors.Length];
-        for (int v = 0; v < corners.Length; v++)
-        {
-            var c = new Color { PackedValue = geometry.Colors[v] };
-            var at = Corner(v);
-            Min = N.Vector3.Min(Min, at); Max = N.Vector3.Max(Max, at);
-            corners[v] = new EditorVertex
-            {
-                Position = new(at.X, at.Y, at.Z), Normal = new(geometry.Normals[3 * v], geometry.Normals[3 * v + 1], geometry.Normals[3 * v + 2]),
-                // (games keep other things than coverage in the colours' alpha)
-                Color = new Color(c.R, c.G, c.B, (byte)255), Uv = new(geometry.Uvs[2 * v], geometry.Uvs[2 * v + 1]),
-            };
-        }
-        if (corners.Length == 0 || geometry.Indices.Length < 3) { Min = Max = default; return; }
-        vertices = new VertexBuffer(gpu, EditorVertex.Layout, corners.Length, BufferUsage.WriteOnly);
-        vertices.SetData(corners);
-        indices = new IndexBuffer(gpu, IndexElementSize.ThirtyTwoBits, geometry.Indices.Length, BufferUsage.WriteOnly);
-        indices.SetData(geometry.Indices);
-        textures = geometry.Surfaces.Select(s => texture(s.Texture)).ToArray();
+        this.geometry = geometry; this.texture = texture;
+        for (int v = 0; v < geometry.Colors.Length; v++) { Min = N.Vector3.Min(Min, Corner(v)); Max = N.Vector3.Max(Max, Corner(v)); }
+        if (geometry.Colors.Length == 0 || geometry.Indices.Length < 3) Min = Max = default;
+    }
+
+    /// <summary>The mesh as the stock frame draws it, or null when there is nothing to draw.</summary>
+    public StaticMeshRenderer.Batch Batch(StaticMeshRenderer renderer)
+    {
+        if (geometry.Colors.Length == 0 || geometry.Indices.Length < 3) return null;
+        // (games keep other things than coverage in the colours' alpha)
+        var opaque = Array.ConvertAll(geometry.Colors, c => c | 0xff000000);
+        return renderer.CreateBatch([(geometry with { Colors = opaque }, Matrix.Identity)], texture);
     }
 
     N.Vector3 Corner(int v) => new(geometry.Positions[3 * v], geometry.Positions[3 * v + 1], geometry.Positions[3 * v + 2]);
-
-    public void Draw(EditorView view, in WorldTransform at, N.Vector3 tint, float opacity)
-    {
-        if (vertices == null) return;
-        var gpu = view.Gpu;
-        gpu.RasterizerState = RasterizerState.CullNone;
-        gpu.SamplerStates[0] = SamplerState.LinearWrap;
-        view.Surface.World = Matrix.CreateScale(at.Scale) * Matrix.CreateFromQuaternion(new Quaternion(at.Rotation.X, at.Rotation.Y, at.Rotation.Z, at.Rotation.W))
-            * Matrix.CreateTranslation(at.Position.X, at.Position.Y, at.Position.Z);
-        view.Surface.DiffuseColor = new Vector3(tint.X, tint.Y, tint.Z);
-        view.Surface.Alpha = opacity;
-        gpu.SetVertexBuffer(vertices);
-        gpu.Indices = indices;
-        for (int i = 0; i < textures.Length; i++)
-        {
-            if (geometry.Surfaces[i].Count < 3) continue;
-            view.Surface.Texture = textures[i];
-            view.Surface.CurrentTechnique.Passes[0].Apply();
-            gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, vertices.VertexCount, geometry.Surfaces[i].Start, geometry.Surfaces[i].Count / 3);
-        }
-    }
 
     /// <summary>How far along a ray the mesh is first met, or null.</summary>
     public float? Raycast(in WorldTransform at, N.Vector3 from, N.Vector3 direction)
@@ -104,8 +62,6 @@ public sealed class EditorMesh : IDisposable
         }
         return nearest < float.MaxValue ? nearest : null;
     }
-
-    public void Dispose() { vertices?.Dispose(); indices?.Dispose(); }
 }
 
 /// <summary>The project's meshes and textures, read when first shown.</summary>
@@ -136,11 +92,14 @@ public sealed class MeshCache : IDisposable
             {
                 var folders = new List<string> { Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path), "..", "Textures")) };
                 folders.AddRange(project.Textures);
-                made = new EditorMesh(gpu, Geometry.Read(path), name => Texture(name, folders));
+                made = new EditorMesh(Geometry.Read(path), name => Texture(name, folders));
             }
             catch (Exception e) when (e is IOException or InvalidDataException) { Console.WriteLine($"editor: {path}: {e.Message}"); }
         return meshes[mesh.Id] = made;
     }
+
+    /// <summary>A mesh by its symbol's text, as the picture's library asks for it.</summary>
+    public StaticMeshRenderer.Batch BatchOf(StaticMeshRenderer renderer, string mesh) => Get(mesh)?.Batch(renderer);
 
     Texture2D Texture(string name, List<string> folders)
     {
@@ -175,7 +134,6 @@ public sealed class MeshCache : IDisposable
 
     public void Dispose()
     {
-        foreach (var m in meshes.Values) m?.Dispose();
         foreach (var t in textures.Values) t.Dispose();
         white.Dispose();
     }

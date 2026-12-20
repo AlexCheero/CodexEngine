@@ -9,16 +9,38 @@ namespace CodexECS
     /// Filters resolved with gateSystem enabled while a system is being constructed are
     /// used to avoid ticking that system when none of its gating filters can produce work.
     /// Systems with no gating filters run regardless of filter emptiness.
+    /// A group's systems can be put into named nodes, to any depth (BeginGroup, EndGroup). A node is a name, a switch
+    /// and a pause rule over a run of systems: the group ticks exactly as the flat list of its systems does.
     /// </summary>
     public sealed class EcsPipeline<TGroup> : IDisposable where TGroup : struct, Enum
     {
         public sealed class Registration
         {
             private readonly EcsFilter[] _filters;
+            private bool _active, _nonPausable;
 
             public EcsSystem System { get; }
-            public bool Active { get; set; }
-            public bool NonPausable { get; set; }
+            /// <summary>The node the system was registered in; the group's root when it is in none.</summary>
+            public Node Parent { get; }
+            /// <summary>
+            /// The system's own switch. It runs when every node above it is active too (Runs). Setting it does not
+            /// check the order again: PipelineHost.Switch does, or call CheckOrder.
+            /// </summary>
+            public bool Active
+            {
+                get => _active;
+                set { _active = value; Refresh(); }
+            }
+            /// <summary>The system's own pause rule. It also ticks while paused when a node above it is non-pausable (RunsPaused).</summary>
+            public bool NonPausable
+            {
+                get => _nonPausable;
+                set { _nonPausable = value; Refresh(); }
+            }
+            /// <summary>It and every node above it are active. Kept up to date by the switches, so that a tick only reads it.</summary>
+            public bool Runs { get; private set; }
+            /// <summary>It or a node above it is non-pausable.</summary>
+            public bool RunsPaused { get; private set; }
             /// <summary>
             /// Stopwatch ticks spent in Tick and how often it ran, while the pipeline's Profile is on. A batch system
             /// has its own Begin and End here, and of the time its group's batches took the share it used of them.
@@ -29,12 +51,114 @@ namespace CodexECS
             public long ProfiledSyncTicks { get; internal set; }
             public IReadOnlyList<EcsFilter> Filters => _filters;
 
-            internal Registration(EcsSystem system, bool active, bool nonPausable, EcsFilter[] filters)
+            internal Registration(EcsSystem system, Node parent, bool active, bool nonPausable, EcsFilter[] filters)
             {
                 System = system;
-                Active = active;
-                NonPausable = nonPausable;
+                Parent = parent;
+                _active = active;
+                _nonPausable = nonPausable;
                 _filters = filters;
+                Refresh();
+            }
+
+            internal void Refresh()
+            {
+                Runs = _active && Parent.Runs;
+                RunsPaused = _nonPausable || Parent.RunsPaused;
+            }
+        }
+
+        /// <summary>
+        /// A named run of a group's systems: the registrations [First, End) of the group's list, those of the nodes
+        /// inside it included. Each group has a root node with no name that holds all of it.
+        /// </summary>
+        public sealed class Node
+        {
+            private readonly List<Node> _children = new();
+            private bool _active;
+
+            /// <summary>The list of the group the node is in, which First and End index.</summary>
+            internal readonly List<Registration> Registrations;
+            /// <summary>It and every node above it are active.</summary>
+            internal bool Runs { get; private set; }
+            /// <summary>It or a node above it is non-pausable.</summary>
+            internal bool RunsPaused { get; }
+
+            /// <summary>Empty for a group's root.</summary>
+            public string Name { get; }
+            /// <summary>The names from the root down, joined by '/'. Empty for a group's root.</summary>
+            public string Path { get; }
+            /// <summary>Null for a group's root.</summary>
+            public Node Parent { get; }
+            public IReadOnlyList<Node> Children => _children;
+            /// <summary>The index of the node's first registration in the group's list.</summary>
+            public int First { get; }
+            /// <summary>One past the index of its last.</summary>
+            public int End { get; private set; }
+            public bool NonPausable { get; }
+
+            /// <summary>
+            /// The node's own switch. Off, nothing below it runs; what is below keeps its own switches. Setting it does
+            /// not check the order again: PipelineHost.Switch does, or call CheckOrder.
+            /// </summary>
+            public bool Active
+            {
+                get => _active;
+                set
+                {
+                    _active = value;
+                    Refresh();
+                    for (int i = First; i < End; i++)
+                        Registrations[i].Refresh();
+                }
+            }
+
+            /// <summary>The sum over the node's systems, worked out when read.</summary>
+            public long ProfiledTicks
+            {
+                get
+                {
+                    long ticks = 0;
+                    for (int i = First; i < End; i++)
+                        ticks += Registrations[i].ProfiledTicks;
+                    return ticks;
+                }
+            }
+
+            internal Node(List<Registration> registrations, Node parent, string name, bool active, bool nonPausable)
+            {
+                Registrations = registrations;
+                Parent = parent;
+                Name = name;
+                Path = string.IsNullOrEmpty(parent?.Path) ? name : parent.Path + "/" + name;
+                First = End = registrations.Count;
+                _active = active;
+                NonPausable = nonPausable;
+                Runs = active && (parent == null || parent.Runs);
+                RunsPaused = nonPausable || parent != null && parent.RunsPaused;
+                parent?._children.Add(this);
+            }
+
+            internal Node Child(string name)
+            {
+                for (int i = 0; i < _children.Count; i++)
+                    if (_children[i].Name == name)
+                        return _children[i];
+                return null;
+            }
+
+            /// <summary>A registration was added to the node: it and every node above it end one later.</summary>
+            internal void Grow()
+            {
+                for (var node = this; node != null; node = node.Parent)
+                    node.End++;
+            }
+
+            private void Refresh()
+            {
+                Runs = _active && (Parent == null || Parent.Runs);
+                for (int i = 0; i < _children.Count; i++)
+                    _children[i].Refresh();
             }
         }
 
@@ -59,6 +183,11 @@ namespace CodexECS
             public readonly List<Registration> Registrations = new();
             public readonly Dictionary<Type, Registration> RegistrationsByType = new();
             public readonly SystemGraph Graph = new();
+            public readonly Node Root;
+            /// <summary>The node that Register adds to.</summary>
+            public Node Current;
+
+            public GroupState() => Current = Root = new Node(Registrations, null, "", true, false);
 
             public void Dispose() => Graph.Dispose();
         }
@@ -124,6 +253,8 @@ namespace CodexECS
         /// <summary>Stopwatch ticks spent in the sync points that end groups, while Profile is on.</summary>
         public long ProfiledGroupSyncTicks { get; private set; }
         public IReadOnlyList<Registration> Registrations => _registrations;
+        /// <summary>What PipelineAsset.Build, or the host's last switch, found odd in the order and let pass.</summary>
+        public IReadOnlyList<OrderProblem> OrderWarnings { get; internal set; } = Array.Empty<OrderProblem>();
 #if PERFORMANCE_BENCHMARK
         public Action<TGroup, EcsSystem, long> SystemTicked;
 #endif
@@ -142,6 +273,56 @@ namespace CodexECS
 
                 _groups.Add(groups[i], new GroupState());
             }
+        }
+
+        /// <summary>
+        /// Opens a node: what is registered in the group until the matching EndGroup goes into it. Nodes nest. The name
+        /// has no '/' and is used once among the nodes beside it.
+        /// </summary>
+        public Node BeginGroup(TGroup group, string name, bool active = true, bool nonPausable = false)
+        {
+            ThrowIfDisposed();
+            var state = GetGroup(group);
+            if (string.IsNullOrWhiteSpace(name) || name.Contains('/'))
+                throw new ArgumentException($"'{name}' cannot name a group: a name is not empty and has no '/'.", nameof(name));
+            if (state.Current.Child(name) is { } there)
+                throw new InvalidOperationException($"Group '{group}' already has '{there.Path}'.");
+            return state.Current = new Node(state.Registrations, state.Current, name, active, nonPausable);
+        }
+
+        /// <summary>Closes the node opened last in the group.</summary>
+        public void EndGroup(TGroup group)
+        {
+            ThrowIfDisposed();
+            var state = GetGroup(group);
+            if (state.Current.Parent == null)
+                throw new InvalidOperationException($"EndGroup of '{group}' without a BeginGroup.");
+            state.Current = state.Current.Parent;
+        }
+
+        /// <summary>The node that holds all of a group.</summary>
+        public Node Root(TGroup group)
+        {
+            ThrowIfDisposed();
+            return GetGroup(group).Root;
+        }
+
+        /// <summary>The node at a path such as "Frame/Shadows", or null. A caller that needs it every tick keeps it.</summary>
+        public Node Find(TGroup group, string path)
+        {
+            ThrowIfDisposed();
+            if (path == null)
+                throw new ArgumentNullException(nameof(path));
+            var node = GetGroup(group).Root;
+            if (path.Length == 0)
+                return node;
+            foreach (var name in path.Split('/'))
+            {
+                node = node.Child(name);
+                if (node == null)
+                    return null;
+            }
+            return node;
         }
 
         public Registration Register(
@@ -187,9 +368,10 @@ namespace CodexECS
             for (int i = 0; i < capturedFilters.Count; i++)
                 filters[i] = capturedFilters[i].Filter;
 
-            var registration = new Registration(system, active, nonPausable, filters);
+            var registration = new Registration(system, state.Current, active, nonPausable, filters);
             var systemIndex = state.Registrations.Count;
             state.Registrations.Add(registration);
+            state.Current.Grow();
             state.RegistrationsByType.Add(systemType, registration);
             state.Graph.AddSystem(systemIndex, capturedFilters);
             _registrations.Add(registration);
@@ -216,17 +398,38 @@ namespace CodexECS
         }
 
         /// <summary>
+        /// Adds what is wrong with the order of the groups' systems, by what the systems state (EcsSystem.Order). The
+        /// groups are given in the order they tick and share their marks. A pipeline built from an asset is checked by
+        /// Build; one filled by hand calls this after its last Register. `category` tells which category a group is,
+        /// to find systems listed in one they are not for; null leaves that out.
+        /// </summary>
+        public void CheckOrder(List<OrderProblem> problems, Func<TGroup, ESystemCategory> category, params TGroup[] sequence)
+        {
+            ThrowIfDisposed();
+            if (problems == null)
+                throw new ArgumentNullException(nameof(problems));
+            var facts = new List<OrderFacts>();
+            foreach (var group in sequence)
+                foreach (var registration in GetGroup(group).Registrations)
+                    facts.Add(PipelineOrder.FactsOf(registration.System, registration.Parent.Path,
+                        category != null ? category(group) : 0, registration.Runs));
+            PipelineOrder.Check(facts, problems);
+        }
+
+        /// <summary>
         /// Initializes active systems in registration order. Initialization is deliberately
         /// not filter-pruned because it commonly creates the first matching entities.
         /// </summary>
         public void Initialize(TGroup group)
         {
             ThrowIfDisposed();
-            var registrations = GetGroup(group).Registrations;
+            var state = GetGroup(group);
+            ThrowIfOpen(group, state);
+            var registrations = state.Registrations;
             for (int i = 0; i < registrations.Count; i++)
             {
                 var registration = registrations[i];
-                if (!registration.Active)
+                if (!registration.Runs)
                     continue;
 
                 World.Lock();
@@ -242,7 +445,7 @@ namespace CodexECS
         }
 
         /// <summary>
-        /// Ticks runnable systems in registration order. A paused pipeline only ticks
+        /// Ticks runnable systems in registration order, whatever nodes they are in. A paused pipeline only ticks
         /// non-pausable systems unless force is true.
         /// A system that declares no component access is a sync point: every job on component data is finished
         /// and every command buffer played back before it is considered. A declaring system receives the unfinished
@@ -255,19 +458,40 @@ namespace CodexECS
         {
             ThrowIfDisposed();
             var state = GetGroup(group);
+            TickNode(group, state, state.Root, force);
+        }
+
+        /// <summary>
+        /// Ticks only the systems of one node of the group, under the same rules; it too ends with a sync point. A run of
+        /// batch systems that goes past the node's border is cut there. A node that is off, or below one that is, runs nothing.
+        /// </summary>
+        public void Tick(TGroup group, Node node, bool force = false)
+        {
+            ThrowIfDisposed();
+            if (node == null)
+                throw new ArgumentNullException(nameof(node));
+            var state = GetGroup(group);
+            if (!ReferenceEquals(node.Registrations, state.Registrations))
+                throw new ArgumentException($"'{node.Path}' is not a node of this pipeline's group '{group}'.", nameof(node));
+            TickNode(group, state, node, force);
+        }
+
+        private void TickNode(TGroup group, GroupState state, Node node, bool force)
+        {
+            ThrowIfOpen(group, state);
             var world = World;
 
             try
             {
-                for (int i = 0; i < state.Registrations.Count; i++)
+                for (int i = node.First; i < node.End; i++)
                 {
                     var registration = state.Registrations[i];
-                    if (!registration.Active || (IsPaused && !force && !registration.NonPausable))
+                    if (!registration.Runs || (IsPaused && !force && !registration.RunsPaused))
                         continue;
                     var system = registration.System;
                     if (system is EcsBatchSystem)
                     {
-                        i = TickBatchGroup(state, i, force);
+                        i = TickBatchGroup(state, i, node.End, force);
                         continue;
                     }
                     var access = system.Access;
@@ -329,8 +553,8 @@ namespace CodexECS
             }
         }
 
-        // Runs the batch systems registered from `first` on as one group and returns the index of the last of them.
-        private int TickBatchGroup(GroupState state, int first, bool force)
+        // Runs the batch systems registered from `first` on, and before `end`, as one group and returns the index of the last.
+        private int TickBatchGroup(GroupState state, int first, int end, bool force)
         {
             var world = World;
             int last = first;
@@ -343,13 +567,13 @@ namespace CodexECS
                 if (Profile)
                     state.Registrations[first].ProfiledSyncTicks += System.Diagnostics.Stopwatch.GetTimestamp() - waited;
             }
-            for (int i = first; i < state.Registrations.Count; i++)
+            for (int i = first; i < end; i++)
             {
                 var registration = state.Registrations[i];
                 if (!(registration.System is EcsBatchSystem member) || i > first && !member.JoinsGroup)
                     break;
                 last = i;
-                if (!registration.Active || (IsPaused && !force && !registration.NonPausable) || !state.Graph.ShouldRun(i))
+                if (!registration.Runs || (IsPaused && !force && !registration.RunsPaused) || !state.Graph.ShouldRun(i))
                     continue;
                 _batchSystems.Add(member);
                 _batchRegistrations.Add(registration);
@@ -441,6 +665,12 @@ namespace CodexECS
                 throw new ArgumentOutOfRangeException(nameof(group), group, "The group is not part of this pipeline.");
 
             return state;
+        }
+
+        private static void ThrowIfOpen(TGroup group, GroupState state)
+        {
+            if (state.Current.Parent != null)
+                throw new InvalidOperationException($"'{state.Current.Path}' of group '{group}' was begun and never ended (EndGroup).");
         }
 
         private void ThrowIfDisposed()

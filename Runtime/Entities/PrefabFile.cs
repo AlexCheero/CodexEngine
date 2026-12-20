@@ -24,6 +24,9 @@ public sealed class PrefabNode
 /// <summary>What one entity of a nested prefab has different here.</summary>
 public sealed class PrefabChange
 {
+    /// <summary>In <see cref="Removed"/>: the whole entity is not there, nor what is below it.</summary>
+    public const string Everything = "*";
+
     /// <summary>The entity's path inside the nested prefab.</summary>
     public string Node = "";
     public SortedDictionary<string, JsonObject> Components = new(StringComparer.Ordinal);
@@ -36,6 +39,15 @@ public sealed class PrefabFile
     public const string Extension = ".prefab.json";
     public const int Version = 1;
     public List<PrefabNode> Nodes = new();
+    /// <summary>What the file has at its top besides the version and the nodes, kept and written back as it was.</summary>
+    public JsonObject Members = new();
+
+    /// <summary>In a scene's main file: the id its next new entity takes. Null in a prefab.</summary>
+    public int? NextId
+    {
+        get => Members["NextId"]?.GetValue<int>();
+        set { if (value is { } id) Members["NextId"] = id; else Members.Remove("NextId"); }
+    }
 
     public static PrefabFile Load(string path)
     {
@@ -49,6 +61,7 @@ public sealed class PrefabFile
         int version = root["Version"]?.GetValue<int>() ?? 0;
         if (version != Version) throw new InvalidDataException($"prefab version {version}, this reads {Version}");
         var file = new PrefabFile();
+        foreach (var (name, value) in root) if (name is not ("Version" or "Nodes")) file.Members[name] = value?.DeepClone();
         foreach (var n in root["Nodes"].AsArray())
         {
             var node = new PrefabNode { Id = n["Id"].GetValue<int>(), Parent = n["Parent"]?.GetValue<string>() ?? "", Prefab = n["Prefab"]?.GetValue<string>() };
@@ -96,15 +109,88 @@ public sealed class PrefabFile
             }
             nodes.Add(o);
         }
-        return ComponentJson.Text(new JsonObject { ["Version"] = Version, ["Nodes"] = nodes });
+        var all = new JsonObject { ["Version"] = Version };
+        foreach (var (name, value) in Members) all[name] = value?.DeepClone();
+        all["Nodes"] = nodes;
+        return ComponentJson.Text(all);
     }
 
-    public void Save(string path)
+    public void Save(string path) => SaveText(path, ToText());
+
+    /// <summary>Writes a file's text: all of it or, when that fails, nothing.</summary>
+    public static void SaveText(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
         var temporary = path + ".tmp";
-        File.WriteAllText(temporary, ToText());
+        File.WriteAllText(temporary, text);
         File.Move(temporary, path, true);
+    }
+
+    /// <summary>The nodes that are or hang under one of the file's entities, that one first.</summary>
+    public List<PrefabNode> Branch(int id)
+    {
+        var branch = new List<PrefabNode>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var n in Nodes)   // (parents come first)
+            if (n.Id == id || ids.Contains(n.Parent.Split('/')[0])) { branch.Add(n); ids.Add(n.Id.ToString()); }
+        return branch;
+    }
+
+    /// <summary>Copies of a branch's nodes with ids of their own from <paramref name="free"/> on; what the first hangs under stays.</summary>
+    public static List<PrefabNode> Copies(List<PrefabNode> branch, ref int free)
+    {
+        var ids = new Dictionary<string, int>(StringComparer.Ordinal);
+        // (copies: the nodes' text read again)
+        var copies = Parse(new PrefabFile { Nodes = branch }.ToText()).Nodes;
+        foreach (var n in copies) ids[n.Id.ToString()] = free++;
+        for (int i = 0; i < copies.Count; i++)
+        {
+            var n = copies[i];
+            n.Id = ids[n.Id.ToString()];
+            if (i == 0) continue;
+            int cut = n.Parent.IndexOf('/');
+            n.Parent = ids[cut < 0 ? n.Parent : n.Parent[..cut]] + (cut < 0 ? "" : n.Parent[cut..]);
+        }
+        return copies;
+    }
+
+    /// <summary>
+    /// Makes changes as another file has them of this one's entities, where it is nested, part of the nodes themselves. Those
+    /// for entities that are not here do nothing.
+    /// </summary>
+    internal void Lay(List<PrefabChange> changes)
+    {
+        var byId = Nodes.ToDictionary(n => n.Id.ToString(), StringComparer.Ordinal);
+        var gone = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var change in changes)
+        {
+            int cut = change.Node.IndexOf('/');
+            if (!byId.TryGetValue(cut < 0 ? change.Node : change.Node[..cut], out var node)) continue;
+            if (cut < 0 && change.Removed.Contains(PrefabChange.Everything)) gone.Add(change.Node);
+            else if (cut < 0) Lay(node.Components, node.Prefab == null ? null : node.Removed, change);
+            else if (node.Inside.Find(c => c.Node == change.Node[(cut + 1)..]) is { } same) Lay(same.Components, same.Removed, change);
+            else
+            {
+                var added = new PrefabChange { Node = change.Node[(cut + 1)..] };
+                Lay(added.Components, added.Removed, change);
+                node.Inside.Add(added);
+            }
+        }
+        // (parents come first)
+        if (gone.Count > 0) Nodes.RemoveAll(n => gone.Contains(n.Id.ToString()) || n.Parent != "" && gone.Contains(n.Parent.Split('/')[0]) && gone.Add(n.Id.ToString()));
+    }
+
+    /// <param name="removed">What these components take away from others, or null: they are all there is.</param>
+    static void Lay(SortedDictionary<string, JsonObject> components, List<string> removed, PrefabChange change)
+    {
+        foreach (string name in change.Removed)
+        {
+            components.Remove(name);
+            if (removed != null && !removed.Contains(name)) removed.Add(name);
+        }
+        foreach (var (name, value) in change.Components)
+            if (!components.TryGetValue(name, out var has)) components[name] = (JsonObject)value.DeepClone();
+            else foreach (var (field, v) in value) has[field] = v?.DeepClone();
     }
 
     /// <summary>An id no entity of the file has.</summary>
@@ -127,6 +213,10 @@ public sealed class PrefabPart
     public Dictionary<string, JsonObject> Components = new(StringComparer.Ordinal);
     /// <summary>For an entity of a nested prefab: its components before this file's changes, else null.</summary>
     public Dictionary<string, JsonObject> Base;
+    /// <summary>For the root of a nested prefab: this file's changes to entities it does not have (any more). Null: none.</summary>
+    public List<PrefabChange> Lost;
+    /// <summary>For the root of a nested prefab: the paths in it of the entities this file leaves out. Null: none.</summary>
+    public List<string> Gone;
 
     internal static Dictionary<string, JsonObject> Copy(Dictionary<string, JsonObject> from)
     {

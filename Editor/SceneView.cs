@@ -1,0 +1,405 @@
+using CodexECS;
+using CodexEngine.Cameras;
+using CodexEngine.Runtime.Entities;
+using CodexEngine.Runtime.Scenes;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
+using N = System.Numerics;
+
+namespace CodexEngine.Editor;
+
+/// <summary>Makes an entity a prefab by the name typed; with no name typed it fills in a guess.</summary>
+public delegate void PrefabMaker(EntityDocument document, ref string typed);
+
+/// <summary>
+/// The project's scenes, in place of the prefabs: the scenes and what the open one has loaded, by file, on the left, the
+/// scene in the middle with a camera that flies, the selected entity's components on the right.
+/// </summary>
+public sealed class SceneView
+{
+    static readonly float[] Speeds = [.5f, 1, 2, 4, 8, 16, 32, 64, 128];
+
+    readonly EditorProject project;
+    readonly EditorUi ui;
+    readonly EditorView view;
+    readonly EditorInput input;
+    readonly EntityEditor entities;
+    readonly TerrainTools ground;
+    readonly PlacingTools placing;
+    readonly ScenePanels panels;
+    readonly BakePanel baking;
+    readonly Inspector inspector;
+    readonly EntityPicture picture;
+    readonly Action<string, bool> say;
+    /// <summary>A prefab is open with changes that are not in its file.</summary>
+    readonly Func<string, bool> unsavedPrefab;
+    readonly PrefabMaker makePrefab;
+    readonly Dictionary<string, SceneDocument> open = new(StringComparer.Ordinal);
+    SceneDocument document;
+    string[] keys;
+    string search = "", freshKey = "";
+    bool overwrite, confirmReload;
+    int speed = 4;
+    /// <summary>The drag that began in the view: 1 looking round and flying, 2 sliding.</summary>
+    int moving;
+    /// <summary>The camera looked through, by its path.</summary>
+    string through;
+
+    public string Title => document == null ? "no scene" : document.Key + (document.Dirty ? " *" : "");
+    public bool Any => document != null;
+    /// <summary>The mouse is a terrain brush's.</summary>
+    public bool OnTerrain => ground.On;
+    /// <summary>Keys and clicks elsewhere would disturb what is held.</summary>
+    public bool Busy => entities.Busy || ground.Busy || placing.Busy || moving != 0;
+    /// <summary>A prefab is in the hand.</summary>
+    public bool Placing => placing.On && !ground.On;
+    /// <summary>What is near the view is still being read.</summary>
+    public bool Loading => document?.Loading == true;
+
+    public SceneView(EditorProject project, EditorUi ui, EditorView view, EditorInput input, MeshCache meshes, Inspector inspector, EntityPicture picture,
+        Action<string, bool> say, Func<string, bool> unsavedPrefab, PrefabMaker makePrefab, string first, string select, float[] place)
+    {
+        this.project = project; this.ui = ui; this.view = view; this.input = input; this.inspector = inspector; this.picture = picture;
+        this.say = say; this.unsavedPrefab = unsavedPrefab; this.makePrefab = makePrefab;
+        entities = new EntityEditor(project, ui, view, input, meshes, say);
+        ground = new TerrainTools(project, ui, view, input, say);
+        placing = new PlacingTools(project, ui, view, input, entities, say, unsavedPrefab);
+        panels = new ScenePanels(project, ui, entities, view, say);
+        baking = new BakePanel(project, ui, say);
+        entities.Layer = () => panels.Target;
+        keys = SceneSource.Keys(project.Scenes);
+        (view.Target, view.Yaw, view.Pitch, view.Distance, view.Orthographic) = (default, .6f, .5f, 20, false);
+
+        var taken = new List<string>();
+        foreach (var key in SceneSource.Keys(project.UnsavedScenes))
+            Try(() =>
+            {
+                open[key] = new SceneDocument(project, key, SceneDocument.FolderOf(project.UnsavedScenes, key), all: false);
+                taken.Add(key);
+            });
+        if (taken.Count > 0) say($"took up {taken.Count} scenes left unsaved last time (marked): SAVE keeps the changes, RELOAD drops them", true);
+        if (first != null && !keys.Contains(first) && !open.ContainsKey(first)) { say($"no scene {first}", true); first = null; }
+        first ??= taken.FirstOrDefault() ?? keys.FirstOrDefault();
+        if (first != null) Open(first);
+        if (document == null) return;
+        if (select != null)
+        {
+            // (in a cell that is not loaded: looked for in the files)
+            if (document.Find(select) == 0 && !document.All().Any(id => document.Title(id) == select)
+                && document.Find(select, null).Result.Find(h => h.Path == select || h.Title == select) is { } hit) document.LoadFile(hit.File);
+            if (document.Find(select) != 0) document.Selected = select;
+            else foreach (int id in document.All()) if (document.Title(id) == select) { document.Selected = document.NodeOf(id).Path; break; }
+            entities.Reveal(entities.Selected);
+        }
+        if (place is not { Length: >= 3 }) return;
+        if (place.Length > 3) view.Yaw = place[3] * MathF.PI / 180;
+        if (place.Length > 4) view.Pitch = place[4] * MathF.PI / 180;
+        view.StandAt(new N.Vector3(place[0], place[1], place[2]));
+    }
+
+    bool Try(Action what)
+    {
+        try { what(); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException or System.Text.Json.JsonException)
+        { say(e.Message, true); return false; }
+    }
+
+    void Open(string key) => Try(() =>
+    {
+        document?.Settle();
+        if (!open.TryGetValue(key, out var d)) open[key] = d = new SceneDocument(project, key, all: false);
+        if (d != document) document?.StopStreaming();
+        document = d;
+        through = null; view.Through = null;
+        overwrite = confirmReload = false;
+        entities.Show(d);
+        ground.Show(d);
+        placing.Show(d);
+        panels.Show(d);
+        if (d.TerrainProblem is { } wrong) say(wrong, true);
+        if (d.Streams && d.AllCells.Count > 0 && d.Terrain == null)
+        {
+            // (one of many cells: the one nearest to the middle of them)
+            var middle = new N.Vector2((float)d.AllCells.Average(c => c.X), (float)d.AllCells.Average(c => c.Z));
+            var (x, z) = d.AllCells.MinBy(c => N.Vector2.DistanceSquared(new(c.X, c.Z), middle));
+            view.Frame((new N.Vector3((x + .5f) * d.CellSize, 0, (z + .5f) * d.CellSize), d.CellSize * .6f));
+        }
+        else if (d.World.ChildCount(d.Root) > 0 || d.Terrain != null) view.Frame(entities.Bounds());
+        else { view.Target = default; view.Distance = 20; }
+    });
+
+    /// <summary>Another mode is shown.</summary>
+    public void Leave() { moving = 0; through = null; view.Through = null; entities.Cancel(); placing.Close(); document?.StopStreaming(); if (ground.On) ground.Switch(); }
+
+    // ---------------------------------------------------------------- what happens to prefabs meanwhile
+    public void PrefabSaved(string key) { foreach (var d in open.Values) d.Stale = true; }
+    /// <summary>The open scenes that use a prefab.</summary>
+    public IEnumerable<string> Using(string prefab) => open.Values.Where(d => d.Uses(prefab)).Select(d => d.Key);
+    public void PrefabRenamed(string old, string now) { foreach (var d in open.Values) Try(() => d.Renamed(old, now)); }
+    public void SettleAll() { foreach (var d in open.Values) d.Settle(); }
+
+    // ---------------------------------------------------------------- the frame
+    public void Settle() => document?.Settle();
+
+    /// <summary>The keys, the camera, the mouse and the picture.</summary>
+    public void Frame(Rectangle area, bool inView, float dt)
+    {
+        Try(baking.Update);
+        inView &= !baking.Area(area).Contains(input.Mouse.X, input.Mouse.Y);
+        if (document is { Stale: true })
+        {
+            // (once, also when it fails: then it shows what it had)
+            document.Stale = false;
+            Try(document.Refresh);
+        }
+        if (!ui.Typing && document != null)
+        {
+            if (input.Pressed(Keys.Escape)) { through = null; overwrite = confirmReload = false; if (!ground.On) placing.Back(); }
+            // (W, E, S and D fly while the right button is held)
+            if (moving == 0 && !ground.Busy && !placing.Busy && input.Mouse.RightButton == ButtonState.Released)
+            {
+                entities.Shortcuts(Save, edits: !ground.On);
+                if (!input.Ctrl && !entities.Busy && !ui.Holding && input.Pressed(Keys.T)) ground.Switch();
+            }
+        }
+        int camera = through != null ? document.Find(through) : 0;
+        if (camera == 0 || !document.World.Have<Camera>(camera)) through = null;
+        view.Through = through == null ? null : (document.World.Get<Camera>(camera), document.World.Get<WorldTransform>(camera));
+        if (through == null) Fly(inView && !entities.Dragging, dt); else moving = 0;
+        view.Begin(area);
+        if (document == null) return;
+        document.Symmetry = ground.Symmetry;
+        // (nothing comes or goes while something is held)
+        if (!entities.Busy && !ground.Busy && !placing.Busy && !ui.Holding && !ui.Typing) document.Stream(view.Eye, view.Orthographic || view.Distance < document.Reach * 4 ? view.Target : view.Eye);
+        if (Placing) placing.Edit(inView && moving == 0, panels.Target);
+        else if (ground.On) ground.Edit(inView && !entities.Dragging && moving == 0, dt);
+        else entities.Edit(inView && !entities.Dragging && moving == 0);
+        // (a drag may have moved the camera looked through: that shows next frame)
+        if (document.Terrain == null) view.SceneGrid();
+        if (document.CellSize > 0) Cells();
+        if (panels.Baked && document.CellSize > 0) BakedCells();
+        entities.Lines(handles: !ground.On && !Placing);
+        if (moving == 1) view.Corner($"{Speeds[speed]:0.#} m/s{(input.Shift ? " x4" : "")}   wheel: speed");
+        if (document.Loading) view.Corner("loading cells");
+        if (through != null) view.Corner($"through {document.Title(camera)}   Esc: back");
+        picture.Draw(document, ground.Overlay);
+    }
+
+    /// <summary>The cells' borders: blue loaded, grey not, amber with changes not saved, red when it could not be read.</summary>
+    void Cells()
+    {
+        float size = document.CellSize;
+        var terrain = document.Terrain?.Terrain;
+        int wrong = 0, amber = 0;
+        cells.Clear();
+        foreach (var cell in document.AllCells) cells.Add(cell);
+        foreach (string file in document.Files().Keys)
+            if (file.StartsWith("cells/", StringComparison.Ordinal) && file["cells/".Length..^SceneSource.Extension.Length].Split('_') is var at) cells.Add((int.Parse(at[0]), int.Parse(at[1])));
+        // (a few centimetres a cell is no reason to draw a million lines)
+        if (cells.Count > 20000) return;
+        foreach (var (x, z) in cells)
+        {
+            bool unsaved = document.IsUnsaved(x, z), bad = document.ProblemOf(x, z) != null;
+            if (unsaved) amber++;
+            if (bad) { wrong++; if (wrong == 1 && told != (x, z)) { told = (x, z); say(document.ProblemOf(x, z), true); } }
+            var ink = bad ? EditorUi.Red : unsaved ? EditorUi.Amber : document.IsLoaded(x, z) || document.AllCells.Count == 0 ? new Color(92, 140, 214) : new Color(96, 100, 110);
+            // (just inside its border, or neighbours would hide each other's)
+            float inset = Math.Min(size * .01f, .5f), x0 = x * size + inset, z0 = z * size + inset, x1 = (x + 1) * size - inset, z1 = (z + 1) * size - inset;
+            Square(x0, z0, x1, z1, ink);
+        }
+        if (amber + wrong > 0) view.Corner($"{(amber > 0 ? $"{amber} cells not saved" : "")}{(wrong > 0 ? $"   {wrong} cells could not be read" : "")}");
+    }
+
+    /// <summary>A border drawn on the ground.</summary>
+    void Square(float x0, float z0, float x1, float z1, Color ink)
+    {
+        var terrain = document.Terrain?.Terrain;
+        Side(x0, z0, x1, z0); Side(x1, z0, x1, z1); Side(x1, z1, x0, z1); Side(x0, z1, x0, z0);
+
+        void Side(float ax, float az, float bx, float bz)
+        {
+            int pieces = terrain == null ? 1 : 16;
+            N.Vector3 last = On(ax, az);
+            for (int i = 1; i <= pieces; i++)
+            {
+                float t = (float)i / pieces;
+                var next = On(ax + (bx - ax) * t, az + (bz - az) * t);
+                view.Line(last, next, ink);
+                last = next;
+            }
+        }
+        N.Vector3 On(float x, float z) => new(x, terrain != null && terrain.TryHeight(x, z, out float height) ? height + .1f : .01f, z);
+    }
+
+    /// <summary>The cells the stock bake made, read again after each.</summary>
+    void BakedCells()
+    {
+        if (bakedOf != (document, baking.Done)) { bakedOf = (document, baking.Done); bakedCells = SceneBake.CellsIn(project.BakedOf(document.Key)); }
+        if (bakedCells is not { CellSize: > 0 } baked) { view.Corner("not baked into cells"); return; }
+        if (baked.Cells.Count > 20000) return;
+        float size = baked.CellSize, inset = Math.Min(size * .02f, 1);
+        foreach (var (x, z) in baked.Cells) Square(x * size + inset, z * size + inset, (x + 1) * size - inset, (z + 1) * size - inset, new Color(178, 120, 232));
+    }
+    (SceneDocument, int) bakedOf;
+    (float CellSize, IReadOnlyList<(int X, int Z)> Cells)? bakedCells;
+
+    readonly HashSet<(int X, int Z)> cells = new();
+    /// <summary>The cell whose trouble was said last.</summary>
+    (int, int)? told;
+
+    /// <summary>The right button held looks round, and W A S D, Q and E fly; the middle one slides; the wheel goes nearer, or sets the speed while flying.</summary>
+    void Fly(bool inView, float dt)
+    {
+        bool right = input.Mouse.RightButton == ButtonState.Pressed, middle = input.Mouse.MiddleButton == ButtonState.Pressed;
+        if (moving == 0 && inView)
+            moving = middle && input.LastMouse.MiddleButton == ButtonState.Released ? 2 : right && input.LastMouse.RightButton == ButtonState.Released ? 1 : 0;
+        else if (moving == 1 && !right || moving == 2 && !middle) moving = 0;
+        int dx = input.Mouse.X - input.LastMouse.X, dy = input.Mouse.Y - input.LastMouse.Y, notches = input.Wheel / 120;
+        // (from above it slides: turning would leave the plan)
+        if (moving == 2 || moving == 1 && view.Orthographic) view.Target += (view.Up * dy - view.Right * dx) * view.PixelAt(view.Target);
+        else if (moving == 1 && (dx != 0 || dy != 0))
+        {
+            var eye = view.Standing;
+            view.Yaw -= dx * .005f;
+            view.Pitch = Math.Clamp(view.Pitch + dy * .005f, -1.55f, 1.55f);
+            view.StandAt(eye);
+        }
+        if (moving == 1 && !ui.Typing)
+        {
+            if (notches != 0) speed = Math.Clamp(speed + notches, 0, Speeds.Length - 1);
+            var ahead = view.Orthographic ? view.Up : view.Forward;
+            var way = N.Vector3.Zero;
+            if (input.Held(Keys.W)) way += ahead;
+            if (input.Held(Keys.S)) way -= ahead;
+            if (input.Held(Keys.D)) way += view.Right;
+            if (input.Held(Keys.A)) way -= view.Right;
+            if (!view.Orthographic && input.Held(Keys.E)) way += N.Vector3.UnitY;
+            if (!view.Orthographic && input.Held(Keys.Q)) way -= N.Vector3.UnitY;
+            if (way != N.Vector3.Zero) view.Target += N.Vector3.Normalize(way) * (Speeds[speed] * (input.Shift ? 4 : 1) * Math.Min(dt, .1f));
+        }
+        else if (inView && input.Wheel != 0) view.Distance = Math.Clamp(view.Distance * MathF.Pow(.88f, input.Wheel / 120f), .15f, 3000);
+    }
+
+    // ---------------------------------------------------------------- commands
+    void Save()
+    {
+        var (done, line) = document.Save(overwrite);
+        overwrite = !done;
+        confirmReload = false;
+        say(line, !done);
+        if (!done) return;
+        Try(() => SceneDocument.DropPending(SceneDocument.FolderOf(project.UnsavedScenes, document.Key)));
+        keys = SceneSource.Keys(project.Scenes);
+    }
+
+    /// <summary>The place the view stands at, as --at takes it.</summary>
+    string Place()
+    {
+        var eye = view.Standing;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{eye.X:0.##},{eye.Y:0.##},{eye.Z:0.##},{view.Yaw * 180 / MathF.PI:0.#},{view.Pitch * 180 / MathF.PI:0.#}");
+    }
+
+    void Bake(bool play)
+    {
+        if (play && document.Dirty)
+        {
+            Save();
+            if (document.Dirty) return;
+        }
+        Try(() => baking.Start(document, Place(), play));
+    }
+
+    void Reload()
+    {
+        if (document.Dirty && !confirmReload) { confirmReload = true; say("unsaved changes: RELOAD again to drop them (undo brings them back)", true); return; }
+        confirmReload = overwrite = false;
+        Try(() => say(document.Reload(), false));
+    }
+
+    void New()
+    {
+        if (freshKey.Trim().Length == 0) { say("type its name first", false); return; }
+        if (PrefabFiles.KeyOf(freshKey) is not { } key) { say("a scene's name is a folder's: harbour, or islands/harbour", true); return; }
+        // (files do not tell capitals apart)
+        if (keys.Concat(open.Keys).Any(k => k.Equals(key, StringComparison.OrdinalIgnoreCase))) { say($"{key} is there already", true); return; }
+        freshKey = "";
+        Open(key);
+        say($"{key}: new, written with SAVE. Components on its root set it up: SceneGrid cuts it into cells", false);
+    }
+
+    /// <summary>Writes what is not saved where the next start takes it up.</summary>
+    public void KeepUnsaved()
+    {
+        foreach (var d in open.Values) Try(() => d.KeepPending(SceneDocument.FolderOf(project.UnsavedScenes, d.Key)));
+    }
+
+    // ---------------------------------------------------------------- the panels
+    public void TopBar(Rectangle at)
+    {
+        ui.BeginPanel("scene top", at, EditorUi.Edge);
+        ui.Columns((ground.On ? 14 : 15) + ground.SymmetryCells);
+        bool any = document != null;
+        if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes the changed files of {SceneDocument.FolderOf(project.Scenes, document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
+        if (ui.Button("RELOAD", help: "Reads the files again", enabled: any)) Reload();
+        if (ui.Button("UNDO", help: "Ctrl+Z", enabled: document?.CanUndo == true)) Try(document.Undo);
+        if (ui.Button("REDO", help: "Ctrl+Y", enabled: document?.CanRedo == true)) Try(document.Redo);
+        if (ground.On) ground.Bar(); else if (Placing) placing.Bar(); else entities.HandleButtons();
+        ground.SymmetryButton();
+        if (ui.Button("PLAN", view.Orthographic && view.Pitch == MathF.PI / 2, "From above, without perspective (7)")) entities.Plan();
+        if (ui.Button("FLAT", view.Orthographic, "Without perspective (5)")) view.Orthographic = !view.Orthographic;
+        entities.ViewButtons();
+        bool camera = any && document.World.Have<Camera>(entities.Selected);
+        if (ui.Button("THROUGH", through != null, "Looks through the selected camera, until Esc", enabled: camera || through != null)) through = through == null ? document.Selected : null;
+        if (ui.Button("TERRAIN", ground.On, "Brushes for the ground in place of the handles (T)", enabled: any)) ground.Switch();
+        ui.EndPanel();
+    }
+
+    public void Panels(Rectangle left, Rectangle right)
+    {
+        baking.Draw(new Rectangle(left.Right, left.Y, right.X - left.Right, left.Height));
+        int list = left.Height * (placing.Open ? 2 : 1) / 4;
+        if (placing.Open && document != null) placing.Palette(new Rectangle(left.X, left.Y, left.Width, list));
+        else SceneList(new Rectangle(left.X, left.Y, left.Width, list));
+        int head = entities.HeadHeight, at = left.Y + list, more = document == null ? 0 : Math.Min(panels.Height, (left.Height - list - head) / 2);
+        panels.Draw(new Rectangle(left.X, at, left.Width, more));
+        at += more;
+        entities.Palette = (placing.Open, placing.Switch);
+        entities.TreeHead(new Rectangle(left.X, at, left.Width, head), document == null ? "ENTITIES" : $"ENTITIES OF {document.Key}", false, () => makePrefab(document, ref freshKey));
+        entities.Tree(new Rectangle(left.X, at + head, left.Width, left.Bottom - at - head));
+        ui.BeginPanel("inspector", right);
+        if (ground.On) ground.Panel();
+        else if (document != null)
+        {
+            if (document.LayerOf(entities.Selected) is { } layer)
+            {
+                if (document.IsLocked(layer)) ui.Label($"its layer, {layer}, is locked", EditorUi.Amber);
+                else if (document.IsFixed(entities.Selected))
+                {
+                    ui.Label($"its layer, {layer}, is generated", EditorUi.Amber);
+                    if (ui.Button("OVERRIDE HERE", help: ScenePanels.OverrideHelp)) Try(() => document.Override(layer));
+                }
+            }
+            Try(() => inspector.Draw(document, entities.Selected));
+        }
+        ui.EndPanel();
+    }
+
+    void SceneList(Rectangle at)
+    {
+        int head = ui.Row * 4 + 10;
+        ui.BeginPanel("scene search", new Rectangle(at.X, at.Y, at.Width, head));
+        ui.Label("SCENES", EditorUi.Ink);
+        ui.Text("scene search", ref search, "search, * unsaved");
+        ui.Text("scene new", ref freshKey, "name, for NEW and MAKE IT A PREFAB");
+        ui.Columns(3);
+        if (ui.Button("NEW", help: $"Makes an empty scene by the name above, a folder under {project.Scenes}")) New();
+        if (baking.Buttons(document != null) is not '\0' and var what) Bake(play: what == 'p');
+        ui.EndPanel();
+        ui.BeginPanel("scenes", new Rectangle(at.X, at.Y + head, at.Width, at.Height - head));
+        bool Dirty(string key) => open.TryGetValue(key, out var d) && d.Dirty;
+        string chosen = EntityEditor.List(ui, keys.Concat(open.Keys), search.Trim(), document?.Key, Dirty);
+        if (keys.Length == 0 && open.Count == 0) ui.Label("none yet under " + project.Scenes);
+        ui.EndPanel();
+        if (chosen != null && chosen != document?.Key) Open(chosen);
+    }
+}

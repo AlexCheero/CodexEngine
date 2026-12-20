@@ -4,8 +4,9 @@ extends VBoxContainer
 # Edits pipeline assets: which systems tick in each category, in what order, and which start active.
 # A pipeline is the JSON file that CodexECS.PipelineAsset reads. The systems on offer come from systems.json in
 # the same folder, which the game exports from its own assemblies.
+# A file with groups or includes is shown and never written: CodexEditor edits those.
 
-const CATEGORIES: Array[String] = ["Init", "Update", "LateUpdate", "FixedUpdate", "LateFixedUpdate", "OnEnable", "OnDisable", "Reactive"]
+const CATEGORIES: Array[String] = ["Init", "Update", "LateUpdate", "FixedUpdate", "LateFixedUpdate", "OnEnable", "OnDisable", "Reactive", "Draw"]
 const DIRECTORY_SETTING := "codex/editor/pipeline_directory"
 const SUFFIX := ".pipeline.json"
 
@@ -14,6 +15,8 @@ var directory := ""
 var asset_path := ""
 # Category name -> Array of {"Name": String, "Active": bool, "NonPausable": bool}, in tick order.
 var asset := {}
+# The file has groups or includes: its rows are {"Text": String, "Depth": int} and nothing can be changed.
+var grouped := false
 # Array of {"Name": String, "Assembly": String, "Categories": Array}, with "Batch": true on a batch system.
 var catalog: Array = []
 var known := {}
@@ -150,11 +153,19 @@ func load_catalog():
 func open_asset(path: String):
     asset_path = path
     asset = {}
+    grouped = false
     for category_name in CATEGORIES:
         asset[category_name] = []
     var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
     if parsed is Dictionary:
         for category_name in CATEGORIES:
+            for entry in parsed.get(category_name, []):
+                if entry.get("Group") != null or entry.get("Include") != null:
+                    grouped = true
+        for category_name in CATEGORIES:
+            if grouped:
+                add_rows(category_name, parsed.get(category_name, []), 0)
+                continue
             for entry in parsed.get(category_name, []):
                 asset[category_name].append({
                     "Name": str(entry.get("Name", "")),
@@ -163,11 +174,25 @@ func open_asset(path: String):
     dirty = false
     refresh()
 
+# The rows of a file with groups, to look at only.
+func add_rows(target: String, entries: Array, depth: int):
+    for entry in entries:
+        var text := short_name(str(entry.get("Name", "")))
+        if entry.get("Group") != null:
+            text = "[%s]" % entry["Group"]
+            if entry.get("Include") != null:
+                text += " from %s" % entry["Include"]
+        if not bool(entry.get("Active", true)):
+            text += " (off)"
+        asset[target].append({"Text": text, "Depth": depth})
+        if entry.get("Children") is Array:
+            add_rows(target, entry["Children"], depth + 1)
+
 func _on_asset_selected(index: int):
     open_asset(assets.get_item_metadata(index))
 
 func save():
-    if asset_path.is_empty():
+    if asset_path.is_empty() or grouped:
         return
     var file := FileAccess.open(asset_path, FileAccess.WRITE)
     if file == null:
@@ -193,10 +218,12 @@ func refresh():
     refresh_lists()
 
 func refresh_status():
-    save_button.disabled = not dirty
+    save_button.disabled = not dirty or grouped
     revert_button.disabled = not dirty
     if asset_path.is_empty():
         status.text = "No %s file in %s" % ["*" + SUFFIX, directory]
+    elif grouped:
+        status.text = "This pipeline has groups: edit it in CodexEditor (PIPELINES)"
     elif catalog.is_empty():
         status.text = "No systems.json beside the pipeline: export the game's systems to add new ones."
     else:
@@ -222,7 +249,7 @@ func clear(container: Container):
 
 func refresh_available():
     clear(available)
-    if asset_path.is_empty():
+    if asset_path.is_empty() or grouped:
         return
     var target := selected_category()
     var query := add_search.text.strip_edges()
@@ -302,6 +329,13 @@ func refresh_lists():
             continue
         for index in entries.size():
             var entry: Dictionary = entries[index]
+            if grouped:
+                if query.is_empty() or entry["Text"].findn(query) != -1:
+                    var line := Label.new()
+                    line.text = "    ".repeat(entry["Depth"]) + entry["Text"]
+                    line.clip_text = true
+                    lists.add_child(line)
+                continue
             if not query.is_empty() and entry["Name"].findn(query) == -1:
                 continue
             lists.add_child(system_row(target, index, entry, query.is_empty()))

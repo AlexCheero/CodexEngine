@@ -557,71 +557,14 @@ static class Png
     {
         width = height = 0; rgba = null;
         if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
-        byte[] file = File.ReadAllBytes(path);
-        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        if (file.Length < 33 || !file.AsSpan(0, 8).SequenceEqual(signature)) return false;
-        int channels = 0;
-        using var packed = new MemoryStream();
-        for (int at = 8; at + 12 <= file.Length;)
-        {
-            int length = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(at));
-            var type = file.AsSpan(at + 4, 4);
-            if (type.SequenceEqual("IHDR"u8))
-            {
-                width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(at + 8));
-                height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(at + 12));
-                // Bit depth 8, colour type 2 (RGB) or 6 (RGBA), not interlaced. Anything else goes to FNA.
-                if (file[at + 16] != 8 || file[at + 20] != 0) return false;
-                channels = file[at + 17] switch { 2 => 3, 6 => 4, _ => 0 };
-                if (channels == 0) return false;
-            }
-            // A colour key makes one RGB value transparent, which this reader does not apply.
-            else if (type.SequenceEqual("tRNS"u8)) return false;
-            else if (type.SequenceEqual("IDAT"u8)) packed.Write(file, at + 8, length);
-            else if (type.SequenceEqual("IEND"u8)) break;
-            at += 12 + length;
-        }
-        if (channels == 0) return false;
-        int stride = width * channels;
-        var lines = new byte[(stride + 1) * height];
-        packed.Position = 0;
-        using (var inflate = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionMode.Decompress))
-            inflate.ReadExactly(lines);
+        if (!CodexEngine.Runtime.PngImage.TryDecode(File.ReadAllBytes(path), out var image) || image.BitDepth != 8 || image.Channels < 3) return false;
+        width = image.Width; height = image.Height;
+        if (image.Channels == 4) { rgba = image.Data; return true; }
         rgba = new byte[width * height * 4];
-        var previous = new byte[stride]; var current = new byte[stride];
-        for (int y = 0; y < height; y++)
+        for (int from = 0, to = 0; to < rgba.Length; from += 3, to += 4)
         {
-            int filter = lines[y * (stride + 1)];
-            lines.AsSpan(y * (stride + 1) + 1, stride).CopyTo(current);
-            // Each byte was stored as its difference from a prediction made of the byte one pixel to the left (a),
-            // the one above (b) and the one above-left (c).
-            for (int i = 0; i < stride; i++)
-            {
-                int a = i >= channels ? current[i - channels] : 0, b = previous[i], c = i >= channels ? previous[i - channels] : 0;
-                int predicted = filter switch
-                {
-                    0 => 0, 1 => a, 2 => b, 3 => (a + b) >> 1,
-                    4 => Paeth(a, b, c),
-                    _ => throw new InvalidDataException("Unknown PNG filter in " + path)
-                };
-                current[i] = (byte)(current[i] + predicted);
-            }
-            int o = y * width * 4;
-            if (channels == 4) current.CopyTo(rgba.AsSpan(o));
-            else
-                for (int x = 0; x < width; x++)
-                {
-                    rgba[o + x * 4] = current[x * 3]; rgba[o + x * 4 + 1] = current[x * 3 + 1];
-                    rgba[o + x * 4 + 2] = current[x * 3 + 2]; rgba[o + x * 4 + 3] = 255;
-                }
-            (previous, current) = (current, previous);
+            rgba[to] = image.Data[from]; rgba[to + 1] = image.Data[from + 1]; rgba[to + 2] = image.Data[from + 2]; rgba[to + 3] = 255;
         }
         return true;
-    }
-
-    static int Paeth(int a, int b, int c)
-    {
-        int p = a + b - c, da = Math.Abs(p - a), db = Math.Abs(p - b), dc = Math.Abs(p - c);
-        return da <= db && da <= dc ? a : db <= dc ? b : c;
     }
 }
