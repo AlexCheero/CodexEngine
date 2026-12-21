@@ -35,8 +35,8 @@ play, 8 facts to verify first, 9 order and dependencies, 10 what to report.
 
 ### 0.3 Build, test, run
 
-- .NET 10. The SDK on this machine: `C:\C# projects\SeriousSurvivors\.tools\sdk\dotnet.exe`; set
-  `NUGET_PACKAGES=C:\C# projects\SeriousSurvivors\.tools\packages` first. Add `-p:NuGetAudit=false`.
+- .NET 10. The SDK on this machine: `C:\C# projects\_Shared\dotnet\dotnet.exe`; set
+  `NUGET_PACKAGES=C:\C# projects\_Shared\nuget-packages` first. Add `-p:NuGetAudit=false`.
 - Build: `dotnet build CodexEngine.sln -c Release`.
 - Tests: in `Tests/CodexEngine.Tests`, `dotnet run -c Release -- <filter>`. A test is a `public static void` method
   with `[Test]` and no parameters; `Check.That(bool, string)` and `Check.Near(...)` assert; the filter is a substring
