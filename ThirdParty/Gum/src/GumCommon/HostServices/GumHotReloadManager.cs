@@ -226,6 +226,10 @@ public class GumHotReloadManager : IGumHotReloadManager
     /// <inheritdoc/>
     public void Update(IEnumerable<GraphicalUiElement> roots)
     {
+        // CodexEngine (ORIGIN.md): nothing pending, no clock read. DateTime.UtcNow makes a new leap-second cache object
+        // (32 B) each time its old one runs out, so reading it every frame allocated now and then on the main thread.
+        // (read without the lock, a flag and a count: a change the watcher records as this runs is picked up next frame)
+        if (!System.Threading.Volatile.Read(ref _pendingReload) && _changedOtherFiles.Count == 0) return;
         DateTime now = _utcNow();
         bool reload;
         // CodexEngine (ORIGIN.md): the list is made only when there is something to reload, not every frame.

@@ -40,6 +40,7 @@ Sources, each removing an allocation that happened every frame:
 | `GumRuntime/GraphicalUiElement.cs`, `.Suspension.cs`, `.UpdateLayout.cs` | the layout record a hidden element keeps (`DirtyState`) is reused: the one a layout clears is kept as a spare for the next `MakeDirty` | about 40 each time an element is hidden and shown again (a HUD line, a panel's rows), found by GTA-Like's phone (`frames` gate, scene `phone`) |
 | `GumRuntime/GraphicalUiElement.Properties.cs` | `Visible`'s check for ratio-sized siblings indexes `Parent.Children` instead of a `foreach` over the `ObservableCollection` | an enumerator on each visibility change |
 | `GumCommon/HostServices/GumHotReloadManager.cs` | `Update` makes its list of changed files only when a reload is due, not before it looks | 32 with hot reload on (dev builds), found by GTA-Like's C5 in the game's own frame |
+| `GumCommon/HostServices/GumHotReloadManager.cs` | `Update` returns before it reads the clock when no change is pending (`_pendingReload`, the changed files' count, read without the lock) | 32 now and then with hot reload on: `DateTime.UtcNow` makes a new leap-second cache object each time its old one runs out, found by GTA-Like's `frames` gate (2026-12-21, scenes `junction` and `loopback`, more often on a loaded machine) |
 
 Measured with `GtaLike.exe --ui <screen> --frames 600 --alloc` (Design/Ui.md 11 of GTA-Like): Gum allocated 0 bytes
 a frame with no screen, the HUD and the modal pause menu, before 328, 328 and 328 + 256.
