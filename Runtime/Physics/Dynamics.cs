@@ -47,6 +47,11 @@ public sealed class BodyCollisionGroup : IDisposable
         for(uint a=0;a<Size;a++)for(uint b=a+1;b<Size;b++)if(!filter.IsCollisionEnabled(a,b))filter.EnableCollision(a,b);
     }
     public void DisablePair(int first,int second)=>filter.DisableCollision((uint)first,(uint)second);
+    internal void Apply(BodyInterface bodies,uint body,int member)
+    {
+        using var group=CollisionGroup.Create(filter,id,(uint)member);
+        bodies.SetCollisionGroup(body,group);
+    }
     internal void Apply(BodyCreationSettings settings,int member)
     {
         using var group=CollisionGroup.Create(filter,id,(uint)member);
@@ -156,6 +161,12 @@ public readonly struct RigidBody : IDisposable
         World.Bodies.SetShape(Id,shape,false,Activation.Activate);
     }
     public void SetGravityFactor(float factor) => World.Bodies.SetGravityFactor(Id,factor);
+    /// <summary>
+    /// Puts a body made outside any group into <paramref name="group"/> as its member <paramref name="member"/>, leaving the
+    /// group it was in: bodies joined after they were made (a truck and its trailer, CreateSwingTwistJoint) that must not
+    /// collide with each other. The group keeps its pair table while the body is in the world, as for one made in it.
+    /// </summary>
+    public void JoinGroup(BodyCollisionGroup group,int member){if(Collider is {} c)World.JoinGroup(c,Id,group,member);}
     public Matrix4x4 Pose => Matrix4x4.CreateFromQuaternion(Collider.transform.rotation.ToNumerics())
                           * Matrix4x4.CreateTranslation(Collider.transform.position.ToNumerics());
     public void Translate(Vector3 offset) => Collider.transform.position += offset;
@@ -172,6 +183,7 @@ public sealed class PhysicsConstraint : IDisposable
     internal TwoBodyConstraint Joint;
     private uint first, second;
     private bool disposed;
+    private int generation;
 
     /// <summary>The joint as a swing-twist one (made by CollisionWorld.CreateSwingTwistJoint), else default.</summary>
     private SwingTwistConstraint swingTwist;
@@ -181,12 +193,18 @@ public sealed class PhysicsConstraint : IDisposable
     internal PhysicsConstraint(CollisionWorld world) => this.world = world;
     internal PhysicsConstraint Reuse(TwoBodyConstraint joint, uint firstBody, uint secondBody, bool isSwingTwist = false)
     {
-        Joint = joint; first = firstBody; second = secondBody; disposed = false; driven = false;
+        Joint = joint; first = firstBody; second = secondBody; disposed = false; driven = false; generation++;
         this.isSwingTwist = isSwingTwist;
         swingTwist = isSwingTwist ? ((Constraint)joint).AsSwingTwistConstraint() : default;
         return this;
     }
     internal bool Connects(uint id) => id == first || id == second;
+
+    /// <summary>Counts the joints this object has stood for: keep it with the reference (<see cref="Holds"/>).</summary>
+    public int Generation => generation;
+    /// <summary>Whether the object still stands for the joint it was when <see cref="Generation"/> read
+    /// <paramref name="joint"/>: not disposed, not gone with one of its bodies, not serving a later joint.</summary>
+    public bool Holds(int joint) => !disposed && generation == joint;
 
     /// <summary>Whether the joint's motors are on (<see cref="Drive"/>).</summary>
     public bool Driven => driven;
@@ -286,6 +304,13 @@ public partial class CollisionWorld
     internal void ReleaseGroup(BodyCollisionGroup group)
     {
         lock(groupLock)if(group.Members==0)releasedGroups.Add(group);
+    }
+    internal void JoinGroup(Collider collider,uint id,BodyCollisionGroup group,int member)
+    {
+        if(collider.Group is {} old){collider.Group=null;LeaveGroup(old);}
+        group.Apply(Bodies,id,member);
+        collider.Group=group;
+        lock(groupLock)group.Members++;
     }
     private void LeaveGroup(BodyCollisionGroup group)
     {
