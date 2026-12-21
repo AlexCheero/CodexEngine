@@ -74,6 +74,11 @@ public sealed class LocalShadowAtlas : IDisposable
     /// into masks, lightmapped casters can then be left out of the tile: they shadow through the mask.
     /// </summary>
     public bool Masked => lights[current / 6].Masked;
+    /// <summary>
+    /// The key the light of the tile being drawn was added with (<see cref="ClusteredLights.Add"/>): lets a game leave
+    /// the light's own holder out of its tiles, such as the car a headlight's beam comes from.
+    /// </summary>
+    public long Key => lights[current / 6].Key;
     /// <summary>Tiles this frame will draw, after <see cref="Select"/>.</summary>
     public int Pending => queue.Count;
 
