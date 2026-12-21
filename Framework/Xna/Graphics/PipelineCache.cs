@@ -230,6 +230,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			BlendState newBlend;
 			if (!blendCache.TryGetValue(hash, out newBlend))
 			{
+				long grownFrom = KeptGrowth.Begin();
 				newBlend = new BlendState();
 
 				newBlend.AlphaBlendFunction = AlphaBlendFunction;
@@ -246,6 +247,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				newBlend.MultiSampleMask = MultiSampleMask;
 
 				blendCache.Add(hash, newBlend);
+				KeptGrowth.End(grownFrom);
 #if VERBOSE_PIPELINECACHE
 				FNALoggerEXT.LogInfo(
 					"New BlendState added to pipeline cache with hash:\n" +
@@ -415,6 +417,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			DepthStencilState newDepthStencil;
 			if (!depthStencilCache.TryGetValue(hash, out newDepthStencil))
 			{
+				long grownFrom = KeptGrowth.Begin();
 				newDepthStencil = new DepthStencilState();
 
 				newDepthStencil.DepthBufferEnable = DepthBufferEnable;
@@ -435,6 +438,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				newDepthStencil.ReferenceStencil = ReferenceStencil;
 
 				depthStencilCache.Add(hash, newDepthStencil);
+				KeptGrowth.End(grownFrom);
 #if VERBOSE_PIPELINECACHE
 				FNALoggerEXT.LogInfo(
 					"New DepthStencilState added to pipeline cache with hash:\n" +
@@ -543,6 +547,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			RasterizerState newRasterizer;
 			if (!rasterizerCache.TryGetValue(hash, out newRasterizer))
 			{
+				long grownFrom = KeptGrowth.Begin();
 				newRasterizer = new RasterizerState();
 
 				newRasterizer.CullMode = CullMode;
@@ -553,6 +558,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				newRasterizer.SlopeScaleDepthBias = SlopeScaleDepthBias;
 
 				rasterizerCache.Add(hash, newRasterizer);
+				KeptGrowth.End(grownFrom);
 #if VERBOSE_PIPELINECACHE
 				FNALoggerEXT.LogInfo(
 					"New RasterizerState added to pipeline cache with hash:\n" +
@@ -662,6 +668,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			SamplerState newSampler;
 			if (!samplerCache.TryGetValue(hash, out newSampler))
 			{
+				long grownFrom = KeptGrowth.Begin();
 				newSampler = new SamplerState();
 
 				newSampler.Filter = Filter;
@@ -673,6 +680,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				newSampler.MipMapLevelOfDetailBias = MipMapLODBias;
 
 				samplerCache.Add(hash, newSampler);
+				KeptGrowth.End(grownFrom);
 #if VERBOSE_PIPELINECACHE
 				FNALoggerEXT.LogInfo(
 					"New SamplerState added to pipeline cache with hash:\n" +

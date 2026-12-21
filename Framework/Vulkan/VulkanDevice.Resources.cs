@@ -258,7 +258,9 @@ internal sealed unsafe partial class VulkanDevice
             if (chunk == null || offset + size > chunk.Size)
             {
                 chunk = activeChunk = TakeChunk(Math.Max(ChunkSize, size));
+                long listFrom = Microsoft.Xna.Framework.Graphics.KeptGrowth.Begin();
                 frame.Chunks.Add(chunk);
+                Microsoft.Xna.Framework.Graphics.KeptGrowth.EndIfAny(listFrom);
                 offset = 0;
             }
             chunk.Used = offset + size;
@@ -274,10 +276,14 @@ internal sealed unsafe partial class VulkanDevice
             freeChunks.RemoveAt(freeChunks.Count - 1);
             return reused;
         }
+        // (kept: a ring chunk of the usual size goes back to the free list when its frame is done)
+        long grownFrom = Microsoft.Xna.Framework.Graphics.KeptGrowth.Begin();
         var usage = VkBufferUsageFlags.TransferSrcBit | VkBufferUsageFlags.UniformBufferBit | VkBufferUsageFlags.VertexBufferBit
             | VkBufferUsageFlags.IndexBufferBit | VkBufferUsageFlags.StorageBufferBit;
         var (buffer, allocation, mapped) = CreateHostBuffer(size, usage);
-        return new RingChunk { Buffer = buffer, Allocation = allocation, Mapped = (byte*) mapped, Size = size };
+        var chunk = new RingChunk { Buffer = buffer, Allocation = allocation, Mapped = (byte*) mapped, Size = size };
+        Microsoft.Xna.Framework.Graphics.KeptGrowth.End(grownFrom);
+        return chunk;
     }
 
     void ReleaseChunk(RingChunk chunk)

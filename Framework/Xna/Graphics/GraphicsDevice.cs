@@ -370,6 +370,14 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		internal readonly PipelineCache PipelineCache;
 
+		/// <summary>How many times the device grew something it keeps, on the calling thread: a render state the pipeline
+		/// cache made for a combination it had not met, a uniform ring chunk for a frame that needed more than any before.
+		/// Kept, not garbage, for an allocation check to allow by name (<see cref="KeptGrowthBytes"/>).</summary>
+		public static int KeptGrowths => KeptGrowth.Count;
+
+		/// <summary>The managed bytes behind <see cref="KeptGrowths"/>, on the calling thread.</summary>
+		public static long KeptGrowthBytes => KeptGrowth.Bytes;
+
 		#endregion
 
 		#region Private State Shadowing Variables
