@@ -291,10 +291,12 @@ public sealed class PostProcessing : IDisposable
     {
         bool blur = s.MotionBlur[0] > 0 && Depth != null && cameraSet && cameraBefore;
         cameraBefore = cameraSet; cameraSet = false;
-        if (!blur) return source;
         var p = effect.Parameters;
+        // (set without blur too: every pass binds it, and the last one's depth may be gone since, its scene resized)
+        p["DepthTexture"].SetValue(Depth);
+        if (!blur) return source;
         Fit(ref moved, source.Width, source.Height);
-        p["DepthTexture"].SetValue(Depth); p["Reproject"].SetValue(reproject);
+        p["Reproject"].SetValue(reproject);
         p["MotionParams"].SetValue(new Vector4(s.MotionBlur[0], s.MotionBlur[1], (float)source.Width / source.Height, 0));
         Pass(source, moved, "MotionBlur");
         return moved;

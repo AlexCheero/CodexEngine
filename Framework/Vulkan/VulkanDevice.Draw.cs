@@ -65,9 +65,29 @@ internal sealed unsafe partial class VulkanDevice
     bool descriptorsDirty, viewportDirty, rasterDirty, depthDirty, blendConstantsDirty, streamsDirty;
     PrimitiveType boundTopology = (PrimitiveType) (-1);
 
+    // The descriptors the graphics bind point holds, by the program's resource index, and the buffers bound: a push or a
+    // bind writes only what differs. Compared by handle at each draw, as a dynamic buffer written again takes a new one.
+    struct PushedDescriptor
+    {
+        public VkBuffer Buffer;
+        public long Offset, Range;
+        public VkImageView View;
+        public VkSampler Sampler;
+    }
+    EffectProgram pushedProgram;
+    PushedDescriptor[] pushed = new PushedDescriptor[64];
+    readonly VkBuffer[] boundStreamBuffers = new VkBuffer[17];
+    readonly long[] boundStreamOffsets = new long[17];
+    int boundStreams;
+    VkBuffer boundIndices;
+    IndexElementSize boundIndexSize;
+
     void ResetCommandState()
     {
         boundPipeline = default;
+        pushedProgram = null;
+        boundStreams = 0;
+        boundIndices = default;
         descriptorsDirty = viewportDirty = rasterDirty = depthDirty = blendConstantsDirty = streamsDirty = true;
         boundTopology = (PrimitiveType) (-1);
         rendering = false;
@@ -383,7 +403,7 @@ internal sealed unsafe partial class VulkanDevice
         if (!PrepareDraw(type)) return;
         buffer.LastUsed = recordingSerial;
         var cmd = frame.Main;
-        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        BindIndices(cmd, buffer, size);
         cmd.DrawIndexed(Formats.Vertices(type, primitiveCount), Math.Max(1, instances), startIndex, baseVertex, 0);
     }
 
@@ -401,7 +421,7 @@ internal sealed unsafe partial class VulkanDevice
         buffer.LastUsed = recordingSerial;
         arguments.LastUsed = recordingSerial;
         var cmd = frame.Main;
-        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        BindIndices(cmd, buffer, size);
         if (drawCount == 1 || multiDrawIndirect)
             cmd.DrawIndexedIndirect(arguments.Buffer, (ByteSize64) (ulong) offset, drawCount, (ByteSize32) stride);
         else
@@ -424,7 +444,7 @@ internal sealed unsafe partial class VulkanDevice
         arguments.LastUsed = recordingSerial;
         count.LastUsed = recordingSerial;
         var cmd = frame.Main;
-        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        BindIndices(cmd, buffer, size);
         cmd.DrawIndexedIndirectCount(arguments.Buffer, (ByteSize64) (ulong) offset, count.Buffer, (ByteSize64) (ulong) countOffset, maxDraws, stride);
     }
 
@@ -530,7 +550,16 @@ internal sealed unsafe partial class VulkanDevice
     {
         var p = program;
         int count = p.Resources.Length;
+        // What an earlier push left stays while the layout does: only the resources that differ are written.
+        bool graphics = point == VkPipelineBindPoint.Graphics, kept = graphics && pushedProgram == p;
+        pushedProgram = graphics ? p : null;
         if (count == 0) { descriptorsDirty = false; return; }
+        if (pushed.Length < count)
+        {
+            long grownFrom = KeptGrowth.Begin();
+            Array.Resize(ref pushed, count);
+            KeptGrowth.End(grownFrom);
+        }
         var writes = stackalloc VkWriteDescriptorSet[count];
         var images = stackalloc VkDescriptorImageInfo[count];
         var buffers = stackalloc VkDescriptorBufferInfo[count];
@@ -547,15 +576,23 @@ internal sealed unsafe partial class VulkanDevice
             switch (r.Kind)
             {
                 case EffectProgram.ResourceKind.UniformBuffer:
-                    if (uniforms.Buffer.IsNull()) continue;
+                {
+                    if (uniforms.Buffer.IsNull())
+                    {
+                        pushed[i] = default;
+                        continue;
+                    }
+                    long range = Math.Max(p.UniformSize, 16);
+                    if (Holds(kept, ref pushed[i], uniforms.Buffer, uniforms.Offset, range)) continue;
                     buffers[n] = new VkDescriptorBufferInfo
                     {
                         Buffer = uniforms.Buffer,
                         Offset = (ByteSize64) (ulong) uniforms.Offset,
-                        Range = (ByteSize64) (ulong) Math.Max(p.UniformSize, 16),
+                        Range = (ByteSize64) (ulong) range,
                     };
                     write.BufferInfo = &buffers[n];
                     break;
+                }
                 case EffectProgram.ResourceKind.CombinedSampler:
                 case EffectProgram.ResourceKind.SampledImage:
                 {
@@ -568,6 +605,10 @@ internal sealed unsafe partial class VulkanDevice
                         texture = expected switch { GpuTexture.Kind.Texture3D => dummy3D, GpuTexture.Kind.Cube => dummyCube, _ => dummy2D };
                     if (sampler.IsNull()) sampler = DefaultSampler();
                     texture.LastUsed = recordingSerial;
+                    ref var held = ref pushed[i];
+                    if (kept && held.View.VkHandle == texture.View.VkHandle && held.Sampler.VkHandle == sampler.VkHandle) continue;
+                    held.View = texture.View;
+                    held.Sampler = sampler;
                     images[n] = new VkDescriptorImageInfo { ImageView = texture.View, Sampler = sampler, ImageLayout = VkImageLayout.ShaderReadOnlyOptimal };
                     write.ImageInfo = &images[n];
                     break;
@@ -577,6 +618,7 @@ internal sealed unsafe partial class VulkanDevice
                     // Nothing bound reads zeros rather than an unwritten descriptor.
                     if (!storage.TryGetValue(r.Binding, out var sb)) sb = zeros;
                     sb.LastUsed = recordingSerial;
+                    if (Holds(kept, ref pushed[i], sb.Buffer, 0, sb.Size)) continue;
                     buffers[n] = new VkDescriptorBufferInfo
                     {
                         Buffer = sb.Buffer,
@@ -591,8 +633,26 @@ internal sealed unsafe partial class VulkanDevice
             }
             writes[n++] = write;
         }
-        cmd.PushDescriptorSetKHR(point, p.Layout, 0, n, writes);
+        if (n > 0) cmd.PushDescriptorSetKHR(point, p.Layout, 0, n, writes);
         descriptorsDirty = false;
+    }
+
+    /// <summary>Whether the buffer descriptor pushed last is this one already; if not, notes it as pushed.</summary>
+    static bool Holds(bool kept, ref PushedDescriptor held, VkBuffer buffer, long offset, long range)
+    {
+        if (kept && held.Buffer.VkHandle == buffer.VkHandle && held.Offset == offset && held.Range == range) return true;
+        held.Buffer = buffer;
+        held.Offset = offset;
+        held.Range = range;
+        return false;
+    }
+
+    void BindIndices(CommandBuffer cmd, GpuBuffer buffer, IndexElementSize size)
+    {
+        if (boundIndices.VkHandle == buffer.Buffer.VkHandle && boundIndexSize == size) return;
+        cmd.BindIndexBuffer(buffer.Buffer, default, size == IndexElementSize.SixteenBits ? VkIndexType.UInt16 : VkIndexType.UInt32);
+        boundIndices = buffer.Buffer;
+        boundIndexSize = size;
     }
 
     VkSampler DefaultSampler()
@@ -620,8 +680,22 @@ internal sealed unsafe partial class VulkanDevice
         // The stand-in stream for shader inputs no declaration feeds.
         buffers[n] = zeros.Buffer;
         offsets[n] = default;
-        cmd.BindVertexBuffers(0, new ReadOnlySpan<VkBuffer>(buffers, n + 1), new ReadOnlySpan<ByteSize64>(offsets, n + 1));
         streamsDirty = false;
+        // From the first stream that differs from what is bound to the last (a mesh's surfaces share theirs, and one
+        // mesh after another only moves the instances' offset).
+        int first = -1, last = -1;
+        for (int i = 0; i <= n; i++)
+        {
+            long at = i < n ? (long) streams[i].Offset * streams[i].Stride : 0;
+            if (i < boundStreams && boundStreamBuffers[i].VkHandle == buffers[i].VkHandle && boundStreamOffsets[i] == at) continue;
+            boundStreamBuffers[i] = buffers[i];
+            boundStreamOffsets[i] = at;
+            if (first < 0) first = i;
+            last = i;
+        }
+        boundStreams = Math.Max(boundStreams, n + 1);
+        if (first < 0) return;
+        cmd.BindVertexBuffers(first, new ReadOnlySpan<VkBuffer>(buffers + first, last - first + 1), new ReadOnlySpan<ByteSize64>(offsets + first, last - first + 1));
     }
 
     #endregion
@@ -682,6 +756,9 @@ internal sealed unsafe partial class VulkanDevice
         | (long) b.alphaSourceBlend << 12 | (long) b.alphaDestinationBlend << 16 | (long) b.alphaBlendFunction << 20
         | (long) b.colorWriteEnable << 24 | (long) b.colorWriteEnable1 << 28 | (long) b.colorWriteEnable2 << 32 | (long) b.colorWriteEnable3 << 36;
 
+    PipelineKey lastPipelineKey;
+    VkPipeline lastPipeline;
+
     VkPipeline GetPipeline(PrimitiveType type)
     {
         int Color(int i) => i < colorCount ? (int) (colorTargets[i].Msaa?.Format ?? colorTargets[i].Texture.Format) : 0;
@@ -689,8 +766,12 @@ internal sealed unsafe partial class VulkanDevice
         var key = new PipelineKey(program.Id, programPassVertex, programPassFragment, CurrentLayout(), BlendKey(blend),
             Color(0), Color(1), Color(2), Color(3), depthTarget == null ? 0 : (int) depthTarget.Format, samples,
             Formats.TopologyClass(type), fillModeNonSolid ? (int) rasterizer.fillMode : 0);
+        // Most draws follow one of the same kind.
+        if (!lastPipeline.IsNull() && key == lastPipelineKey) return lastPipeline;
         if (pipelines.TryGetValue(key, out var entry))
         {
+            lastPipelineKey = key;
+            lastPipeline = entry.Pipeline;
             // A warmed pipeline drawn with: its recipe stays recorded (PipelineCache).
             if (entry.Recipe is { Used: false } warmed) warmed.Used = true;
             return entry.Pipeline;
@@ -866,6 +947,7 @@ internal sealed unsafe partial class VulkanDevice
     {
         foreach (var p in pipelines.Values) device.DestroyPipeline(p.Pipeline, null);
         pipelines.Clear();
+        lastPipeline = default;
         foreach (var p in computePipelines.Values) device.DestroyPipeline(p, null);
         computePipelines.Clear();
         foreach (var p in programs.Values) p.Destroy(this);

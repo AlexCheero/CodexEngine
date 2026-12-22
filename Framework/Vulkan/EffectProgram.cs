@@ -83,6 +83,8 @@ internal sealed unsafe class EffectProgram
     public readonly int Id;
     public readonly int UniformSize, StorageSize;
     public readonly Parameter[] Parameters;
+    /// <summary>The indices of the parameters that are textures (<see cref="Parameter.Slot"/> set).</summary>
+    public readonly int[] TextureParameters;
     public readonly Resource[] Resources;
     public readonly Shader[] Shaders;
     public readonly Technique[] Techniques;
@@ -126,6 +128,7 @@ internal sealed unsafe class EffectProgram
             storage += p.StorageSize;
         }
         StorageSize = storage;
+        TextureParameters = Array.FindAll(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, Parameters.Length)), i => Parameters[i].Slot >= 0);
 
         Resources = new Resource[reader.ReadInt32()];
         var textures = new List<(int, int, byte)>();

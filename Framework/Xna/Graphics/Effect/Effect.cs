@@ -75,6 +75,11 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		private IntPtr storage;
 		private int storageSize;
+		// The values last copied into the ring (the second half of storage's block), where, and in which recording: a pass
+		// applied again with the same values (a mesh's next surface) uses the same copy.
+		private IntPtr applied;
+		private UniformSlice appliedUniforms;
+		private long appliedSerial;
 		// Per program parameter, in program order: the parameter, and for textures the slot.
 		private EffectParameter[] byIndex;
 
@@ -151,7 +156,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			{
 				program = null;
 				IntPtr toFree = storage;
-				storage = IntPtr.Zero;
+				storage = applied = IntPtr.Zero;
 				if (toFree != IntPtr.Zero)
 				{
 					Marshal.FreeHGlobal(toFree);
@@ -179,7 +184,12 @@ namespace Microsoft.Xna.Framework.Graphics
 
 			// Uniforms: one copy per numeric parameter into the frame's ring.
 			UniformSlice uniforms = default;
-			if (p.UniformSize > 0)
+			if (p.UniformSize > 0 && appliedSerial == device.recordingSerial
+				&& new ReadOnlySpan<byte>((void*) storage, storageSize).SequenceEqual(new ReadOnlySpan<byte>((void*) applied, storageSize)))
+			{
+				uniforms = appliedUniforms;
+			}
+			else if (p.UniformSize > 0)
 			{
 				uniforms = device.AllocateUniforms(p.UniformSize);
 				byte* dst = (byte*) uniforms.Pointer;
@@ -199,6 +209,9 @@ namespace Microsoft.Xna.Framework.Graphics
 						bytes
 					);
 				}
+				Buffer.MemoryCopy((void*) storage, (void*) applied, storageSize, storageSize);
+				appliedUniforms = uniforms;
+				appliedSerial = device.recordingSerial;
 			}
 
 			// Textures go to their slots, as FNA bound an effect's sampler registers (a parameter left null keeps
@@ -207,13 +220,21 @@ namespace Microsoft.Xna.Framework.Graphics
 			EffectProgram.Parameter[] all = p.Parameters;
 			GraphicsDevice.Textures.ignoreTargets = true;
 			GraphicsDevice.VertexTextures.ignoreTargets = true;
-			for (int i = 0; i < all.Length; i += 1)
+			int[] textured = p.TextureParameters;
+			for (int k = 0; k < textured.Length; k += 1)
 			{
+				int i = textured[k];
 				int slot = all[i].Slot;
-				if (slot >= 0)
 				{
 					Texture texture = byIndex[i].texture;
-					if (texture != null)
+					// A target made anew at another size leaves the old one in whatever effect read it last: often in a parameter
+					// this pass does not sample, or one set again before the pass that does. Dropped, its slot emptied.
+					bool gone = texture != null && texture.texture == IntPtr.Zero;
+					if (gone)
+					{
+						byIndex[i].texture = texture = null;
+					}
+					if (texture != null || gone)
 					{
 						// Slots past the pixel ones are the vertex stage's.
 						if (slot < GraphicsDevice.MAX_TEXTURE_SAMPLERS)
@@ -242,6 +263,15 @@ namespace Microsoft.Xna.Framework.Graphics
 					bool vertex = o.Slot >= GraphicsDevice.MAX_TEXTURE_SAMPLERS;
 					SamplerStateCollection samplers = vertex ? GraphicsDevice.VertexSamplerStates : GraphicsDevice.SamplerStates;
 					int index = vertex ? o.Slot - GraphicsDevice.MAX_TEXTURE_SAMPLERS : o.Slot;
+					// (already so, as after the first pass applied: nothing to look up or set)
+					SamplerState now = samplers[index];
+					if (	(o.Filter < 0 || now.Filter == (TextureFilter) o.Filter)
+						&& (o.Address < 0 || now.AddressU == (TextureAddressMode) o.Address && now.AddressV == (TextureAddressMode) o.Address && now.AddressW == (TextureAddressMode) o.Address)
+						&& (o.Anisotropy <= 0 || now.MaxAnisotropy == o.Anisotropy)
+						&& (o.LodBias == 0 || now.MipMapLevelOfDetailBias == o.LodBias)	)
+					{
+						continue;
+					}
 					cache.BeginApplySampler(samplers, index);
 					if (o.Filter >= 0)
 					{
@@ -275,7 +305,8 @@ namespace Microsoft.Xna.Framework.Graphics
 		{
 			EffectProgram.Parameter[] info = program.Parameters;
 			storageSize = program.StorageSize;
-			storage = Marshal.AllocHGlobal(Math.Max(storageSize, 16));
+			storage = Marshal.AllocHGlobal(Math.Max(storageSize, 16) * 2);
+			applied = storage + Math.Max(storageSize, 16);
 			unsafe
 			{
 				new Span<byte>((void*) storage, Math.Max(storageSize, 16)).Clear();

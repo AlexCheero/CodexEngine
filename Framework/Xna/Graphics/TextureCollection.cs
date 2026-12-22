@@ -54,6 +54,11 @@ namespace Microsoft.Xna.Framework.Graphics
 				{
 					throw new ArgumentOutOfRangeException("index");
 				}
+				// (the same texture again, as every applied pass sets all of its own: nothing to tell the device)
+				if (textures[index] == value)
+				{
+					return;
+				}
 				textures[index] = value;
 				modifiedSamplers[index] = true;
 			}
