@@ -25,6 +25,13 @@ namespace CodexEngine.Rendering;
 /// edges or to its eye's plane, and an infinite one, is never occluded.
 /// </para>
 /// <para>
+/// One call for many draws: a draw may be put in a run (<see cref="AddDraw"/>); the draws of a run lie one after another in
+/// <see cref="Arguments"/> (<see cref="Run"/>), whatever groups and views they came from, and with
+/// <see cref="AbsoluteInstances"/> each names its own first instance, so one multi-draw takes the whole run with
+/// <see cref="Output"/> bound from its start. A view may leave out what an earlier one holds whole
+/// (<see cref="SetHolding"/>, <see cref="SetHeldBy"/>): a shadow cascade's casters wholly inside a finer cascade.
+/// </para>
+/// <para>
 /// The order of the visible instances within a draw is the order the GPU threads reached them, which may differ from
 /// frame to frame (only see-through instances drawn over each other would show it). Like <see cref="ClusteredLights"/>,
 /// cull before the frame's first render pass: a dispatch ends the current pass. Dispatches end with a full barrier,
@@ -47,24 +54,31 @@ public sealed class GpuInstanceCulling : IDisposable
     readonly int stride;
     readonly Effect effect;
     readonly EffectPass reset, cull;
-    readonly EffectParameter planesParameter, countsParameter, layoutParameter;
+    readonly EffectParameter planesParameter, countsParameter, layoutParameter, holdParameter, heldByParameter;
+    readonly bool columns;
     readonly EffectParameter occlusionView, occlusionProjection, occlusionInfo, occlusionLevels;
     readonly Vector4[] levelTable = new Vector4[DepthPyramid.MaxLevels];
     DepthPyramid pyramid;
-    readonly Vector4[] planes = new Vector4[MaxViews * 6];
+    readonly Vector4[] planes = new Vector4[MaxViews * 6], holdPlanes = new Vector4[MaxViews * 4], heldBy = new Vector4[MaxViews];
 
     uint[] groupWords = new uint[GroupWords * 64];
     uint[] groupOf = new uint[1024];
     Vector4[] bounds = new Vector4[1024];
-    uint[] template = new uint[DrawWords * 256];
+    uint[] template = new uint[DrawWords * 256], ordered = new uint[(DrawWords + 1) * 256];
+    // Per draw its run, group and view, then its place in the drawn order; per run its first place and draws.
+    (int Run, int Group, int View)[] drawOf = new (int, int, int)[256];
+    int[] placed = new int[256], runFirst = new int[16], runCount = new int[16];
+    int runs;
     int groups, draws, views, covered, end, lastGroup = -1, lastView = -1;
     StorageBuffer groupBuffer, groupOfBuffer, boundsBuffer, templateBuffer, arguments;
     VertexBuffer output;
     int run;
 
     /// <param name="instance">The instance stream's declaration: a multiple of 16 bytes, starting with the world matrix's rows.</param>
-    public GpuInstanceCulling(GraphicsDevice gpu, VertexDeclaration instance)
+    /// <param name="columns">The stream starts with the three columns of a 3x4 affine matrix instead (each with its translation in w).</param>
+    public GpuInstanceCulling(GraphicsDevice gpu, VertexDeclaration instance, bool columns = false)
     {
+        this.columns = columns;
         this.gpu = gpu ?? throw new ArgumentNullException(nameof(gpu));
         declaration = instance ?? throw new ArgumentNullException(nameof(instance));
         if (instance.VertexStride < 64 || instance.VertexStride % 16 != 0)
@@ -82,6 +96,8 @@ public sealed class GpuInstanceCulling : IDisposable
         planesParameter = effect.Parameters["CullPlanes"];
         countsParameter = effect.Parameters["CullCounts"];
         layoutParameter = effect.Parameters["CullLayout"];
+        holdParameter = effect.Parameters["HoldPlanes"];
+        heldByParameter = effect.Parameters["HeldBy"];
         occlusionView = effect.Parameters["OcclusionView"];
         occlusionProjection = effect.Parameters["OcclusionProjection"];
         occlusionInfo = effect.Parameters["OcclusionInfo"];
@@ -92,6 +108,9 @@ public sealed class GpuInstanceCulling : IDisposable
     public int Views => views;
     /// <summary>Indirect draws described so far.</summary>
     public int Draws => draws;
+    /// <summary>Each draw's first instance is its group's place in <see cref="Output"/>, which is then bound from its start (needs the
+    /// device's drawIndirectFirstInstance); otherwise it is 0 and the stream is bound at <see cref="OutputOffset"/>.</summary>
+    public bool AbsoluteInstances;
     /// <summary>The indirect draws <see cref="Cull"/> wrote (<see cref="ArgumentOffset"/>).</summary>
     public StorageBuffer Arguments => arguments;
     /// <summary>The culled instances: per view a run of the input's length, each group's visible instances from its first.</summary>
@@ -103,9 +122,28 @@ public sealed class GpuInstanceCulling : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(viewCount, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(viewCount, MaxViews);
         views = viewCount;
-        groups = draws = covered = end = 0;
+        groups = draws = covered = end = runs = 0;
         lastGroup = lastView = -1;
         pyramid = null;
+        Array.Clear(heldBy);
+    }
+
+    /// <summary>The volume whose instances a view holds whole (those with their sphere wholly inside it): four planes facing
+    /// inward (normal, distance). Views named by <see cref="SetHeldBy"/> leave them out.</summary>
+    public void SetHolding(int view, ReadOnlySpan<Vector4> inward)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint) view, (uint) views, nameof(view));
+        ArgumentOutOfRangeException.ThrowIfNotEqual(inward.Length, 4, nameof(inward));
+        inward.CopyTo(holdPlanes.AsSpan(view * 4, 4));
+        heldBy[view].Y = 1;
+    }
+
+    /// <summary>The earlier views (a bit each) whose held instances this view does not draw.</summary>
+    public void SetHeldBy(int view, uint earlier)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint) view, (uint) views, nameof(view));
+        if (earlier >> view != 0) throw new ArgumentException("A view leaves out only what earlier views hold.", nameof(earlier));
+        heldBy[view].X = earlier;
     }
 
     /// <summary>
@@ -180,10 +218,12 @@ public sealed class GpuInstanceCulling : IDisposable
     /// <summary>
     /// An indexed draw of a group in a view (a surface: <paramref name="indexCount"/> indices from <paramref name="firstIndex"/>,
     /// <paramref name="vertexOffset"/> added to each). A group's draws in one view are added one after another. Returns the
-    /// draw's index (<see cref="ArgumentOffset"/>).
+    /// draw's index (<see cref="ArgumentOffset"/>). With <paramref name="run"/>s, a draw's place in <see cref="Arguments"/> is
+    /// <see cref="PlaceOf"/>: run after run, each in the order added.
     /// </summary>
-    public int AddDraw(int group, int view, int indexCount, int firstIndex, int vertexOffset = 0)
+    public int AddDraw(int group, int view, int indexCount, int firstIndex, int vertexOffset = 0, int run = 0)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(run);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint) group, (uint) groups, nameof(group));
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint) view, (uint) views, nameof(view));
         int at = group * GroupWords + 8 + view * 2;
@@ -200,7 +240,35 @@ public sealed class GpuInstanceCulling : IDisposable
         template[t + 2] = (uint) firstIndex;
         template[t + 3] = (uint) vertexOffset;
         template[t + 4] = 0;
+        if (drawOf.Length < draws) Array.Resize(ref drawOf, drawOf.Length * 2);
+        drawOf[d] = (run, group, view);
+        runs = Math.Max(runs, run + 1);
         return d;
+    }
+
+    /// <summary>A run's draws in <see cref="Arguments"/>, after <see cref="Cull"/>.</summary>
+    public (int First, int Count) Run(int run) => run < runs ? (runFirst[run], runCount[run]) : (0, 0);
+
+    /// <summary>A draw's place in <see cref="Arguments"/> after <see cref="Cull"/>: its index unless runs were given.</summary>
+    public int PlaceOf(int draw) => placed[draw];
+
+    /// <summary>Puts the draws in order, run after run, and writes them and each one's place for the shader.</summary>
+    void Order()
+    {
+        if (runFirst.Length < runs) { Array.Resize(ref runFirst, runs * 2); Array.Resize(ref runCount, runs * 2); }
+        if (placed.Length < draws) Array.Resize(ref placed, drawOf.Length);
+        if (ordered.Length < draws * (DrawWords + 1)) Array.Resize(ref ordered, drawOf.Length * (DrawWords + 1));
+        Array.Clear(runCount, 0, runs);
+        for (int d = 0; d < draws; d++) runCount[drawOf[d].Run]++;
+        for (int r = 0, at = 0; r < runs; r++) { runFirst[r] = at; at += runCount[r]; runCount[r] = 0; }
+        for (int d = 0; d < draws; d++)
+        {
+            var (r, group, view) = drawOf[d];
+            int place = placed[d] = runFirst[r] + runCount[r]++;
+            template.AsSpan(d * DrawWords, DrawWords).CopyTo(ordered.AsSpan(place * DrawWords));
+            if (AbsoluteInstances) ordered[place * DrawWords + 4] = (uint) OutputOffset(group, view);
+            ordered[draws * DrawWords + d] = (uint) place;
+        }
     }
 
     /// <summary>The byte offset of a draw in <see cref="Arguments"/>.</summary>
@@ -223,10 +291,11 @@ public sealed class GpuInstanceCulling : IDisposable
         if (source.VertexDeclaration.VertexStride != declaration.VertexStride || source.VertexCount < end)
             throw new ArgumentException("The source must have the culler's instance layout and hold every group's instances.", nameof(source));
         run = end;
+        Order();
         Grow(ref groupBuffer, groups * GroupWords * 4, dynamic: true, indirect: false);
         Grow(ref groupOfBuffer, end * 4, dynamic: true, indirect: false);
         Grow(ref boundsBuffer, end * 16, dynamic: true, indirect: false);
-        Grow(ref templateBuffer, draws * DrawWords * 4, dynamic: true, indirect: false);
+        Grow(ref templateBuffer, draws * (DrawWords + 1) * 4, dynamic: true, indirect: false);
         Grow(ref arguments, draws * DrawWords * 4, dynamic: false, indirect: true);
         int needed = views * run;
         if (output == null || output.VertexCount < needed)
@@ -237,10 +306,12 @@ public sealed class GpuInstanceCulling : IDisposable
         groupBuffer.SetData<uint>(groupWords.AsSpan(0, groups * GroupWords));
         groupOfBuffer.SetData<uint>(groupOf.AsSpan(0, end));
         boundsBuffer.SetData<Vector4>(bounds.AsSpan(0, end));
-        templateBuffer.SetData<uint>(template.AsSpan(0, draws * DrawWords));
+        templateBuffer.SetData<uint>(ordered.AsSpan(0, draws * (DrawWords + 1)));
         planesParameter.SetValue(planes);
         countsParameter.SetValue(new Vector4(end, views, stride, draws * DrawWords));
-        layoutParameter.SetValue(new Vector4(run, 0, 0, 0));
+        layoutParameter.SetValue(new Vector4(run, columns ? 1 : 0, 0, 0));
+        holdParameter.SetValue(holdPlanes);
+        heldByParameter.SetValue(heldBy);
         bool occluding = pyramid is { Valid: true };
         if (occluding)
         {

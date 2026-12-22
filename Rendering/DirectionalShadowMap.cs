@@ -43,6 +43,22 @@ public sealed class DirectionalShadowMap : IDisposable
 
     /// <summary>A cascade's view-projection as placed by the last <see cref="Position(Vector3)"/>: its caster volume (GPU culling).</summary>
     public Matrix CascadeViewProjection(int cascade) => viewProjection[cascade];
+    /// <summary>
+    /// The part of a cascade (any but the widest) whose casters no wider one need draw, as <see cref="Intersects"/> tests it:
+    /// four planes facing inward (<see cref="GpuInstanceCulling.SetHolding"/>).
+    /// </summary>
+    public void HoldingPlanes(int cascade, Span<Vector4> inward)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint) cascade, (uint) (radius.Length - 1), nameof(cascade));
+        float held = radius[cascade] * (limit - Band) - 4 * (2 * radius[cascade + 1] / resolution);
+        var o = origin[cascade];
+        var x = new Vector3(basis.M11, basis.M21, basis.M31);
+        var y = new Vector3(basis.M12, basis.M22, basis.M32);
+        inward[0] = new Vector4(x, basis.M41 - o.X + held);
+        inward[1] = new Vector4(-x, o.X - basis.M41 + held);
+        inward[2] = new Vector4(y, basis.M42 - o.Y + held);
+        inward[3] = new Vector4(-y, o.Y - basis.M42 + held);
+    }
     /// <summary>How wide a texel of the cascade being drawn is, in metres.</summary>
     public float Texel => 2 * radius[current] / resolution;
 

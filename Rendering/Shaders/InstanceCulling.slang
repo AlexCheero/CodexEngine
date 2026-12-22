@@ -22,7 +22,8 @@
 // Each instance's group.
 [[vk::binding(6, 0)]] StructuredBuffer<uint> InstanceGroups;
 [[vk::binding(7, 0)]] StructuredBuffer<uint> CullGroups;
-// The draws as the CPU wrote them (instance counts zero), and the ones the draws read.
+// The draws as the CPU wrote them (instance counts zero) in the order they are drawn, then per draw as the groups name
+// them its place in that order; and the ones the draws read.
 [[vk::binding(8, 0)]] StructuredBuffer<uint> ArgumentTemplate;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> DrawArguments;
 // The output stream: per view a run as long as the input, each group's visible instances packed from its first.
@@ -37,7 +38,9 @@
 
 float4 CullPlanes[MAX_VIEWS * 6];   // per view six planes facing inward, normalised: inside where dot(n, p) + d >= 0
 float4 CullCounts;                  // instances, views, float4s per instance, words of the draws
-float4 CullLayout;                  // instances per view run of the output
+float4 CullLayout;                  // instances per view run of the output, 1: instances start with the matrix's columns
+float4 HoldPlanes[MAX_VIEWS * 4];   // per view four planes facing inward: what lies wholly inside them it draws alone
+float4 HeldBy[MAX_VIEWS];           // x: the views (bits) whose held instances this view leaves out
 float4x4 OcclusionView;             // the pyramid's picture: its view (world to eye space; row vectors, as XNA)
 float4x4 OcclusionProjection;       // and its projection, without jitter (w: the eye depth the picture holds)
 float4 OcclusionInfo;               // the picture's width and height in pixels, the pyramid's levels, 1 when occlusion is on
@@ -110,11 +113,32 @@ void CullInstances(uint3 id : SV_DispatchThreadID)
     // Row vectors (XNA): p' = p.x * x + p.y * y + p.z * z + t; the radius grows by the largest axis scale.
     float3 centre = sphere.x * x.xyz + sphere.y * y.xyz + sphere.z * z.xyz + t.xyz;
     float radius = sphere.w * sqrt(max(dot(x.xyz, x.xyz), max(dot(y.xyz, y.xyz), dot(z.xyz, z.xyz))));
+    if (CullLayout.y > 0)
+    {
+        // The first three elements are the matrix's columns (a 3x4 affine transform): p'.x = dot(p, x.xyz) + x.w.
+        centre = float3(dot(sphere.xyz, x.xyz) + x.w, dot(sphere.xyz, y.xyz) + y.w, dot(sphere.xyz, z.xyz) + z.w);
+        float3 a = float3(x.x, y.x, z.x), b = float3(x.y, y.y, z.y), c = float3(x.z, y.z, z.z);
+        radius = sphere.w * sqrt(max(dot(a, a), max(dot(b, b), dot(c, c))));
+    }
     // An infinite radius is never culled.
     float4 own = InstanceBounds[i];
     if (own.w >= 0) { centre = own.xyz; radius = own.w; }
+    uint holding = 0;   // the views so far that hold it whole
     for (uint v = 0; v < views; v++)
     {
+        uint heldBy = (uint)HeldBy[v].x;
+        bool held = (holding & heldBy) != 0;
+        if (HeldBy[v].y > 0)
+        {
+            bool whole = true;
+            for (uint h = 0; h < 4; h++)
+            {
+                float4 plane = HoldPlanes[v * 4 + h];
+                if (dot(plane.xyz, centre) + plane.w <= radius) whole = false;
+            }
+            if (whole) holding |= 1u << v;
+        }
+        if (held) continue;
         uint draws = CullGroups[g + 8 + v * 2 + 1];
         if (draws == 0) continue;
         bool inside = true;
@@ -126,11 +150,11 @@ void CullInstances(uint3 id : SV_DispatchThreadID)
         if (!inside) continue;
         if (v == 0 && OcclusionInfo.w > 0 && CullGroups[g + 6] != 0 && Occluded(centre, radius)) continue;
         // Every draw of the group (one per surface) counts the instance; the first one's count is its slot.
-        uint command = CullGroups[g + 8 + v * 2];
+        uint places = (uint)CullCounts.w + CullGroups[g + 8 + v * 2];
         uint slot;
-        InterlockedAdd(DrawArguments[command * DRAW_WORDS + 1], 1u, slot);
+        InterlockedAdd(DrawArguments[ArgumentTemplate[places] * DRAW_WORDS + 1], 1u, slot);
         for (uint k = 1; k < draws; k++)
-            InterlockedAdd(DrawArguments[(command + k) * DRAW_WORDS + 1], 1u);
+            InterlockedAdd(DrawArguments[ArgumentTemplate[places + k] * DRAW_WORDS + 1], 1u);
         uint target = (v * run + first + slot) * stride;
         for (uint w = 0; w < stride; w++) CulledInstances[target + w] = SourceInstances[source + w];
     }

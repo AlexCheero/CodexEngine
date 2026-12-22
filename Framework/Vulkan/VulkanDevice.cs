@@ -111,9 +111,15 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         occlusionQueryPrecise = supported.OcclusionQueryPrecise;
         multiDrawIndirect = supported.MultiDrawIndirect;
         var supported12 = new VkPhysicalDeviceVulkan12Features();
+        var supported11 = new VkPhysicalDeviceVulkan11Features();
+        supported12.Next = &supported11;
         var supported2 = new VkPhysicalDeviceFeatures2 { Next = &supported12 };
         physical.GetFeatures2(ref supported2);
         drawIndirectCount = supported12.DrawIndirectCount;
+        textureTable = supported11.ShaderDrawParameters && multiDrawIndirect && supported.DrawIndirectFirstInstance
+            && supported12.DescriptorIndexing && supported12.RuntimeDescriptorArray && supported12.ShaderSampledImageArrayNonUniformIndexing
+            && supported12.DescriptorBindingPartiallyBound && supported12.DescriptorBindingSampledImageUpdateAfterBind
+            && supported12.DescriptorBindingUpdateUnusedWhilePending;
         AdapterName = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) properties.DeviceName);
 
         var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
@@ -130,7 +136,20 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             MultiDrawIndirect = multiDrawIndirect,
             DrawIndirectFirstInstance = supported.DrawIndirectFirstInstance,
         };
-        var vulkan12 = new VkPhysicalDeviceVulkan12Features { ScalarBlockLayout = true, HostQueryReset = true, DrawIndirectCount = drawIndirectCount };
+        var vulkan11 = new VkPhysicalDeviceVulkan11Features { ShaderDrawParameters = supported11.ShaderDrawParameters };
+        var vulkan12 = new VkPhysicalDeviceVulkan12Features
+        {
+            ScalarBlockLayout = true,
+            HostQueryReset = true,
+            DrawIndirectCount = drawIndirectCount,
+            DescriptorIndexing = textureTable,
+            RuntimeDescriptorArray = textureTable,
+            ShaderSampledImageArrayNonUniformIndexing = textureTable,
+            DescriptorBindingPartiallyBound = textureTable,
+            DescriptorBindingSampledImageUpdateAfterBind = textureTable,
+            DescriptorBindingUpdateUnusedWhilePending = textureTable,
+            Next = &vulkan11,
+        };
         var vulkan13 = new VkPhysicalDeviceVulkan13Features
         {
             DynamicRendering = true,
@@ -173,6 +192,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         current = this;
 
         CreatePipelineCache(properties);
+        CreateTextureTable();
         BeginFrame();
         CreateDefaults();
         CreateSwapchain();
@@ -662,6 +682,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         DestroyBackbuffer();
         DestroyDefaults();
         DestroyPipelines();
+        DestroyTextureTable();
         DestroyPipelineCache();
         DestroyRing();
         foreach (var s in presentReady) device.DestroySemaphore(s, null);

@@ -108,6 +108,22 @@ texture moved to a slot of its own (16–21) or to the vertex slots.
   With last frame's pyramid what comes out from behind a moving occluder shows one frame late. Storage binding 12 (and texture
   slot 0 while building), unbound after.
 
+- Runs, for one call over many draws: `AddDraw(..., run)` puts a draw in a run, `Run(run)` is where its draws lie in `Arguments`,
+  `PlaceOf(draw)` where one does. With `AbsoluteInstances` each draw names its first instance and `Output` is bound from its start.
+  `SetHolding` / `SetHeldBy` leave out of a view what an earlier one holds whole (`DirectionalShadowMap.HoldingPlanes`), and the
+  constructor's `columns` takes instances that start with a 3x4 matrix's columns.
+
+## Texture table
+
+- `VulkanDevice.TextureTable.cs`: one descriptor set of up to 4,096 2D textures, always bound as set 1, for draws whose textures
+  differ within one indirect call. `GraphicsDevice.SupportsTextureTable()` says whether the device can (descriptor indexing,
+  shaderDrawParameters, multiDrawIndirect, drawIndirectFirstInstance); `TextureTablePlace(texture, sampler)` gives a texture its place,
+  kept until it is disposed.
+- A shader declares `[[vk::binding(0, 1)]] Sampler2D Table[];`, reads `Table[NonUniformResourceIndex(place)]` and finds its draw's
+  data by `SV_DrawIndex`, which starts at 0 in every call. The shader compiler marks the loaded texture non-uniform, which Slang leaves out.
+- After changing the shader compiler, a build with `OutDir` set still uses `Tools/ShaderCompiler/bin/<Configuration>` when it exists:
+  build `CodexEngine.ShaderCompiler.csproj` by itself first.
+
 ## Left out or changed
 
 - `Song`/`MediaPlayer`, `Video`, `Microphone`, `DynamicSoundEffectInstance` and the content readers for

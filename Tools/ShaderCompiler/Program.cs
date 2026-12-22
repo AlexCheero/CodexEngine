@@ -64,7 +64,7 @@ static class EffectCompiler
     const byte ClassScalar = 0, ClassVector = 1, ClassMatrix = 2, ClassObject = 3;
     const byte TypeVoid = 0, TypeBool = 1, TypeInt32 = 2, TypeSingle = 3, TypeTexture2D = 7, TypeTexture3D = 8, TypeTextureCube = 9;
     // Resource kinds the runtime binds.
-    const byte KindCombinedSampler = 1, KindStorageBuffer = 2, KindStorageImage = 3, KindUniformBuffer = 4, KindSampledImage = 5;
+    const byte KindCombinedSampler = 1, KindStorageBuffer = 2, KindStorageImage = 3, KindUniformBuffer = 4, KindSampledImage = 5, KindTextureTable = 6;
     static readonly string[] Filters =
     [
         "Linear", "Point", "Anisotropic", "LinearMipPoint", "PointMipLinear", "MinLinearMagPointMipLinear",
@@ -182,6 +182,12 @@ static class EffectCompiler
                     parameters.Add((name, ClassObject, pt, 0, 0, 0, -1, binding - 16, 0));
                 }
             }
+            else if (kind == TypeKind.Array && layout.GetElementTypeLayout().GetKind() == TypeKind.Resource)
+            {
+                // The device's texture table (VulkanDevice.TextureTable): an unsized array of 2D textures in set 1.
+                if (binding != 0) throw new InvalidOperationException($"texture array {name} must be the texture table, at [[vk::binding(0, 1)]]");
+                resources.Add((name, KindTextureTable, 0, (byte)ResourceShape.Texture2D));
+            }
             else if (kind is TypeKind.Scalar or TypeKind.Vector or TypeKind.Matrix or TypeKind.Array)
             {
                 // A global uniform, in the buffer Slang gathers them into.
@@ -295,7 +301,45 @@ static class EffectCompiler
         var code = program.GetEntryPointCode(handle, 0, out _);
         var spirv = code.AsSpan().ToArray();
         if (spirv.Length == 0) throw new InvalidOperationException($"{entry}: no SPIR-V produced");
-        return spirv;
+        return MarkNonUniform(spirv);
+    }
+
+    /// <summary>
+    /// Slang marks a NonUniformResourceIndex and the pointer it makes NonUniform, but not the texture loaded through it, nor
+    /// does it declare the capability. Vulkan wants both (VUID-RuntimeSpirv-NonUniform-06274): without them a GPU may read one
+    /// texture for pixels of several draws. Code without such a load is returned as it is.
+    /// </summary>
+    static byte[] MarkNonUniform(byte[] spirv)
+    {
+        const int OpCapability = 17, OpLoad = 61, OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71;
+        const uint NonUniform = 5300, SampledImageArrayNonUniformIndexing = 5307;
+        var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(spirv.AsSpan()).ToArray();
+        var marked = new HashSet<uint>();
+        var chains = new HashSet<uint>();
+        var loads = new List<uint>();
+        int afterDecorations = 0;
+        bool declared = false;
+        for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))
+        {
+            switch (words[at] & 0xFFFF)
+            {
+                case OpCapability: declared |= words[at + 1] == SampledImageArrayNonUniformIndexing; break;
+                case OpDecorate:
+                    if (words[at + 2] == NonUniform) marked.Add(words[at + 1]);
+                    afterDecorations = at + (int)(words[at] >> 16);
+                    break;
+                case OpAccessChain or OpInBoundsAccessChain: if (marked.Contains(words[at + 2])) chains.Add(words[at + 2]); break;
+                case OpLoad: if (chains.Contains(words[at + 3]) && !marked.Contains(words[at + 2])) loads.Add(words[at + 2]); break;
+            }
+        }
+        if (chains.Count == 0) return spirv;
+        var result = new List<uint>(words.Length + 2 + loads.Count * 3);
+        result.AddRange(words.AsSpan(0, 5));
+        if (!declared) result.AddRange([2u << 16 | OpCapability, SampledImageArrayNonUniformIndexing]);
+        result.AddRange(words.AsSpan(5, afterDecorations - 5));
+        foreach (uint load in loads) result.AddRange([3u << 16 | OpDecorate, load, NonUniform]);
+        result.AddRange(words.AsSpan(afterDecorations));
+        return System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(result)).ToArray();
     }
 
     static void CollectInputs(VariableLayoutReflection variable, int baseLocation,

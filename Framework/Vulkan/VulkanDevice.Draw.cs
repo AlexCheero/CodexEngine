@@ -85,7 +85,7 @@ internal sealed unsafe partial class VulkanDevice
     void ResetCommandState()
     {
         boundPipeline = default;
-        pushedProgram = null;
+        pushedProgram = tableProgram = null;
         boundStreams = 0;
         boundIndices = default;
         descriptorsDirty = viewportDirty = rasterDirty = depthDirty = blendConstantsDirty = streamsDirty = true;
@@ -471,6 +471,7 @@ internal sealed unsafe partial class VulkanDevice
         }
         ApplyDynamicState(cmd, type);
         if (descriptorsDirty) PushDescriptors(cmd, VkPipelineBindPoint.Graphics);
+        BindTextureTable(cmd);
         BindStreams(cmd);
         return true;
     }
@@ -552,6 +553,8 @@ internal sealed unsafe partial class VulkanDevice
         int count = p.Resources.Length;
         // What an earlier push left stays while the layout does: only the resources that differ are written.
         bool graphics = point == VkPipelineBindPoint.Graphics, kept = graphics && pushedProgram == p;
+        // Another layout's push may leave the texture table's set (1) unbound.
+        if (graphics && !kept) tableProgram = null;
         pushedProgram = graphics ? p : null;
         if (count == 0) { descriptorsDirty = false; return; }
         if (pushed.Length < count)

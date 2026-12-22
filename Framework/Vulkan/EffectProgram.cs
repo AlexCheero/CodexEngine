@@ -13,7 +13,7 @@ namespace CodexEngine.Framework.Vulkan;
 /// </summary>
 internal sealed unsafe class EffectProgram
 {
-    public enum ResourceKind : byte { CombinedSampler = 1, StorageBuffer = 2, StorageImage = 3, UniformBuffer = 4, SampledImage = 5 }
+    public enum ResourceKind : byte { CombinedSampler = 1, StorageBuffer = 2, StorageImage = 3, UniformBuffer = 4, SampledImage = 5, TextureTable = 6 }
 
     public struct Parameter
     {
@@ -94,6 +94,8 @@ internal sealed unsafe class EffectProgram
     public readonly VkPipelineLayout Layout;
     /// <summary>Texture slots the program samples, with the shape each expects (2D, 3D, cube).</summary>
     public readonly (int Slot, int Binding, byte Shape)[] Textures;
+    /// <summary>Some shader reads the device's texture table (descriptor set 1, VulkanDevice.TextureTable).</summary>
+    public readonly bool UsesTextureTable;
     /// <summary>
     /// Names the effect across runs and rebuilds: a hash of its techniques, passes and entry points, not of its code, so
     /// the pipeline recipes recorded for it (VulkanDevice.PipelineCache) still apply after its shaders change.
@@ -208,24 +210,33 @@ internal sealed unsafe class EffectProgram
         }
         Defaults = defaults.ToArray();
 
-        // One push-descriptor set over everything the program binds.
+        // One push-descriptor set over everything the program binds, and the device's texture table as set 1 where it is read.
         var bindings = stackalloc VkDescriptorSetLayoutBinding[Math.Max(1, Resources.Length)];
+        int bound = 0;
         for (int i = 0; i < Resources.Length; i++)
-            bindings[i] = new VkDescriptorSetLayoutBinding
+        {
+            if (Resources[i].Kind == ResourceKind.TextureTable)
+            {
+                UsesTextureTable = true;
+                continue;
+            }
+            bindings[bound++] = new VkDescriptorSetLayoutBinding
             {
                 Binding = Resources[i].Binding,
                 DescriptorType = DescriptorType(Resources[i].Kind),
                 DescriptorCount = 1,
                 StageFlags = VkShaderStageFlags.AllGraphics | VkShaderStageFlags.ComputeBit,
             };
+        }
         SetLayout = owner.device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo
         {
             Flags = VkDescriptorSetLayoutCreateFlags.PushDescriptorBitKHR,
-            BindingCount = Resources.Length,
+            BindingCount = bound,
             Bindings = bindings,
         }, null);
-        var setLayout = SetLayout;
-        Layout = owner.device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = 1, SetLayouts = &setLayout }, null);
+        var setLayouts = stackalloc VkDescriptorSetLayout[] { SetLayout, owner.tableLayout };
+        int sets = UsesTextureTable && owner.textureTable ? 2 : 1;
+        Layout = owner.device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = sets, SetLayouts = setLayouts }, null);
     }
 
     static string FingerprintOf(Technique[] techniques, Shader[] shaders)

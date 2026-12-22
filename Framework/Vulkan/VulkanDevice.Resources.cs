@@ -66,6 +66,8 @@ internal sealed class GpuTexture
     public VkImageView[] TargetViews;
     public VkImageLayout[] Layouts;
     public long LastUsed;
+    /// <summary>Its place in the texture table (VulkanDevice.TextureTable), -1 for none.</summary>
+    public int TablePlace = -1;
 
     public GpuTexture(VulkanDevice owner, Kind type, SurfaceFormat format, int width, int height, int depth, int levels, bool renderTarget)
     {
@@ -525,7 +527,11 @@ internal sealed unsafe partial class VulkanDevice
 
     public void DestroyTexture(GpuTexture texture)
     {
-        lock (sync) texture.Destroy();
+        lock (sync)
+        {
+            LeaveTable(texture);
+            texture.Destroy();
+        }
     }
 
     public void WriteTexture(GpuTexture t, int x, int y, int z, int w, int h, int d, int level, int layer, IntPtr data, int length)
@@ -537,7 +543,9 @@ internal sealed unsafe partial class VulkanDevice
             bool inFrame = t.IsRenderTarget;
             if (inFrame) EndRendering();
             var cmd = inFrame ? frame.Main : frame.Upload;
-            if (!inFrame && t.LastUsed == recordingSerial)
+            // (a texture in the texture table keeps its image, as the table's descriptor names it: the frame's earlier draws
+            // see the new texels too)
+            if (!inFrame && t.LastUsed == recordingSerial && t.TablePlace < 0)
             {
                 // Sampled earlier in the frame being recorded: write into a copy, so those draws keep the old texels.
                 var old = t.Rename();

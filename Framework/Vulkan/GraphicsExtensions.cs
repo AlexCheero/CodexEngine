@@ -81,6 +81,22 @@ public static class GraphicsExtensions
     public static bool SupportsIndirectCount(this GraphicsDevice device) => Gpu.Device(device.GLDevice).drawIndirectCount;
 
     /// <summary>
+    /// Whether draws with different textures may go in one indirect call: shaders read the texture table
+    /// (<see cref="TextureTablePlace"/>) and the draw's number in the call (<c>SV_DrawIndex</c>), and each draw may start at an
+    /// instance of its own. A technique that reads the table must not be drawn with on a device without it.
+    /// </summary>
+    public static bool SupportsTextureTable(this GraphicsDevice device) => Gpu.Device(device.GLDevice).textureTable;
+
+    /// <summary>
+    /// The texture's place in the device's texture table, which a shader declares as
+    /// <c>[[vk::binding(0, 1)]] Sampler2D Table[];</c> and reads with <c>Table[NonUniformResourceIndex(place)]</c>. The first call
+    /// takes the place, with the sampler given then; it is the texture's until it is disposed. Write the texture before
+    /// drawing with it: one in the table is not copied when it is written again within a frame that has drawn it.
+    /// </summary>
+    public static int TextureTablePlace(this GraphicsDevice device, Texture2D texture, SamplerState sampler) =>
+        Gpu.Device(device.GLDevice).AddToTable(Gpu.Texture(texture.texture), ref sampler.state);
+
+    /// <summary>
     /// Applies a compute pass (its parameters, textures and storage buffers) and runs it over a grid of workgroups. The pass's own
     /// technique becomes the effect's current one first, so an effect of several compute techniques dispatches any of them, and the
     /// textures it sets are handed to the device's slots as a draw hands them.
