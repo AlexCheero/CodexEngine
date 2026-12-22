@@ -27,7 +27,7 @@ Section 0 of handoff 1 applies whole (where you work, build and test commands, t
 5. **Measure before and after.** P0 records numbers on this machine before any change; every later package repeats
    them. A change that makes the opted-out case slower is not done. A parallel form that saves nothing is reverted
    (MassFrontier's own rule 7, `Docs/EcsPortPlan.md`).
-6. Section 4 works in `C:\C# projects\MassFrontier` (remote `Codex_RTS`). It is the one place this handoff changes a
+6. Section 4 works in the MassFrontier checkout (remote `Codex_RTS`). It is the one place this handoff changes a
    game. Commit or push nothing there, and do not move its `Engine` pointer in a commit, unless the user asks.
 7. A run longer than ten minutes: say why it is long and offer the user shorter variants first.
 
@@ -468,7 +468,7 @@ Do not build these on a guess. Propose one, with the numbers, when section 4 sho
 
 ## 4. The stress test on Codex_RTS
 
-MassFrontier (`C:\C# projects\MassFrontier`, remote `Codex_RTS`) is an integer, lockstep, ECS-first RTS: the right
+MassFrontier (remote `Codex_RTS`) is an integer, lockstep, ECS-first RTS: the right
 game to break this on, since a single differing bit fails its gates. Facts below were read on 2026-12-19; check
 them.
 
@@ -494,7 +494,7 @@ them.
 
 1. **The engine.** MassFrontier's `Engine` folder is its own checkout. The work of both handoffs must be a commit
    it can check out. Ask the user how: they commit the engine work and you fetch it from the local path
-   (`git -C Engine fetch "C:/C# projects/GTA-Like/Engine" main`, then check that commit out, detached), or another
+   (`git -C Engine fetch <GTA-Like checkout>/Engine main`, then check that commit out, detached), or another
    way they prefer. Do not push the engine and do not commit the new pointer.
 2. Build and run `.\Tools\Checks.ps1` unfiltered. Fix what the 13 engine commits and handoff 1 broke in the game's
    code (list every fix in the report). **All of it green before any change of yours**: this is the first half of

@@ -2,9 +2,16 @@
 # Compiles an editor script (default UnityReference.cs.txt) against a Unity project's editor and compiled script
 # assemblies before a batch run.
 # usage: check_unity_script.sh <unity-project> [dotnet-sdk-dir] [script]
-P="$1"; SDK="${2:-$(cd "$(dirname "$0")/../../../.tools/sdk" 2>/dev/null && pwd -W)}"
+# UNITY_EDITOR_DATA names the editor's Data folder when Unity Hub does not install to its default place.
+# The SDK is by default the engine's own .tools/sdk, the game's, or the newest one of the dotnet on PATH.
+P="$1"; SDK="$2"
+for d in "$(dirname "$0")/../../.tools/sdk" "$(dirname "$0")/../../../.tools/sdk" "$(dirname "$(command -v dotnet)")"; do
+  [ -z "$SDK" ] && [ -d "$d/sdk" ] && SDK="$(cd "$d" && pwd -W)"
+done
+[ -n "$SDK" ] || { echo "error: no .NET SDK found; name its folder as the second argument"; exit 1; }
 V=$(sed -n 's/^m_EditorVersion: //p' "$P/ProjectSettings/ProjectVersion.txt" | tr -d '\r')
-U="C:/Program Files/Unity/Hub/Editor/$V/Editor/Data"
+U="${UNITY_EDITOR_DATA:-$(cygpath -m "$PROGRAMFILES")/Unity/Hub/Editor/$V/Editor/Data}"
+[ -d "$U" ] || { echo "error: no Unity editor at $U; set UNITY_EDITOR_DATA"; exit 1; }
 here="$(cd "$(dirname "$0")" && pwd -W)"
 SCRIPT="${3:-$here/UnityReference.cs.txt}"
 rsp="$TEMP/codex-fidelity-check.rsp"

@@ -3,11 +3,14 @@ param(
     [switch]$RuntimeOnly
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue' # Windows PowerShell's progress bar slows a download many times over
 $toolDir = $ToolDirectory
+& (Join-Path $PSScriptRoot 'EnsureVcRuntime.ps1')
 $sdk = Join-Path $toolDir 'sdk/dotnet.exe'
 $godotDir = Join-Path $toolDir 'godot/Godot_v4.7.2-stable_mono_win64'
 $godot = Join-Path $godotDir 'Godot_v4.7.2-stable_mono_win64_console.exe'
 function Get-Portable([string]$url, [string]$algorithm, [string]$digest, [string]$destination) {
+    Write-Host "Downloading $url..."
     $archive = Join-Path $toolDir ([IO.Path]::GetRandomFileName()+'.zip')
     try {
         Invoke-WebRequest -UseBasicParsing $url -OutFile $archive
@@ -27,6 +30,7 @@ $env:DOTNET_ROOT = Split-Path $sdk
 $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
 $env:PATH = $env:DOTNET_ROOT+';'+$env:PATH
 $env:DOTNET_CLI_HOME = $toolDir
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false' # else the first run adds <DOTNET_CLI_HOME>/.dotnet/tools to the user's PATH for good
 $env:NUGET_PACKAGES = Join-Path $toolDir 'packages'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'

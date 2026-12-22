@@ -4,6 +4,7 @@
 #            A scene's optional "probeAt":[x,y,z, x,y,z, ...] adds the interpolated light probe and probe occlusion at
 #            those points to its .lights.txt: what a moving object standing there receives.
 #   -Poses   folder with <name>.png.camera.json files: {"eye":[x,y,z],"forward":[..],"up":[..],"fov":deg,"width":w,"height":h}
+#   -Unity   Unity.exe; by default the project's version in the folder Unity Hub installs editors to
 #   -Out     folder for <name>[.<experiment>].png, .post.json (URP volume stack), .lights.txt, .ambient.json,
 #            .surfaces.json (per-mesh URP Lit parameters), .lightmaps.txt, .probe.txt and, where the scene has baked
 #            light probes, .lightprobes (their positions and six-axis irradiance)
@@ -14,7 +15,12 @@ $Source=(Resolve-Path $Source).Path;$Config=(Resolve-Path $Config).Path;$Poses=(
 New-Item -ItemType Directory -Force $Out | Out-Null;$Out=(Resolve-Path $Out).Path
 if(!$Unity){
   $version=(Select-String -Path (Join-Path $Source "ProjectSettings/ProjectVersion.txt") -Pattern "m_EditorVersion: (\S+)").Matches[0].Groups[1].Value
-  $Unity="C:\Program Files\Unity\Hub\Editor\$version\Editor\Unity.exe"
+  $folders=@(Join-Path $env:ProgramFiles "Unity/Hub/Editor")
+  # The install folder chosen in Unity Hub's settings: a JSON string, empty when it is the default.
+  $chosen=Join-Path $env:APPDATA "UnityHub/secondaryInstallPath.json"
+  if(Test-Path $chosen){$folders=@(Get-Content -Raw $chosen | ConvertFrom-Json)+$folders}
+  $Unity=$folders | Where-Object { $_ } | ForEach-Object { Join-Path $_ "$version/Editor/Unity.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if(!$Unity){throw "Unity $version was not found; name its Unity.exe with -Unity"}
 }
 $open=Get-CimInstance Win32_Process -Filter "Name='Unity.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Replace([char]92,'/') -like "*$($Source.Replace([char]92,'/'))*" }
 if($open){throw "The source Unity project is open in the editor"}

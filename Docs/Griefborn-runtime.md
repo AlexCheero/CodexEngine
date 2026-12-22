@@ -14,4 +14,4 @@ Griefborn uses this for enemy movement planning and large pellet queries. The si
 
 ## Verification
 
-Build `CodexEngine.sln` with the .NET 10 SDK and the Windows SDK. In the Griefborn checkout, `Build.ps1` publishes the Windows player and runs `Griefborn.exe --verify`. Its checks exercise uneven range partitioning, reuse after an exception, concurrent collision queries, and character grounding in the three playable levels. The combat and encounter suites exercise both systems through the same entry points used by the player.
+Build the engine with `Build.cmd`. In the Griefborn checkout, `Build.ps1` publishes the Windows player and runs `Griefborn.exe --verify`. Its checks exercise uneven range partitioning, reuse after an exception, concurrent collision queries, and character grounding in the three playable levels. The combat and encounter suites exercise both systems through the same entry points used by the player.

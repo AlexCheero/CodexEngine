@@ -15,12 +15,12 @@ play, 8 facts to verify first, 9 order and dependencies, 10 what to report.
 
 ### 0.1 Where you work
 
-- The engine repository: `C:\C# projects\GTA-Like\Engine` (remote `AlexCheero/CodexEngine`, branch `main`). It is a
+- The engine repository: `Engine` in the GTA-Like checkout (remote `AlexCheero/CodexEngine`, branch `main`). It is a
   submodule of three games. **All work of this handoff is in the engine repository.** Do not edit a game repository
-  (`C:\C# projects\GTA-Like` outside `Engine\`, `C:\C# projects\MassFrontier`, `C:\C# projects\Griefborn`) except
+  (GTA-Like outside `Engine\`, MassFrontier, Griefborn) except
   where a package says so in words.
 - Do not commit, push or move a game's submodule pointer unless the user asks.
-- GTA-Like is the game to try the editor on: `C:\C# projects\GTA-Like\codex.project.json` exists.
+- GTA-Like is the game to try the editor on: it has a `codex.project.json` in its root.
 
 ### 0.2 Read before writing code
 
@@ -35,13 +35,12 @@ play, 8 facts to verify first, 9 order and dependencies, 10 what to report.
 
 ### 0.3 Build, test, run
 
-- .NET 10. The SDK on this machine: `C:\C# projects\_Shared\dotnet\dotnet.exe`; set
-  `NUGET_PACKAGES=C:\C# projects\_Shared\nuget-packages` first. Add `-p:NuGetAudit=false`.
-- Build: `dotnet build CodexEngine.sln -c Release`.
+- .NET 10. Build: `Build.cmd`, which downloads the SDK when there is none on PATH, or
+  `dotnet build CodexEngine.sln -c Release -p:NuGetAudit=false`.
 - Tests: in `Tests/CodexEngine.Tests`, `dotnet run -c Release -- <filter>`. A test is a `public static void` method
   with `[Test]` and no parameters; `Check.That(bool, string)` and `Check.Near(...)` assert; the filter is a substring
   of `Type.Method`. Add a file per package (`PipelineTreeTests.cs`, ...). Tests run with no window and no GPU device.
-- Editor: `Tools/EditProject.ps1 -Project "C:\C# projects\GTA-Like" -DotNet <dotnet.exe>` builds the game's assembly
+- Editor: `Tools/EditProject.ps1 -Project <GTA-Like checkout>` builds the game's assembly
   into `.codex/game`, the editor into `.codex/editor`, and opens it. Add editor arguments after it
   (`--open`, `--pipeline`, `--capture f.png`, which shoots at frame 5 and exits). `-NoOpen` builds only.
 - Anything that opens a window and can play sound runs muted.
@@ -814,7 +813,7 @@ public sealed class Terrain                              // a service; tiles are
    with the neighbours), `w_<x>_<z>.png` (RGBA weights of up to four materials; the tile's four are listed in
    `tiles.json`), `<layer>_<x>_<z>.png` (8-bit) for each declared layer.
 2. **One definition of the surface.** Port the arithmetic of `MapData.Height` in
-   `C:\C# projects\MassFrontier\Game\Map\MapData.cs` (read-only reference) for `TryHeightSteps`; `TryHeight` uses the
+   MassFrontier's `Game\Map\MapData.cs` (read-only reference) for `TryHeightSteps`; `TryHeight` uses the
    same triangle in floats. The drawn mesh and the collision body must use the same diagonal.
 3. A layer's cell size may differ from the height spacing. `Derived` layers are files a game's bake writes; the
    engine only reads and shows them.

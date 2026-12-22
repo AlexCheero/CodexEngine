@@ -2,11 +2,12 @@
 #   EditProject.ps1 -Project <folder with codex.project.json> [-DotNet <dotnet.exe>] [-NoOpen] [-Publish <folder>] [editor arguments...]
 # The game's component assembly (codex.project.json: Build) is built into <project>/.codex/game, the editor into
 # <project>/.codex/editor, so neither touches the game's own builds. -NoOpen only builds.
+# With no -DotNet it takes the .NET 10 SDK on PATH, or downloads one into the engine's .tools (FindDotNet.ps1).
 # -Publish puts a self-contained editor into that folder (under the project; what is there is replaced) and opens nothing:
 # its CodexEditor.exe finds the project above it. Run it again after the game's components or the editor change.
 param(
     [Parameter(Mandatory)][string]$Project,
-    [string]$DotNet = 'dotnet',
+    [string]$DotNet,
     [switch]$NoOpen,
     [string]$Publish,
     [Parameter(ValueFromRemainingArguments)][string[]]$EditorArguments
@@ -14,8 +15,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $engine = Split-Path -Parent $PSScriptRoot
 $Project = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\')
+$DotNet = & (Join-Path $PSScriptRoot 'FindDotNet.ps1') -DotNet $DotNet
 # (its comments are taken out: Windows PowerShell does not read them)
-$settings = ((Get-Content -LiteralPath (Join-Path $Project 'codex.project.json')) -notmatch '^\s*//') -join "`n" | ConvertFrom-Json
+$settings = (@(Get-Content -LiteralPath (Join-Path $Project 'codex.project.json')) -notmatch '^\s*//') -join "`n" | ConvertFrom-Json
 
 function Build([string]$file, [string]$name) {
     $out = (Join-Path $Project ".codex/$name/").Replace('\', '/')
