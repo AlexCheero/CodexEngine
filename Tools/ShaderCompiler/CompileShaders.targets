@@ -2,7 +2,8 @@
   <!--
     Compiles @(ShaderSource) (.slang effects) to $(ShaderOutputDir)/<name>.cfx with Tools/ShaderCompiler before
     resources and content are gathered. @(ShaderInclude) are dependencies only. The importing project references
-    CodexEngine.ShaderCompiler.csproj with ReferenceOutputAssembly="false" (above the import) so it is built first.
+    CodexEngine.ShaderCompiler.csproj with ReferenceOutputAssembly="false" (above the import) so it is built first, or
+    a project that does (Framework, Rendering).
   -->
   <PropertyGroup>
     <ShaderSearchPaths Condition="'$(ShaderSearchPaths)'==''">$(MSBuildThisFileDirectory)../../Framework/Shaders</ShaderSearchPaths>
@@ -17,12 +18,16 @@
   <Target Name="CodexFindShaderCompiler" AfterTargets="ResolveProjectReferences" Condition="'@(ShaderSource)'!=''">
     <PropertyGroup>
       <ShaderCompilerDll>@(_CodexShaderCompilerOutput->'%(FullPath)')</ShaderCompilerDll>
+      <!-- Built for a project this one references: it is in one of these. -->
+      <ShaderCompilerDll Condition="'$(ShaderCompilerDll)'=='' and Exists('$(MSBuildThisFileDirectory)bin/$(Configuration)/net10.0/CodexEngine.ShaderCompiler.dll')">$(MSBuildThisFileDirectory)bin/$(Configuration)/net10.0/CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
+      <ShaderCompilerDll Condition="'$(ShaderCompilerDll)'=='' and Exists('$(OutDir)CodexEngine.ShaderCompiler.dll')">$(OutDir)CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
+      <ShaderCompilerDll Condition="'$(ShaderCompilerDll)'=='' and Exists('$(MSBuildThisFileDirectory)bin/Debug/net10.0/CodexEngine.ShaderCompiler.dll')">$(MSBuildThisFileDirectory)bin/Debug/net10.0/CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
       <!-- MSBuild outside the dotnet command (an IDE) may not say which dotnet it runs with. -->
       <_CodexDotNet>$(DOTNET_HOST_PATH)</_CodexDotNet>
       <_CodexDotNet Condition="'$(_CodexDotNet)'=='' and Exists('$(NetCoreRoot)dotnet.exe')">$(NetCoreRoot)dotnet.exe</_CodexDotNet>
       <_CodexDotNet Condition="'$(_CodexDotNet)'==''">dotnet</_CodexDotNet>
     </PropertyGroup>
-    <Error Condition="'$(ShaderCompilerDll)'==''" Text="$(MSBuildProjectName) compiles shaders but has no ProjectReference to CodexEngine.ShaderCompiler.csproj." />
+    <Error Condition="'$(ShaderCompilerDll)'==''" Text="$(MSBuildProjectName) compiles shaders, but CodexEngine.ShaderCompiler was not built: add a ProjectReference to it." />
   </Target>
   <Target Name="CodexCompileShaders" AfterTargets="CodexFindShaderCompiler" BeforeTargets="PrepareResources"
           Condition="'@(ShaderSource)'!=''"
