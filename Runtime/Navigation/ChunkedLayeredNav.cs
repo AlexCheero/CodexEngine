@@ -88,6 +88,10 @@ public sealed class ChunkedLayeredNav : IPathfinder
         scratch = new ScratchPool<Search>(() => new Search(this));
     }
 
+    /// <summary>Called before every change of the chunks, patches and links, on the thread that makes it: whoever searches on
+    /// other threads finishes there, so that a search sees the data as it stood, whatever the timing.</summary>
+    public event Action Changing;
+
     /// <summary>Changes whenever a chunk, patch or link is added or removed.</summary>
     public int Revision => Volatile.Read(ref revision);
     public int Count => chunks.Count;
@@ -107,6 +111,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     {
         if (chunk.Columns != Columns || chunk.Step != Step || chunk.LatticeOrigin != Origin || chunk.ReachCm != reachCm || chunk.DropCm != dropCm)
             throw new ArgumentException("The chunk was baked with other lattice or body settings.");
+        Changing?.Invoke();
         lock (gate)
         {
             if (chunks.ContainsKey(ChunkKey(chunk.X, chunk.Z))) RemoveLocked(chunk.X, chunk.Z);
@@ -122,6 +127,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     /// <summary>Removes a chunk with its baked links; links of other owners that ended on it wait for it to come back.</summary>
     public bool Remove(int x, int z)
     {
+        Changing?.Invoke();
         lock (gate)
         {
             bool removed = RemoveLocked(x, z);
@@ -213,6 +219,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     {
         if (patch.Id != 0) throw new InvalidOperationException("The patch is already added.");
         SealPatch(patch);
+        Changing?.Invoke();
         lock (gate)
         {
             int id = 1;
@@ -239,6 +246,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     /// again (<see cref="AddPatch"/>) or given back (<see cref="ReturnPatch"/>). Links that ended in it wait unresolved.</summary>
     public void RemovePatch(int id, bool keep)
     {
+        Changing?.Invoke();
         lock (gate)
         {
             if ((uint)id >= (uint)patchHigh || patches[id] == null) return;
@@ -297,6 +305,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     /// when its chunk or patch is added.</summary>
     public int AddLink(in NavLink link)
     {
+        Changing?.Invoke();
         lock (gate)
         {
             int id = AddLinkLocked(link, Runtime);
@@ -307,6 +316,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
 
     public void RemoveLink(int id)
     {
+        Changing?.Invoke();
         lock (gate)
         {
             if ((uint)id >= (uint)linkHigh || linkState[id] == Free) return;
@@ -318,6 +328,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
     /// <summary>A disabled link stays but no route takes it (a locked door).</summary>
     public void SetLinkEnabled(int id, bool enabled)
     {
+        Changing?.Invoke();
         lock (gate)
         {
             if ((uint)id < (uint)linkHigh && linkState[id] != Free)

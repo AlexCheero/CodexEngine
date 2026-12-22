@@ -60,6 +60,8 @@ namespace CodexECS
             internal Action<EcsFilter.Batch> Entities;
             internal EcsFilter Filter;
             internal int Count, Batches, PagesPerBatch;
+            // Left to the workers by threads that wait for something else (ScheduleBackground).
+            internal bool Background;
             // Claimed and finished batches; threads advance both without the gate.
             internal int NextBatch, Finished;
             // Unfinished dependencies and the jobs waiting on this one; both guarded by the gate.
@@ -133,6 +135,25 @@ namespace CodexECS
                 var job = RentLocked();
                 job.Single = body;
                 job.Batches = 1;
+                return SubmitLocked(job, dependsOn, false);
+            }
+        }
+
+        /// <summary>
+        /// Schedules one long call the workers run beside everything else: a thread that waits for another job does
+        /// not pick it up meanwhile, so it never lengthens that wait. Completing its own handle runs it there if no
+        /// worker has begun it.
+        /// </summary>
+        public JobHandle ScheduleBackground(Action body, JobHandle dependsOn = default)
+        {
+            if (body == null)
+                throw new ArgumentNullException(nameof(body));
+            lock (_gate)
+            {
+                var job = RentLocked();
+                job.Single = body;
+                job.Batches = 1;
+                job.Background = true;
                 return SubmitLocked(job, dependsOn, false);
             }
         }
@@ -291,6 +312,7 @@ namespace CodexECS
                 job.Entities = null;
                 job.Filter = null;
                 job.Count = job.Batches = job.PagesPerBatch = 0;
+                job.Background = false;
                 _free.Add(job);
                 throw new ObjectDisposedException(nameof(JobScheduler));
             }
@@ -361,6 +383,7 @@ namespace CodexECS
                 job.Entities = null;
                 job.Filter = null;
                 job.Count = job.Batches = job.PagesPerBatch = 0;
+                job.Background = false;
                 job.NextBatch = job.Finished = job.Pending = 0;
                 job.Dependents.Clear();
                 Volatile.Write(ref job.Version, job.Version + 1);
@@ -421,14 +444,16 @@ namespace CodexECS
                 return TakeLocked();
         }
 
-        // The gate is held.
-        private Job TakeLocked()
+        // The gate is held. Without background the jobs of ScheduleBackground stay in the queue for a worker.
+        private Job TakeLocked(bool background = true)
         {
             for (int i = 0; i < _ready.Count; i++)
             {
                 var job = _ready[i];
                 if (Volatile.Read(ref job.NextBatch) < job.Batches)
                 {
+                    if (job.Background && !background)
+                        continue;
                     Interlocked.Increment(ref job.Users);
                     return job;
                 }
@@ -512,13 +537,14 @@ namespace CodexECS
                         break;
                     }
                     // The awaited job's own batches first, then whatever is queued: its dependencies may be there.
+                    // A background job only while the awaited one still waits for something, which that may be.
                     if (job.State == Ready && Volatile.Read(ref job.NextBatch) < job.Batches)
                     {
                         run = job;
                         Interlocked.Increment(ref job.Users);
                     }
                     else
-                        run = TakeLocked();
+                        run = TakeLocked(job.State == Waiting || _threads.Length == 0);
                     if (run == null)
                     {
                         _waiters++;
