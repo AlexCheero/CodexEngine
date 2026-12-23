@@ -12,7 +12,7 @@ namespace CodexECS
     /// A group's systems can be put into named nodes, to any depth (BeginGroup, EndGroup). A node is a name, a switch
     /// and a pause rule over a run of systems: the group ticks exactly as the flat list of its systems does.
     /// </summary>
-    public sealed class EcsPipeline<TGroup> : IDisposable where TGroup : struct, Enum
+    public sealed partial class EcsPipeline<TGroup> : IDisposable where TGroup : struct, Enum
     {
         public sealed class Registration
         {
@@ -20,6 +20,8 @@ namespace CodexECS
             private bool _active, _nonPausable;
 
             public EcsSystem System { get; }
+            /// <summary>How the pipeline runs it, which follows from its base class and its declaration.</summary>
+            public SystemKind Kind { get; }
             /// <summary>The node the system was registered in; the group's root when it is in none.</summary>
             public Node Parent { get; }
             /// <summary>
@@ -59,6 +61,7 @@ namespace CodexECS
             internal Registration(EcsSystem system, Node parent, bool active, bool nonPausable, EcsFilter[] filters)
             {
                 System = system;
+                Kind = KindOf(system);
                 Parent = parent;
                 _active = active;
                 _nonPausable = nonPausable;
@@ -80,7 +83,7 @@ namespace CodexECS
         public sealed class Node
         {
             private readonly List<Node> _children = new();
-            private bool _active;
+            private bool _active, _sequential;
 
             /// <summary>The list of the group the node is in, which First and End index.</summary>
             internal readonly List<Registration> Registrations;
@@ -88,6 +91,8 @@ namespace CodexECS
             internal bool Runs { get; private set; }
             /// <summary>It or a node above it is non-pausable.</summary>
             internal bool RunsPaused { get; }
+            /// <summary>It or a node above it is sequential.</summary>
+            internal bool RunsSequential { get; private set; }
 
             /// <summary>Empty for a group's root.</summary>
             public string Name { get; }
@@ -118,6 +123,20 @@ namespace CodexECS
                 }
             }
 
+            /// <summary>
+            /// The detached groups and job systems below it run on the calling thread at their turn, as the pipeline's
+            /// Sequential does for all. A detached group across the border of such a node runs there as a whole.
+            /// </summary>
+            public bool Sequential
+            {
+                get => _sequential;
+                set
+                {
+                    _sequential = value;
+                    Refresh();
+                }
+            }
+
             /// <summary>The sum over the node's systems, worked out when read.</summary>
             public long ProfiledTicks
             {
@@ -141,6 +160,7 @@ namespace CodexECS
                 NonPausable = nonPausable;
                 Runs = active && (parent == null || parent.Runs);
                 RunsPaused = nonPausable || parent != null && parent.RunsPaused;
+                RunsSequential = parent != null && parent.RunsSequential;
                 parent?._children.Add(this);
             }
 
@@ -162,6 +182,7 @@ namespace CodexECS
             private void Refresh()
             {
                 Runs = _active && (Parent == null || Parent.Runs);
+                RunsSequential = _sequential || Parent != null && Parent.RunsSequential;
                 for (int i = 0; i < _children.Count; i++)
                     _children[i].Refresh();
             }
@@ -191,6 +212,10 @@ namespace CodexECS
             public readonly Node Root;
             /// <summary>The node that Register adds to.</summary>
             public Node Current;
+            /// <summary>Which loop ticks it, worked out at the first tick after a Register.</summary>
+            public GroupLoop Loop;
+            /// <summary>Null unless it ticks in stages.</summary>
+            public StagePlan Plan;
 
             public GroupState() => Current = Root = new Node(Registrations, null, "", true, false);
 
@@ -378,7 +403,7 @@ namespace CodexECS
                 throw new InvalidOperationException("The system factory returned null.");
 
             var systemType = system.GetType();
-            if (state.RegistrationsByType.ContainsKey(systemType))
+            if (state.RegistrationsByType.ContainsKey(systemType) && systemType != typeof(SyncPointSystem))
                 throw new InvalidOperationException(
                     $"System '{systemType.FullName}' is already registered in group '{group}'.");
 
@@ -386,15 +411,16 @@ namespace CodexECS
             for (int i = 0; i < capturedFilters.Count; i++)
                 filters[i] = capturedFilters[i].Filter;
 
+            var registration = new Registration(system, state.Current, active, nonPausable, filters);
             system.Access?.IncludeOrder(system);
 #if CODEX_ACCESS_CHECKS
             CheckServices(system, takenServices);
 #endif
-            var registration = new Registration(system, state.Current, active, nonPausable, filters);
             var systemIndex = state.Registrations.Count;
             state.Registrations.Add(registration);
             state.Current.Grow();
-            state.RegistrationsByType.Add(systemType, registration);
+            state.RegistrationsByType.TryAdd(systemType, registration);
+            state.Loop = GroupLoop.Unknown;
             state.Graph.AddSystem(systemIndex, capturedFilters);
             _registrations.Add(registration);
             return registration;
@@ -489,6 +515,10 @@ namespace CodexECS
         /// sync point, so nothing runs across groups.
         /// Batch systems that stand next to each other run as one parallel group (see EcsBatchSystem), which is
         /// a sync point at its start and at its end.
+        /// Batch systems that are Detached, and job systems (EcsJobSystem), are no sync points: each such group or system
+        /// starts after the entries before it that it conflicts with and runs beside the others, on the calling thread
+        /// when it is small. The result is that of running the list in order, whatever the number of threads. What one of
+        /// them throws is thrown here by the next sync point; what stands between may have run by then.
         /// </summary>
         public void Tick(TGroup group, bool force = false)
         {
@@ -515,6 +545,12 @@ namespace CodexECS
         private void TickNode(TGroup group, GroupState state, Node node, bool force)
         {
             ThrowIfOpen(group, state);
+            if (state.Loop != GroupLoop.Flat && Staged(state))
+            {
+                TickStages(group, state, node, force);
+                return;
+            }
+            // (TickStages has this loop's branch for a plain system again: here nothing may be added to what each system costs)
             var world = World;
 
             try
@@ -650,6 +686,9 @@ namespace CodexECS
         public void ResetProfile()
         {
             ProfiledGroupSyncTicks = 0;
+            foreach (var state in _groups.Values)
+                if (state.Plan != null)
+                    state.Plan.Wall = state.Plan.Ticks = 0;
             for (int i = 0; i < _registrations.Count; i++)
             {
                 _registrations[i].ProfiledTicks = 0;

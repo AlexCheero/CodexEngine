@@ -14,6 +14,8 @@ namespace CodexECS
         public ESystemCategory Category;
         /// <summary>It and every group above it are active. What is off states nothing.</summary>
         public bool Active;
+        /// <summary>It is detached or a job system: a worker can run it.</summary>
+        public bool OffThread;
         public List<(Type Mark, bool Optional)> Needs;
         public List<Type> Makes, Ends, After, Before;
     }
@@ -81,10 +83,15 @@ namespace CodexECS
             return new OrderFacts
             {
                 System = system.GetType(), Path = path, Category = category, Active = active,
+                OffThread = system is EcsJobSystem || system.Access is { IsDetached: true },
                 Needs = stated?.NeedsList, Makes = stated?.MakesList, Ends = stated?.EndsList,
                 After = stated?.AfterList, Before = stated?.BeforeList
             };
         }
+
+        /// <summary>What is wrong with a system that is detached or a job in the category that draws.</summary>
+        internal static string NotInDraw(Type system) =>
+            $"{system.Name} can run on another thread, and what Draw does (the graphics device, the window, the interface) belongs to the calling one.";
 
         /// <summary>Adds what is wrong with one sequence, given in tick order.</summary>
         public static void Check(IReadOnlyList<OrderFacts> sequence, List<OrderProblem> problems)
@@ -107,6 +114,8 @@ namespace CodexECS
                 var offered = facts.Category != 0 ? SystemCatalog.CategoriesOf(facts.System) : 0;
                 if (offered != 0 && (offered & facts.Category) == 0)
                     problems.Add(new OrderProblem(false, $"{NameOf(facts)} is a system of {offered}.", facts.System, null, null) { At = i });
+                if (facts.OffThread && facts.Category == ESystemCategory.Draw)
+                    problems.Add(new OrderProblem(true, NotInDraw(facts.System), facts.System, null, null) { At = i });
 
                 if (facts.Needs != null)
                     foreach (var (mark, optional) in facts.Needs)
