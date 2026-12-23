@@ -40,6 +40,8 @@ public sealed class SkinnedMeshRenderer : IDisposable
         internal readonly Vector3 Emission;
         internal readonly float Cutoff;
         internal readonly bool Blend;
+        /// <summary>Its material maps out of the texture table (<see cref="MaterialMaps.Bits"/>); zero: none.</summary>
+        internal Vector4 SurfaceMaps;
         readonly int[] boneIndices;
         readonly Matrix[] inverseBindPoses;
         public BoundingBox Bounds { get; }
@@ -74,10 +76,10 @@ public sealed class SkinnedMeshRenderer : IDisposable
 
     readonly GraphicsDevice gpu;
     readonly Effect shader;
-    readonly EffectTechnique surfaceTechnique, frameTechnique;
+    readonly EffectTechnique surfaceTechnique, frameTechnique, mappedTechnique;
     readonly EffectParameter paletteParameter, worldParameter, viewProjectionParameter, mapParameter, tintParameter, cutoffParameter, eyeParameter;
     // Absent from effects that shade the base texture alone.
-    readonly EffectParameter normalParameter, maskParameter, glowParameter, factorsParameter, emissionParameter;
+    readonly EffectParameter surfaceMapsParameter, normalParameter, maskParameter, glowParameter, factorsParameter, emissionParameter;
     readonly BlendState blended = new()
     {
         // Glass leaves the eye distance held in the target's alpha to the surface behind it.
@@ -86,13 +88,21 @@ public sealed class SkinnedMeshRenderer : IDisposable
     };
     readonly Vector4[] palette = new Vector4[64 * 3];
     public Effect Material => shader;
+    /// <summary>
+    /// Gives a base texture's material maps by its name (<see cref="MaterialMaps.Bits"/>; zero: none), asked as parts are uploaded.
+    /// Parts that have some are drawn with the mapped technique in the surface one's place, which reads them from the effect's
+    /// <c>DrawMaps</c>.
+    /// </summary>
+    public Func<string, Vector4> MapsOf;
 
-    public SkinnedMeshRenderer(GraphicsDevice gpu, string effectPath, string surfaceTechnique, string frameTechnique)
+    public SkinnedMeshRenderer(GraphicsDevice gpu, string effectPath, string surfaceTechnique, string frameTechnique, string mappedTechnique = null)
     {
         this.gpu = gpu;
         shader = new Effect(gpu, File.ReadAllBytes(effectPath));
         this.surfaceTechnique = shader.Techniques[surfaceTechnique];
         this.frameTechnique = shader.Techniques[frameTechnique];
+        this.mappedTechnique = mappedTechnique == null ? null : shader.Techniques[mappedTechnique];
+        surfaceMapsParameter = shader.Parameters["DrawMaps"];
         paletteParameter = shader.Parameters["Palette"];
         worldParameter = shader.Parameters["World"];
         viewProjectionParameter = shader.Parameters["ViewProjection"];
@@ -183,7 +193,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         try
         {
             for (int i = 0; i < parts.Length; i++)
-                parts[i] = new Part(gpu, data[i], surfaces);
+                parts[i] = new Part(gpu, data[i], surfaces) { SurfaceMaps = MapsOf?.Invoke(data[i].Texture.Name) ?? default };
         }
         catch { foreach (var part in parts) part?.Dispose(); throw; }
         return parts;
@@ -248,8 +258,12 @@ public sealed class SkinnedMeshRenderer : IDisposable
         cutoffParameter.SetValue(part.Cutoff);
         gpu.SetVertexBuffer(part.Vertices);
         gpu.Indices = part.Indices;
+        // (the words are bits, not numbers: compared as such)
+        bool mapped = mappedTechnique != null && shader.CurrentTechnique == surfaceTechnique && BitConverter.SingleToUInt32Bits(part.SurfaceMaps.X) != 0;
+        if (mapped) { surfaceMapsParameter.SetValue(part.SurfaceMaps); shader.CurrentTechnique = mappedTechnique; }
         shader.CurrentTechnique.Passes[0].Apply();
         gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, part.Vertices.VertexCount, 0, part.Indices.IndexCount/3);
+        if (mapped) shader.CurrentTechnique = surfaceTechnique;
     }
 
     public void Dispose() { shader.Dispose(); blended.Dispose(); }

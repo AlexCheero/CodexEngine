@@ -36,6 +36,11 @@ public sealed class MaterialMaps
         return (places, Byte(Metalness) | Byte(Strength * .5f) << 8 | Byte(Depth / MaxDepth) << 16 | side << 24);
     }
 
+    /// <summary><see cref="Pack"/>'s words bit for bit in an effect parameter's floats (<c>asuint</c> gives them back): for draws
+    /// that set their material one at a time.</summary>
+    public static Microsoft.Xna.Framework.Vector4 Bits(uint places, uint numbers) =>
+        new(BitConverter.UInt32BitsToSingle(places), BitConverter.UInt32BitsToSingle(numbers), 0, 0);
+
     /// <summary>
     /// A relief map's levels from its RGBA8 pixels (r normal along v, g roughness, b occlusion, a normal along u), block-compressed.
     /// Each smaller level averages the normals and adds the spread it loses to the roughness, so a bumpy surface seen from afar is a
