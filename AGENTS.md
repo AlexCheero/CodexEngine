@@ -4,6 +4,21 @@
 - Copy a component only when it is a reference type, or when the copy is the point, such as a snapshot handed to a worker.
 - Keep components unmanaged where it makes sense: numbers, `Entity` handles, catalog indices and resource handles instead of object references.
 
+# Shared features go in the engine
+
+- While working on any game that uses this engine, always implement a game-agnostic feature here, in the engine, and
+  have the game use it from here. That way every project gets it.
+- A feature is game-agnostic when another game could use it without this game's rules, content or names: a renderer
+  effect, a path search, an input or UI helper, an editor tool, a content importer. Only the game's own rules, data,
+  tuning and content stay in the game.
+- When a feature is part generic and part specific, split it: the mechanism goes in the engine, and the game passes in
+  its numbers, assets and rules through components, services or data files.
+- Before writing one, check whether the engine already has it, or has something close to extend.
+- When a change needs a generic piece that already sits in a game's code, move it here and make the game use the
+  engine's version; don't copy it. If the move is too big for the task, leave it and name it in the report.
+- Engine code never names a game or depends on its code or content. A change to a public API or behaviour keeps the
+  other games working, or the report says what they must change.
+
 # Modularity
 
 - Every new engine feature should be replaceable without editing game code. Before adding one, read section 1 of
