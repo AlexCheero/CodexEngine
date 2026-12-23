@@ -86,7 +86,9 @@ public sealed class SkinnedMeshRenderer : IDisposable
         ColorSourceBlend = Blend.One, ColorDestinationBlend = Blend.InverseSourceAlpha,
         AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One
     };
-    readonly Vector4[] palette = new Vector4[64 * 3];
+    /// <summary>The most bones a part can follow; a mesh with more is cut into several parts.</summary>
+    public const int MaxPartBones = 64;
+    readonly Vector4[] palette = new Vector4[MaxPartBones * 3];
     public Effect Material => shader;
     /// <summary>
     /// Gives a base texture's material maps by its name (<see cref="MaterialMaps.Bits"/>; zero: none), asked as parts are uploaded.

@@ -37,9 +37,15 @@ public sealed class MeshLibrary : IDisposable
         }
     }
 
-    public void Dispose()
+    /// <summary>Lets go of a mesh, to be read again when next asked for: its file changed. On the thread that draws, between frames.</summary>
+    public void Forget(Symbol mesh) { if (batches.Remove(mesh.Id, out var batch)) batch?.Dispose(); }
+
+    /// <summary>The same for all of them.</summary>
+    public void Clear()
     {
         foreach (var batch in batches.Values) batch?.Dispose();
         batches.Clear();
     }
+
+    public void Dispose() => Clear();
 }

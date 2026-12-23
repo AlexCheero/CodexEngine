@@ -394,6 +394,9 @@ public sealed class SceneView
         say($"{key}: new, written with SAVE. Components on its root set it up: SceneGrid cuts it into cells", false);
     }
 
+    /// <summary>A prefab, or a mesh in an entity of its own, set down where the middle of the view looks.</summary>
+    public bool Place(string prefab, string mesh) => document != null && (mesh != null ? entities.AddMesh(mesh) : entities.Add(prefab));
+
     /// <summary>Writes what is not saved where the next start takes it up.</summary>
     public void KeepUnsaved()
     {

@@ -60,6 +60,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
 | `Content`, `Prefabs`, `Particles`, `Scenes` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`, `Content/Scenes`) |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
+| `Sources`, `ImportTextures`, `Importers`, `ImportManifest`, `Blender` | what is imported and how (`Docs/AssetImport.md`) |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
 | `Play` | the command `PLAY HERE` starts the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
 
@@ -216,6 +217,16 @@ The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `Te
 
 `PARTICLES` (O) shows the game's particle effects in place of the prefabs, to edit as they play; O again goes back. `--particles [Folder/effect]`
 starts there. `Docs/Particles.md` has the rest: the files, the fields, checking and picturing effects from the command line.
+
+### The assets
+
+`ASSETS` (B) shows the project's files in place of the prefabs; B again goes back. `--assets` starts there. How sources become content, and every setting, is in `Docs/AssetImport.md`.
+
+- On the left: the search, the kinds, the folders with what is below them counted, and what failed or was warned of in the imports (click it for the whole message). `SOURCES` shows the source art, in its own folders.
+- In the middle: a picture of each texture and mesh. A mesh's is drawn once, from its front, and kept in `.codex/pictures`. Models with bones, materials and sounds have a word in place of one.
+- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab or an effect in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
+- `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
+- Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 
 ### The pipelines
 

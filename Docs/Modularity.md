@@ -47,7 +47,8 @@ An implementation is an assembly that passes those tests.
 | `Framework` (XNA-shaped API over Vulkan, SDL3, OpenAL) | 68,700 | BRUTAL bindings | client |
 | `Rendering` | 5,800 | `Runtime`, `Framework` | client |
 | `Ui` (Gum) | 800 | `Runtime`, `Framework`, Gum | client |
-| `Editor` | 3,300 | `Runtime`, `Framework`, `Rendering` | nothing (it loads a game's assemblies) |
+| `Import` | 2,700 | `Runtime`, `Framework`, `Rendering` | nothing (tools and the editor use it; it loads a game's importers) |
+| `Editor` | 3,300 | `Runtime`, `Framework`, `Rendering`, `Import` | nothing (it loads a game's assemblies) |
 
 References go one way and there are no cycles. A game's simulation project references `Runtime` and
 `CodexNetworking` only, so it cannot name a rendering or framework type; GTA-Like's `Game/` has no file that does.

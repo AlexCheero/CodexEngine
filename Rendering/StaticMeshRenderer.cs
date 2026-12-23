@@ -268,8 +268,7 @@ public sealed class StaticMeshRenderer : IDisposable
         if (name[0] == '#') return TextureData.BuiltIn(name);
         using var r = new BinaryReader(File.OpenRead(Path.Combine(textureDirectory, Path.GetFileNameWithoutExtension(name) + ".btex")));
         var data = new TextureData { Name = name, Width = r.ReadInt32(), Height = r.ReadInt32() };
-        data.Format = r.ReadInt32() switch { 1 => SurfaceFormat.Dxt1, 3 => SurfaceFormat.Dxt3, 5 => SurfaceFormat.Dxt5, 7 => SurfaceFormat.Bc7EXT,
-            _ => throw new InvalidDataException("Invalid BC texture " + name) };
+        data.Format = PreparedTexture.FormatOf(r.ReadInt32(), name);
         data.Mips = new byte[r.ReadInt32()][];
         for (int i = 0; i < data.Mips.Length; i++)
         {
@@ -372,6 +371,40 @@ public sealed class StaticMeshRenderer : IDisposable
         // Later lookups find the texture by name. Shared reads would otherwise keep the bytes for good.
         data.Mips = null;
         return texture;
+    }
+    /// <summary>
+    /// Reads a texture's file again into the texture already on the GPU, so that everything drawn with it shows the new one: for
+    /// development, on the game thread. False when there is none by this name here, or the file has another size, format or number of
+    /// levels: then what uses it has to be let go (<see cref="ForgetTexture"/>).
+    /// </summary>
+    public bool RefreshTexture(string name)
+    {
+        if (!Held(name, out var key)) return false;
+        var texture = textures[key];
+        var data = ReadTexture(key);
+        if (texture.Width != data.Width || texture.Height != data.Height || texture.Format != data.Format || texture.LevelCount != data.Mips.Length) return false;
+        for (int i = 0; i < data.Mips.Length; i++) texture.SetData(i, null, data.Mips[i], 0, data.Mips[i].Length);
+        return true;
+    }
+
+    /// <summary>Lets go of a texture, to be read again when next asked for. Batches and parts made with it must be gone. A material map keeps its old picture until the game starts again.</summary>
+    public void ForgetTexture(string name)
+    {
+        if (!Held(name, out var key)) return;
+        shared.TryRemove(key, out _);
+        foreach (var slot in maps.Values) if (slot.Current == textures[key]) return;
+        textures.Remove(key, out var texture);
+        texture.Dispose();
+    }
+
+    /// <summary>The name a texture is held under: surfaces may give it with an ending or without.</summary>
+    bool Held(string name, out string key)
+    {
+        string stem = Path.GetFileNameWithoutExtension(name);
+        foreach (string held in textures.Keys)
+            if (held.Length > 0 && held[0] != '#' && Path.GetFileNameWithoutExtension(held).Equals(stem, StringComparison.OrdinalIgnoreCase)) { key = held; return true; }
+        key = null;
+        return false;
     }
     public static Matrix MatrixOf(float[] m)=>new(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);
     public void Camera(Matrix view,Matrix projection,Vector3 position)

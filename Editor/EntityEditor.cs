@@ -227,6 +227,22 @@ public sealed class EntityEditor
         return done;
     }
 
+    /// <summary>A new entity that shows a mesh, where <see cref="Add"/> puts one.</summary>
+    /// <param name="mesh">A .brm from the content folder.</param>
+    public bool AddMesh(string mesh)
+    {
+        if (!Add()) return false;
+        Try(() =>
+        {
+            var components = project.Components;
+            document.Set(Selected, components.Find(nameof(Name)), new Name { Value = Path.GetFileNameWithoutExtension(mesh) });
+            var shown = (MeshRef)components.Find(nameof(MeshRef)).Default();
+            shown.Mesh = mesh;
+            document.Set(Selected, components.Find(nameof(MeshRef)), shown);
+        });
+        return true;
+    }
+
     /// <summary>In a scene: the layer new entities go to, or null.</summary>
     public Func<string> Layer;
 
