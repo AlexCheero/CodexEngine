@@ -103,17 +103,17 @@ An unknown field is an error, so a misspelt one does not pass unseen.
 
 - `crate.brm`: all of a model at rest, a surface for each material. The base colour factor and the vertex colours are in the mesh's colours; only the base texture and the cutoff are named in it.
 - `guard.skin` (`Rendering/SkinnedModelFile.cs`): the bones' names, then parts of at most 64 bones. `SkinnedModelFile.Read` gives what `SkinnedMeshRenderer` uploads. The skeleton with its clips is `guard.cxanim`; its bones are in the same order.
-- `crate_wood.material.json` (`MaterialFile`): factors in linear light, a texture for each map, alpha mode, both sides, unlit. It names no renderer: the game decides how to draw it.
+- `crate_wood.material.json` (`MaterialFile`): factors in linear light, a texture for each map, alpha mode, both sides, unlit. The frame's `MaterialLibrary` draws it (`Docs/Materials.md`), or the game in its own way. A new import writes it anew: change a child of it.
 
   ```json
-  {"Version": 1, "Name": "wood", "BaseColorMap": {"Texture": "Textures/crate_planks.btex"}, "Roughness": 0.8, "NormalMap": {"Texture": "Textures/planks_n.btex"}}
+  {"Version": 2, "Name": "wood", "BaseColorMap": {"Texture": "Textures/crate_planks.btex"}, "Roughness": 0.8, "NormalMap": {"Texture": "Textures/planks_n.btex"}}
   ```
 - `crate.modelinfo.json` (`ModelFile`): the meshes with the material of each surface and their bounds, the animation file and its clips.
 - `Prefabs/<folder>/<name>.prefab.json` for a split model. It is made anew with each import: nest it in a prefab of your own to add to it.
 
 ```csharp
 var model = ModelFile.Load(Path.Combine(content, "Props/crate.modelinfo.json"));
-var wood = MaterialFile.Load(Path.Combine(content, model.Meshes[0].Materials[0]));
+var wood = MaterialFile.Load(content, model.Meshes[0].Materials[0]);
 ```
 
 ## While the game runs
@@ -122,11 +122,11 @@ The watch tells a file once it has been left alone for 0.3 s. In development a g
 
 ```csharp
 var watch = new AssetWatch(contentFolder);
-watch.AssetChanged += path => AssetReload.Apply(frame, path);   // .brm and .btex; other files are the game's to read again
+watch.AssetChanged += path => AssetReload.Apply(frame, path);   // .brm, .btex and what materials are made of; other files are the game's to read again
 world.SetService(watch);                                        // and AssetWatchSystem in the pipeline
 ```
 
-It is not for a released game: make no `AssetWatch` there. `AssetReload` renews what the frame's `MeshLibrary` and mesh renderer hold. The terrain's textures, material maps and skinned models stay as they were loaded.
+It is not for a released game: make no `AssetWatch` there. `AssetReload` renews what the frame's `MeshLibrary` and mesh renderer hold. What its `MaterialLibrary` holds is read again too. The terrain's textures, `MaterialMaps` and skinned models stay as they were loaded.
 
 ## An importer of the game's own
 
