@@ -17,10 +17,10 @@ are named), *left out* (with the reason).
 | 3 | Asset import | in work | `Docs/AssetImport.md` |
 | 4 | Materials | not started | |
 | 5 | Input, physics, audio | in work | `Docs/InputPhysicsAudio.md` |
-| 6 | Rendering leftovers | not started | |
+| 6 | Rendering leftovers | in work | `Docs/Rendering.md` |
 | 7 | Play in editor | not started | |
 | 8 | Parallel systems | in work | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
-| 9 | Game services | not started | |
+| 9 | Game services | in work | `Docs/GameServices.md` |
 | 10 | Export and developer side | not started | |
 | 11 | Shader graph | not started | |
 
