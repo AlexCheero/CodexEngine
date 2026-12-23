@@ -13,6 +13,14 @@ using System;
 
 namespace Microsoft.Xna.Framework.Input
 {
+	/// <summary>Whose signs a gamepad has on its buttons.</summary>
+	public enum GamePadStyleEXT
+	{
+		Xbox,
+		PlayStation,
+		Nintendo
+	}
+
 	public static class GamePad
 	{
 		#region Internal Constants
@@ -93,6 +101,11 @@ namespace Microsoft.Xna.Framework.Input
 		public static string GetGUIDEXT(PlayerIndex playerIndex)
 		{
 			return FNAPlatform.GetGamePadGUID((int) playerIndex);
+		}
+
+		public static GamePadStyleEXT GetStyleEXT(PlayerIndex playerIndex)
+		{
+			return FNAPlatform.GetGamePadStyle((int) playerIndex);
 		}
 
 		public static void SetLightBarEXT(PlayerIndex playerIndex, Color color)

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Where the runtime's data meets the machine: input frames read from the keyboard, mouse and gamepads, and the ECS side of
+       sound. A game's client references it; its simulation does not. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
+  </ItemGroup>
+</Project>

@@ -102,6 +102,7 @@ namespace Microsoft.Xna.Framework
 					if (!value)
 					{
 						Keyboard.keys = default(KeyboardState);
+						Keyboard.places = default(KeyboardState);
 					}
 					if (INTERNAL_isActive)
 					{
