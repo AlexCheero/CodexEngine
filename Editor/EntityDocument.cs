@@ -314,12 +314,14 @@ public abstract class EntityDocument
     public virtual bool Dirty => unsaved.Count > 0 || Revision != settled;
     /// <summary>The parts with changes that are not saved.</summary>
     public IReadOnlyCollection<string> Unsaved => unsaved;
+    /// <summary>Another number after each change of <see cref="Unsaved"/>.</summary>
+    public int UnsavedChanges { get; private set; }
 
     /// <summary>Takes down a part's text as it is now.</summary>
     protected void Now(string part, string text)
     {
         current[part] = text;
-        if (text == saved.GetValueOrDefault(part)) unsaved.Remove(part); else unsaved.Add(part);
+        if (text == saved.GetValueOrDefault(part) ? unsaved.Remove(part) : unsaved.Add(part)) UnsavedChanges++;
     }
 
     /// <summary>A part was read from its file. No step: there is nothing to undo.</summary>
@@ -330,14 +332,14 @@ public abstract class EntityDocument
     }
 
     /// <summary>A part as it is in its file is let go.</summary>
-    protected void Forget(string part) { current.Remove(part); saved.Remove(part); unsaved.Remove(part); }
+    protected void Forget(string part) { current.Remove(part); saved.Remove(part); if (unsaved.Remove(part)) UnsavedChanges++; }
 
     /// <summary>Takes down the parts' texts as they are in the files.</summary>
     protected void Saved(IEnumerable<KeyValuePair<string, string>> texts)
     {
         saved.Clear();
         foreach (var (part, text) in texts) saved[part] = text;
-        unsaved.Clear();
+        unsaved.Clear(); UnsavedChanges++;
         foreach (string part in current.Keys.Union(saved.Keys).ToArray()) Now(part, current.GetValueOrDefault(part));
     }
 
@@ -372,6 +374,7 @@ public abstract class EntityDocument
         if (from.Count == 0) return;
         var step = from[^1];
         Need(step.Texts.Keys);
+        step.Side?.Ready();
         var now = new Step(selection.ToArray(), step.Texts.Keys.ToDictionary(p => p, p => current.GetValueOrDefault(p), StringComparer.OrdinalIgnoreCase), step.Side);
         // (it may name a prefab deleted since: then nothing is undone)
         var texts = step.Texts.Count > 0 ? Restore(step.Texts) : step.Texts;

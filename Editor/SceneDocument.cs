@@ -129,7 +129,7 @@ public sealed partial class SceneDocument : EntityDocument
     /// <summary>Where a new terrain goes, in the scene's folder.</summary>
     const string TerrainFolder = "terrain";
 
-    /// <summary>The terrain of the first <see cref="TerrainRef"/>, all of it loaded; null without one.</summary>
+    /// <summary>The terrain of the first <see cref="TerrainRef"/>; null without one. In a scene loaded by its cells its tiles come and go with the view too.</summary>
     public TerrainDocument Terrain { get { LookAtTerrain(); return terrain.Document; } }
     /// <summary>Why the terrain named could not be read, or null.</summary>
     public string TerrainProblem { get { LookAtTerrain(); return terrain.Problem; } }
@@ -145,7 +145,7 @@ public sealed partial class SceneDocument : EntityDocument
             string key = folder.ToString();
             if (!terrains.TryGetValue(key, out terrain))
             {
-                try { terrain.Document = TerrainDocument.Open(project.Content, key, pendingTerrain); pendingTerrain = null; }
+                try { terrain.Document = TerrainDocument.Open(project.Content, key, pendingTerrain, streams: Streams); pendingTerrain = null; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { terrain.Problem = e.Message; }
                 terrains[key] = terrain;
             }
@@ -185,6 +185,8 @@ public sealed partial class SceneDocument : EntityDocument
             if (!World.Have<GroundSnap>(id) || IsFixed(id)) continue;
             var was = World.Get<WorldTransform>(id); var at = was;
             if (!Array.Exists(ground, g => at.Position.X >= g.X0 - reach && at.Position.X <= g.X1 + reach && at.Position.Z >= g.Z0 - reach && at.Position.Z <= g.Z1 + reach)) continue;
+            // (it may stand just over the border of a tile that is not loaded)
+            Terrain.Has(at.Position.X, at.Position.Z);
             if (!GroundSeat.TrySeat(now, in World.Get<GroundSnap>(id), ref at)) continue;
             if (MathF.Abs(at.Position.Y - was.Position.Y) < 1e-4f && MathF.Abs(System.Numerics.Quaternion.Dot(at.Rotation, was.Rotation)) > 1 - 1e-6f) continue;
             Place(id, in at);
@@ -294,7 +296,8 @@ public sealed partial class SceneDocument : EntityDocument
         if (!Dirty) return (true, $"{Key}: nothing to save");
         var ground = Terrain is { Dirty: true } changed ? changed : null;
         if (!force && source.ChangedOutside(Unsaved).Concat(ground?.ChangedOutside() ?? []).ToList() is { Count: > 0 } others)
-            return (false, $"{string.Join(", ", others)} of {Key} changed outside the editor: SAVE again to overwrite, or RELOAD");
+            return (false, $"{string.Join(", ", others)} of {Key} changed outside the editor: SAVE again to overwrite, or RELOAD"
+                + (ground is { HasHand: true } ? " (over ground that was generated anew SAVE keeps the ground that is shown, as edits by hand)" : ""));
         IReadOnlyList<string> written;
         int tiles = 0;
         // (the ground first: the scene names it)

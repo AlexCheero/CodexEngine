@@ -125,6 +125,13 @@ public sealed class EntityEditor
                     least = N.Vector3.Min(least, at); most = N.Vector3.Max(most, at + new N.Vector3(size, 0, size));
                 }
             }
+        // (tiles that are not loaded: where they are, as high as the others)
+        if (from == null && document is SceneDocument { Terrain: { Streams: true } streamed })
+            foreach (var (x, z) in streamed.AllTiles)
+            {
+                float size = streamed.Settings.TileSize, y = least.Y <= most.Y ? least.Y : 0;
+                least = N.Vector3.Min(least, new(x * size, y, z * size)); most = N.Vector3.Max(most, new((x + 1) * size, y, (z + 1) * size));
+            }
         if (from == null && document is SceneDocument { CellSize: > 0 } cells)
             // (those not loaded too, as far as it is known where they are)
             foreach (var (x, z) in cells.AllCells) { least = N.Vector3.Min(least, new(x * cells.CellSize, 0, z * cells.CellSize)); most = N.Vector3.Max(most, new((x + 1) * cells.CellSize, 0, (z + 1) * cells.CellSize)); }

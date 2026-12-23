@@ -9,14 +9,18 @@ public interface ISideStep
     long Size { get; }
     /// <summary>Puts back what it holds and takes up what was there: done twice, nothing has changed.</summary>
     void Swap();
+    /// <summary>Before anything of the step is put back: what <see cref="Swap"/> needs is loaded. Throws when it cannot be, and then nothing is undone.</summary>
+    void Ready() { }
 }
 
 /// <summary>A rectangle of a tile's samples or cells.</summary>
 public readonly record struct TileArea(int X, int Z, int Width, int Height);
 
 /// <summary>Takes down tiles before they are changed, to make of the difference a step of undo.</summary>
-public sealed class TerrainRecord(Terrain terrain)
+/// <param name="need">Loads the tiles with a sample in a rectangle of the world's (first and last x and z), where not all are loaded (<see cref="TerrainDocument.Need"/>); or null.</param>
+public sealed class TerrainRecord(Terrain terrain, Action<int, int, int, int> need = null)
 {
+    readonly List<TerrainPart> done = new();
     readonly Dictionary<(int X, int Z), TerrainTile> before = new();
 
     /// <summary>To be called before a tile is changed for the first time.</summary>
@@ -34,43 +38,54 @@ public sealed class TerrainRecord(Terrain terrain)
     public void Keep(int x0, int z0, int x1, int z1)
     {
         int cells = terrain.Settings.TileSamples - 1;
+        need?.Invoke(x0, z0, x1, z1);
         foreach (var tile in terrain.Tiles)
             if (tile.X * cells <= x1 && (tile.X + 1) * cells >= x0 && tile.Z * cells <= z1 && (tile.Z + 1) * cells >= z0) Keep(tile);
     }
 
     public void KeepAll() { foreach (var tile in terrain.Tiles) Keep(tile); }
 
+    /// <summary>Nothing more is done to a tile: only what changed in it is held on to. For what goes over a whole terrain.</summary>
+    public void Close(int x, int z)
+    {
+        if (!before.Remove((x, z), out var was)) return;
+        var part = Part(was);
+        if (part.Size > 0) done.Add(part);
+    }
+
     /// <summary>The step that undoes what was done since, or null when nothing was.</summary>
     public TerrainStep End()
     {
-        var parts = new List<TerrainPart>();
+        var parts = new List<TerrainPart>(done);
+        foreach (var was in before.Values) if (Part(was) is { Size: > 0 } part) parts.Add(part);
+        before.Clear(); done.Clear();
+        return parts.Count == 0 ? null : new TerrainStep(terrain, parts, need);
+    }
+
+    TerrainPart Part(TerrainTile was)
+    {
         int n = terrain.Settings.TileSamples;
-        foreach (var was in before.Values)
+        var now = terrain.Tile(was.X, was.Z);
+        var part = new TerrainPart { X = was.X, Z = was.Z };
+        if (Difference<ushort>(was.Heights, now.Heights, n, 1) is { } heights) { part.HeightArea = heights; part.Heights = Cut<ushort>(was.Heights, n, 1, heights); }
+        if (!was.Materials.AsSpan().SequenceEqual(now.Materials) || was.Weights == null != (now.Weights == null))
         {
-            var now = terrain.Tile(was.X, was.Z);
-            var part = new TerrainPart { X = was.X, Z = was.Z };
-            if (Difference<ushort>(was.Heights, now.Heights, n, 1) is { } heights) { part.HeightArea = heights; part.Heights = Cut<ushort>(was.Heights, n, 1, heights); }
-            if (!was.Materials.AsSpan().SequenceEqual(now.Materials) || was.Weights == null != (now.Weights == null))
-            {
-                part.Materials = was.Materials; part.WeightArea = new(0, 0, n, n); part.Weights = was.Weights;
-            }
-            else if (was.Weights != null && Difference<byte>(was.Weights, now.Weights, n, 4) is { } weights) { part.WeightArea = weights; part.Weights = Cut<byte>(was.Weights, n, 4, weights); }
-            for (int i = 0; i < was.Layers.Length; i++)
-            {
-                if (now.Layers[i] == null) continue;
-                int side = terrain.Settings.LayerSide(i);
-                var old = was.Layers[i] ?? new byte[side * side];
-                if (Difference<byte>(old, now.Layers[i], side, 1) is { } cells) part.Layers.Add((i, cells, Cut<byte>(old, side, 1, cells)));
-            }
-            for (int i = 0; i < Math.Max(was.Detail?.Length ?? 0, now.Detail?.Length ?? 0); i++)
-            {
-                short[] old = was.Detail?[i], its = now.Detail?[i];
-                if (old == null != (its == null) || !old.AsSpan().SequenceEqual(its)) part.Blocks.Add((i, old));
-            }
-            if (part.Size > 0) parts.Add(part);
+            part.Materials = was.Materials; part.WeightArea = new(0, 0, n, n); part.Weights = was.Weights;
         }
-        before.Clear();
-        return parts.Count == 0 ? null : new TerrainStep(terrain, parts);
+        else if (was.Weights != null && Difference<byte>(was.Weights, now.Weights, n, 4) is { } weights) { part.WeightArea = weights; part.Weights = Cut<byte>(was.Weights, n, 4, weights); }
+        for (int i = 0; i < was.Layers.Length; i++)
+        {
+            if (now.Layers[i] == null) continue;
+            int side = terrain.Settings.LayerSide(i);
+            var old = was.Layers[i] ?? new byte[side * side];
+            if (Difference<byte>(old, now.Layers[i], side, 1) is { } cells) part.Layers.Add((i, cells, Cut<byte>(old, side, 1, cells)));
+        }
+        for (int i = 0; i < Math.Max(was.Detail?.Length ?? 0, now.Detail?.Length ?? 0); i++)
+        {
+            short[] old = was.Detail?[i], its = now.Detail?[i];
+            if (old == null != (its == null) || !old.AsSpan().SequenceEqual(its)) part.Blocks.Add((i, old));
+        }
+        return part;
     }
 
     static TileArea? Difference<T>(ReadOnlySpan<T> was, ReadOnlySpan<T> now, int side, int each) where T : unmanaged, IEquatable<T>
@@ -116,9 +131,10 @@ sealed class TerrainPart
 public sealed class TerrainStep : ISideStep
 {
     readonly Terrain terrain;
+    readonly Action<int, int, int, int> need;
     List<TerrainPart> parts;
 
-    internal TerrainStep(Terrain terrain, List<TerrainPart> parts) { this.terrain = terrain; this.parts = parts; }
+    internal TerrainStep(Terrain terrain, List<TerrainPart> parts, Action<int, int, int, int> need) { this.terrain = terrain; this.parts = parts; this.need = need; }
 
     public long Size => parts.Sum(p => p.Size);
 
@@ -148,8 +164,25 @@ public sealed class TerrainStep : ISideStep
         }
     }
 
+    public void Ready()
+    {
+        int cells = terrain.Settings.TileSamples - 1;
+        foreach (var part in parts)
+        {
+            // (the tile itself, and those that share the heights on its edges)
+            need?.Invoke(part.X * cells + 1, part.Z * cells + 1, part.X * cells + 1, part.Z * cells + 1);
+            if (part.Heights != null)
+            {
+                int x = part.X * cells + part.HeightArea.X, z = part.Z * cells + part.HeightArea.Z;
+                need?.Invoke(x, z, x + part.HeightArea.Width - 1, z + part.HeightArea.Height - 1);
+            }
+            if (terrain.Tile(part.X, part.Z) == null) throw new InvalidOperationException($"nothing done: the terrain has no tile {part.X}_{part.Z} any more");
+        }
+    }
+
     public void Swap()
     {
+        Ready();
         // (all read before one is written: two tiles share the samples between them)
         var now = parts.ConvertAll(Now);
         foreach (var part in parts) Write(part);

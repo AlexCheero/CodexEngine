@@ -96,9 +96,9 @@ public sealed class TerrainTools
             if (brush.Kind == BrushKind.Ramp)
             {
                 if (rampFrom is not { } begun) rampFrom = at;
-                else { stroke = new TerrainStroke(terrain, Ready(), symmetry, begun); stroke.Press(at, 0); rampFrom = null; End(); }
+                else { stroke = new TerrainStroke(terrain, Ready(), symmetry, begun, document.Terrain.Need); stroke.Press(at, 0); rampFrom = null; End(); }
             }
-            else stroke = new TerrainStroke(terrain, Ready(), symmetry, at);
+            else stroke = new TerrainStroke(terrain, Ready(), symmetry, at, document.Terrain.Need);
         }
         if (stroke != null && hit) stroke.Press(at, Math.Min(dt, .1f));
         if (stroke != null && !input.LeftDown) End();
@@ -246,10 +246,12 @@ public sealed class TerrainTools
         if (terrain.Settings.Layers.Any(l => l.Shape == TerrainLayerSettings.Diagonals && !l.Derived)
             && ui.Button("FIT DIAGONALS", help: "Cuts every cell of the terrain along the diagonal that follows its ridges and valleys best"))
         {
-            var record = new TerrainRecord(terrain.Terrain);
-            record.KeepAll();
-            int changed = GroundDetail.FitDiagonals(terrain.Terrain), seated = document.Stroke(record.End());
-            say($"{changed} cells cut the other way" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
+            Try(() =>
+            {
+                var (changed, step) = terrain.FitDiagonals();
+                int seated = document.Stroke(step);
+                say($"{changed} cells cut the other way" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
+            });
         }
         foreach (var declared in terrain.Settings.Layers)
         {
@@ -281,10 +283,13 @@ public sealed class TerrainTools
         return colours;
     }
 
+    (Terrain, int) extentOf;
+    (int, int, int, int)? extent;
+
     void Picture(TerrainDocument terrain)
     {
-        var extent = TerrainImage.Extent(terrain.Terrain);
         if (!ui.Section("PICTURE", help: "The heights as a 16-bit grey PNG")) return;
+        if (extentOf != (terrain.Terrain, terrain.AllTiles.Count)) (extentOf, extent) = ((terrain.Terrain, terrain.AllTiles.Count), TerrainImage.Extent(terrain.Settings, terrain.AllTiles));
         if (extent is var (_, _, width, height)) ui.Label($"the whole: {width} x {height} samples");
         ui.Text("terrain file", ref picture, "file.png, from the project's folder");
         ui.Columns(3);
@@ -300,7 +305,7 @@ public sealed class TerrainTools
             if (export)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-                File.WriteAllBytes(path, TerrainImage.Export(terrain.Terrain).Encode());
+                File.WriteAllBytes(path, terrain.Export().Encode());
                 say("wrote " + path, false);
                 return;
             }
@@ -312,10 +317,7 @@ public sealed class TerrainTools
                 Use(BrushKind.Stamp);
                 return;
             }
-            var record = new TerrainRecord(terrain.Terrain);
-            record.KeepAll();
-            TerrainImage.Import(terrain.Terrain, image);
-            int seated = document.Stroke(record.End());
+            int seated = document.Stroke(terrain.Import(image));
             say($"heights of {Path.GetFileName(path)}" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
         });
     }

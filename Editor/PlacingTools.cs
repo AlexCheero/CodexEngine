@@ -95,6 +95,7 @@ public sealed class PlacingTools
     N.Vector3 Snapped(N.Vector3 at)
     {
         var to = new N.Vector3(MathF.Round(at.X / step) * step, at.Y, MathF.Round(at.Z / step) * step);
+        if (document.Terrain is { } its && its.Terrain.Covers(at.X, at.Z)) its.Has(to.X, to.Z);
         if (document.Terrain?.Terrain is { } ground && ground.TryHeight(at.X, at.Z, out float here) && MathF.Abs(here - at.Y) < .05f && ground.TryHeight(to.X, to.Z, out float there)) to.Y = there;
         return to;
     }

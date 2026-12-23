@@ -5,10 +5,11 @@ using CodexEngine.Runtime.Terrains;
 namespace CodexEngine.Editor;
 
 /// <summary>
-/// An open scene's terrain, all its tiles loaded: what of it is not saved, and its files. Strokes change <see cref="Terrain"/>; their
+/// An open scene's terrain: what of it is not saved, and its files. All its tiles are loaded, or, in a scene that is loaded by its cells, those
+/// near the view (TerrainLoading.cs). Strokes change <see cref="Terrain"/>; their
 /// undo is the scene's (<see cref="SceneDocument.Changed(ISideStep)"/>).
 /// </summary>
-public sealed class TerrainDocument
+public sealed partial class TerrainDocument
 {
     /// <summary>The tiles' grids as they are in the files, by their hash.</summary>
     readonly Dictionary<(int X, int Z), byte[]> saved = new();
@@ -31,14 +32,23 @@ public sealed class TerrainDocument
     bool OnDisk => File.Exists(Path.Combine(Folder, TerrainFiles.SettingsFile));
 
     /// <param name="pending">A folder with tiles left unsaved the last time (<see cref="KeepPending"/>), or null.</param>
-    public static TerrainDocument Open(string content, string key, string pending = null)
+    /// <param name="streams">Only the tiles near the view are loaded (<see cref="Stream"/>), and those that something is done to.</param>
+    public static TerrainDocument Open(string content, string key, string pending = null, bool streams = false)
     {
-        var d = new TerrainDocument(key, Path.Combine(content, key.Replace('/', Path.DirectorySeparatorChar)));
+        var d = new TerrainDocument(key, Path.Combine(content, key.Replace('/', Path.DirectorySeparatorChar))) { streams = streams };
         if (pending != null && !File.Exists(Path.Combine(pending, TerrainFiles.SettingsFile))) pending = null;
         if (pending == null || d.OnDisk) d.Read();
-        if (pending != null) d.Terrain = Load(new TerrainFiles(pending), d.Terrain);
+        if (pending == null) return d;
+        var left = new TerrainFiles(pending);
+        // (as they are in the files first: what is not saved is what differs from that)
+        if (d.Terrain != null && Fits(left.Settings, d.Settings)) foreach (var (x, z) in left.Tiles) d.NeedTile(x, z);
+        d.Terrain = Load(left, d.Terrain);
         return d;
     }
+
+    /// <summary>Tiles of the one can stand beside tiles of the other.</summary>
+    static bool Fits(TerrainSettings a, TerrainSettings b) => a.TileSamples == b.TileSamples && a.Spacing == b.Spacing && a.Detail == b.Detail && a.Step == b.Step && a.Base == b.Base
+        && a.Layers.Select(l => (l.Name, l.Cell)).SequenceEqual(b.Layers.Select(l => (l.Name, l.Cell)));
 
     /// <summary>A flat one at height 0 with its middle at the origin, not in any file yet: <paramref name="across"/> tiles along a side, an even number.</summary>
     public static TerrainDocument New(string content, string key, TerrainSettings settings, int across)
@@ -61,9 +71,8 @@ public sealed class TerrainDocument
     {
         var terrain = new Terrain(files.Settings);
         // (of one size and with the same layers, or they cannot be put together)
-        bool fits = under != null && under.Settings.TileSamples == files.Settings.TileSamples && under.Settings.Spacing == files.Settings.Spacing
-            && under.Settings.Detail == files.Settings.Detail && under.Settings.Layers.Select(l => (l.Name, l.Cell)).SequenceEqual(files.Settings.Layers.Select(l => (l.Name, l.Cell)));
-        if (fits) foreach (var tile in under.Tiles) if (!files.Tiles.Contains((tile.X, tile.Z))) terrain.Add(tile);
+        bool fits = under != null && Fits(under.Settings, files.Settings);
+        if (fits) foreach (var tile in under.Tiles) if (!files.Has(tile.X, tile.Z)) terrain.Add(tile);
         foreach (var (x, z) in files.Tiles)
         {
             var tile = files.Load(x, z);
@@ -76,12 +85,14 @@ public sealed class TerrainDocument
 
     void Read()
     {
-        Terrain = Load(new TerrainFiles(Folder));
-        Saved();
-    }
-
-    void Saved()
-    {
+        // (streamed: those that were loaded, read again)
+        var from = new TerrainFiles(Folder);
+        var terrain = new Terrain(from.Settings);
+        if (!streams) foreach (var (x, z) in from.Tiles) terrain.Add(from.Load(x, z));
+        else if (Terrain != null) foreach (var was in Terrain.Tiles) if (from.Has(was.X, was.Z)) terrain.Add(from.Load(was.X, was.Z));
+        StopStreaming();
+        Use(from);
+        Terrain = terrain;
         savedSettings = Settings.ToJson();
         saved.Clear(); compared.Clear();
         foreach (var tile in Terrain.Tiles) saved[(tile.X, tile.Z)] = Hash(tile);
@@ -97,16 +108,27 @@ public sealed class TerrainDocument
             var now = (Terrain, Terrain.Changes, Settings.Materials, Settings.Levels);
             if (known == now) return dirty;
             if (known.Item1 != Terrain) compared.Clear();
+            if (known.Item1 != Terrain || known.Item3 != now.Materials || known.Item4 != now.Levels) otherSettings = Settings.ToJson() != savedSettings;
             known = now;
-            return dirty = Settings.ToJson() != savedSettings || Terrain.Tiles.Any(Differs);
+            dirty = otherSettings;
+            foreach (var tile in Terrain.Tiles) { if (dirty) break; dirty = Differs(tile); }
+            return dirty;
         }
+    }
+    bool otherSettings;
+
+    /// <summary>The number of a tile's last change.</summary>
+    int ChangeOf(TerrainTile tile)
+    {
+        int change = Math.Max(Terrain.Revision(tile.X, tile.Z), Terrain.MaterialRevision(tile.X, tile.Z));
+        foreach (var layer in Settings.Layers) change = Math.Max(change, Terrain.Layer(layer.Name).Revision(tile.X, tile.Z));
+        return change;
     }
 
     bool Differs(TerrainTile tile)
     {
         var at = (tile.X, tile.Z);
-        int change = Math.Max(Terrain.Revision(tile.X, tile.Z), Terrain.MaterialRevision(tile.X, tile.Z));
-        foreach (var layer in Settings.Layers) change = Math.Max(change, Terrain.Layer(layer.Name).Revision(tile.X, tile.Z));
+        int change = ChangeOf(tile);
         if (compared.TryGetValue(at, out var was) && was.Change == change) return was.Differs;
         bool differs = !saved.TryGetValue(at, out var hash) || !hash.AsSpan().SequenceEqual(Hash(tile));
         compared[at] = (change, differs);
@@ -134,10 +156,18 @@ public sealed class TerrainDocument
     }
 
     // ---------------------------------------------------------------- the files
-    /// <summary>The folder's files, but for the layers a bake writes.</summary>
-    Dictionary<string, (DateTime, long)> Stamps() => !Directory.Exists(Folder) ? new() : new DirectoryInfo(Folder).GetFiles()
-        .Where(f => !f.Name.EndsWith(".tmp") && !Settings.Layers.Any(l => l.Derived && f.Name.StartsWith(l.Name + "_", StringComparison.OrdinalIgnoreCase)))
-        .ToDictionary(f => f.Name, f => (f.LastWriteTimeUtc, f.Length));
+    /// <summary>The folder's files and those of the hand layer, but for the layers a bake writes.</summary>
+    Dictionary<string, (DateTime, long)> Stamps()
+    {
+        var found = new Dictionary<string, (DateTime, long)>();
+        if (Directory.Exists(Folder))
+            foreach (var f in new DirectoryInfo(Folder).GetFiles())
+                if (!f.Name.EndsWith(".tmp") && !Settings.Layers.Any(l => l.Derived && f.Name.StartsWith(l.Name + "_", StringComparison.OrdinalIgnoreCase))) found[f.Name] = (f.LastWriteTimeUtc, f.Length);
+        if (Directory.Exists(Path.Combine(Folder, TerrainFiles.HandFolder)))
+            foreach (var f in new DirectoryInfo(Path.Combine(Folder, TerrainFiles.HandFolder)).GetFiles())
+                if (!f.Name.EndsWith(".tmp")) found[TerrainFiles.HandFolder + "/" + f.Name] = (f.LastWriteTimeUtc, f.Length);
+        return found;
+    }
 
     /// <summary>The files something else changed, added or deleted since.</summary>
     public List<string> ChangedOutside()
@@ -146,13 +176,24 @@ public sealed class TerrainDocument
         return now.Keys.Union(stamps.Keys).Where(f => now.TryGetValue(f, out var a) != stamps.TryGetValue(f, out var b) || a != b).Order(StringComparer.Ordinal).ToList();
     }
 
-    /// <summary>Writes the settings and the tiles that changed; returns how many tiles.</summary>
+    /// <summary>Writes the settings and the tiles that changed; returns how many tiles. With a hand layer what changed goes there.</summary>
     public int Save()
     {
         bool first = !OnDisk, settings = Settings.ToJson() != savedSettings;
-        var files = Write(Folder, first || settings, t => first || Differs(t));
-        Saved();
-        return files;
+        var written = new List<TerrainTile>();
+        // (nothing is read meanwhile)
+        disk.EnterWriteLock();
+        try
+        {
+            try { Write(Folder, first || settings, t => { if (!first && !Differs(t)) return false; written.Add(t); return true; }); }
+            finally { Refresh(); }
+        }
+        finally { disk.ExitWriteLock(); }
+        savedSettings = Settings.ToJson();
+        foreach (var tile in written) { saved[(tile.X, tile.Z)] = Hash(tile); compared.Remove((tile.X, tile.Z)); }
+        stamps = Stamps();
+        known = default;
+        return written.Count;
     }
 
     int Write(string folder, bool settings, Func<TerrainTile, bool> which)
@@ -174,6 +215,7 @@ public sealed class TerrainDocument
     {
         if (!OnDisk) return null;
         var was = Terrain;
+        problems.Clear();
         Read();
         return new Other(this, was);
     }
@@ -183,11 +225,13 @@ public sealed class TerrainDocument
     {
         if (!OnDisk || !Settings.Layers.Any(l => l.Derived)) return 0;
         var files = new TerrainFiles(Folder);
+        // (what was read before and waits is of the old ones)
+        version++;
         var changed = new HashSet<(int, int)>();
         foreach (var layer in Settings.Layers)
         {
             if (!layer.Derived || files.Settings.LayerIndex(layer.Name) is not (>= 0 and var i) || files.Settings.Layers[i].Cell != layer.Cell || files.Settings.TileSize != Settings.TileSize) continue;
-            foreach (var (x, z) in files.Tiles) if (Terrain.Layer(layer.Name).Replace(x, z, files.LoadLayer(layer.Name, x, z))) changed.Add((x, z));
+            foreach (var (x, z) in files.Tiles) if (Terrain.Tile(x, z) != null && Terrain.Layer(layer.Name).Replace(x, z, files.LoadLayer(layer.Name, x, z))) changed.Add((x, z));
         }
         return changed.Count;
     }
@@ -196,7 +240,7 @@ public sealed class TerrainDocument
     sealed class Other(TerrainDocument document, Terrain other) : ISideStep
     {
         public long Size => other.Tiles.Sum(t => t.Heights.Length * 2L + (t.Weights?.Length ?? 0) + t.Layers.Sum(l => (long)(l?.Length ?? 0)) + (t.Detail?.Sum(d => (d?.Length ?? 0) * 2L) ?? 0));
-        public void Swap() => (document.Terrain, other) = (other, document.Terrain);
+        public void Swap() { document.StopStreaming(); (document.Terrain, other) = (other, document.Terrain); }
     }
 
     /// <summary>Writes the tiles that are not saved into a folder, for the next start.</summary>

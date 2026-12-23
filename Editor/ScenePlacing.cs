@@ -206,14 +206,18 @@ public sealed partial class SceneDocument
         var stands = new List<N.Vector3>();
         var ground = snap ? Terrain?.Terrain : null;
         // (how far above the ground it was set down: on the roof of a house, say)
-        float above = ground != null && ground.TryHeight(at.Position.X, at.Position.Z, out float height) ? at.Position.Y - height : 0;
+        float height = 0;
+        // (ground that was not loaded was only seen from afar: it is set down on the ground itself)
+        bool near = ground?.Covers(at.Position.X, at.Position.Z) == true;
+        for (int k = 0; k < Symmetry.Count && ground != null; k++) { var its = Symmetry.Image(k, in at); Terrain.NeedAt(its.Position.X, its.Position.Z); }
+        float above = near && ground.TryHeight(at.Position.X, at.Position.Z, out height) ? at.Position.Y - height : 0;
         for (int k = 0; k < Symmetry.Count; k++)
         {
             var place = Symmetry.Image(k, in at);
             // (in the middle of the symmetry several are one)
             if (stands.Exists(s => N.Vector3.Distance(s, place.Position) < Off)) continue;
             stands.Add(place.Position);
-            if (k > 0 && ground != null && ground.TryHeight(place.Position.X, place.Position.Z, out height)) place.Position.Y = height + above;
+            if ((k > 0 || !near) && ground != null && ground.TryHeight(place.Position.X, place.Position.Z, out height)) place.Position.Y = height + above;
             var node = NewNode(1, prefab == null ? "New" : prefab[(prefab.LastIndexOf('/') + 1)..]);
             node.Prefab = prefab;
             node.Components[nameof(LocalTransform)] = ComponentJson.Write(Transforms.Relative(World, parent, in place)).AsObject();

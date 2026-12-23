@@ -60,9 +60,11 @@ public sealed partial class SceneDocument
     public IReadOnlyList<(int X, int Z)> AllCells => source.Cells;
     public bool IsLoaded(int x, int z) => source.IsLoaded(x, z);
     public bool IsUnsaved(int x, int z) => Unsaved.Contains(SceneSource.FileOfCell(x, z));
+    /// <summary>How many cells could not be read.</summary>
+    public int Problems => problems.Count;
     public string ProblemOf(int x, int z) => problems.GetValueOrDefault((x, z));
     /// <summary>Cells near the view are still being read.</summary>
-    public bool Loading => Streams && (streamer == null || streamer.Stats is { Queued: > 0 } or { Loading: > 0 } or { Loaded: > 0 });
+    public bool Loading => Terrain is { Loading: true } || Streams && (streamer == null || streamer.Stats is { Queued: > 0 } or { Loading: > 0 } or { Loaded: > 0 });
 
     /// <summary>How far from the view cells are loaded, in metres.</summary>
     public float Reach { get => looks.Reach; set { if (value == looks.Reach) return; looks.Reach = value; KeepLooks(); } }
@@ -119,12 +121,13 @@ public sealed partial class SceneDocument
     /// </summary>
     public void Stream(N.Vector3 eye, N.Vector3 target)
     {
-        if (!Streams) { StopStreaming(); return; }
         if (Revision != settled) return;
+        Terrain?.Stream(eye, target, looks.Reach);
+        if (!Streams) { StopCells(); return; }
         float unload = looks.Reach * 1.15f + CellSize * .25f;
         if (streamer == null || streamer.Settings.Levels[0] is var ring && (ring.CellSize != CellSize || ring.LoadRadius != looks.Reach))
         {
-            StopStreaming();
+            StopCells();
             streamer = new(new Cells(this), new StreamingSettings { Levels = [new(CellSize, looks.Reach, unload)], Lookahead = 0 });
         }
         foci[0] = new(eye, default); foci[1] = new(target, default);
@@ -168,7 +171,13 @@ public sealed partial class SceneDocument
     }
 
     /// <summary>The scene is no longer shown: what is loaded stays.</summary>
-    public void StopStreaming() { streamer?.Dispose(); streamer = null; }
+    public void StopStreaming()
+    {
+        StopCells();
+        foreach (var (ground, _) in terrains.Values) ground?.StopStreaming();
+    }
+
+    void StopCells() { streamer?.Dispose(); streamer = null; }
 
     // ---------------------------------------------------------------- the layers
     /// <summary>The one right under the root that an entity is or hangs below; 0 for the root.</summary>
