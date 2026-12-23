@@ -28,6 +28,9 @@ Soccer, Griefborn, CyberFPS) for their versions of the same things.
 | Relief from colour images | MassFrontier `TerrainRelief` | `Rendering/ReliefTexture.cs` | |
 | System cursor pictures | MassFrontier `HardwareCursor` | `Framework/Platform` | Hotspot table stays |
 | All sound held | MassFrontier `AudioHold` | `Audio/AudioOutput.cs` (`AudioOutput.Paused`) | |
+| Streaming: an update that waits for all cells, changes in key order, storage used again | GTA-Like `CityWorld`, `CellStreamSystem` | `WorldStreamer.UpdateUntilReady`, `AllReady`, `Distance`; `Runtime/Streaming/CellChanges.cs`, `CellStorage.cs` ([Streaming-and-flowfields.md](Streaming-and-flowfields.md)) | The cell's load stays: doors, party walls, building sites, navigation cuts, ramps, summary links |
+| Ground carried by cells: triangles, skirts, collision under the neighbours | GTA-Like `CityView`, `CityWorld.Load` | `Runtime/Streaming/CellGround.cs`, `Rendering/CellGroundView.cs` | Radii, skirt depths and the collision's slope are the game's; so is the effect |
+| Coarse cells drawn only where no finer one is in | GTA-Like `CityView`, `CityRenderer` | `Rendering/CellBounds.cs` | What a coarse cell holds and the margins of its box stay |
 | Window hidden for a run nobody watches | GTA-Like `FrameGate.Hide` | `Framework/Platform/WindowVisibility.cs` | |
 
 Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the audio mixer are packages of their own
@@ -43,7 +46,7 @@ Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the
 | MassFrontier `StoneShards`, `CalmedPulse`, `FxGpuParticles` | Posed by its clips; a rule; particle behaviour of the original that the engine's does not have (its `Docs/EngineGaps.md` lists what) |
 | MassFrontier `GameMath`, `SpatialIndex`, `CatalogBits` | Integer rules of a lockstep simulation held to reference values; the index reads pool pages in its own units |
 | MassFrontier model streaming | Its model, motion and atlas formats. The budget and texture upload it stands on moved |
-| GTA-Like city, interiors, traffic, police, stories, vehicle damage, casings, parachute, route fields | Content and rules |
+| GTA-Like city (its cells' load, over the engine's streaming parts), interiors, traffic, police, stories, vehicle damage, casings, parachute, route fields | Content and rules |
 | Material libraries of both | Each game's files, keys and tables; the maps themselves are the engine's `MaterialMaps` |
 | Registries, sessions, pipelines | Each a game's list over the engine's classes |
 | `FrameGate`, `MassFrontierGame.Perf` | The parts named are the game's frame |
