@@ -121,6 +121,25 @@ public sealed class FrameContext : IDisposable
     public readonly CodexEngine.Waters.WaterField Waters = new();
 
     /// <summary>
+    /// Particles in the frame's light; null: none. The game plays its effects (<see cref="ParticleSystem.Play"/>), the frame moves and draws them.
+    /// Made by <see cref="StockFrame.Extend"/>, or by the game with its own library.
+    /// </summary>
+    public ParticleSystem Particles;
+    /// <summary>How they are drawn: the stock light, or a game's techniques over ParticleCard.inc.slang, which then belong to the game.</summary>
+    public ParticleMaterial ParticleSurface { get => particleSurface ??= StockParticles(); set => particleSurface = value; }
+    ParticleMaterial particleSurface;
+    Effect stockParticles;
+    /// <summary>The view <see cref="ScreenSpaceAmbientOcclusion.Surfaces"/> was drawn from by the last frame, for particles that meet what it shows; the texture is null before there is one.</summary>
+    internal (Texture2D Surfaces, Matrix View, Matrix Projection, Vector3 Eye) Last;
+
+    ParticleMaterial StockParticles()
+    {
+        stockParticles = new Effect(Gpu, File.ReadAllBytes(Effect("ParticlesLit")));
+        string table = Gpu.SupportsTextureTable() ? "Pages" : "";
+        return new ParticleMaterial(stockParticles, "Surface" + table, "Glow" + table, "SurfaceTrail" + table, "GlowTrail" + table) { KeepsAlpha = true };
+    }
+
+    /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
     /// below 1) and, a second time, those of <see cref="Opaque"/> that have glass in them. Filled in LateUpdate and cleared
     /// there by the one that fills them (<see cref="MeshGatherSystem"/>), never by a pass: a Draw without a LateUpdate
@@ -311,6 +330,7 @@ public sealed class FrameContext : IDisposable
         Motion?.Dispose(); Motion = null;
         Decals?.Library.Dispose(); Decals?.Dispose(); Decals = null; stockDecals?.Dispose(); stockDecals = null; decalSurface = null;
         Water?.Dispose(); Water = null;
+        Particles?.Dispose(); Particles = null; stockParticles?.Dispose(); stockParticles = null; particleSurface = null; Last = default;
         Terrain?.Dispose(); Library?.Dispose(); Meshes?.Dispose(); Sky?.Dispose(); Post?.Dispose(); Temporal?.Dispose(); Occlusion?.Dispose();
         LocalShadows?.Dispose(); Lights?.Dispose(); SunShadows?.Dispose(); Scene?.Dispose(); picture?.Dispose(); copier?.Dispose();
         Terrain = null; Library = null; Meshes = null; Sky = null; Post = null; Temporal = null; Occlusion = null;

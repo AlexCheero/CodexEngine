@@ -35,7 +35,7 @@ struct WaterVertex
     float4 clip : SV_Position;
     float3 place : TEXCOORD0;    // from the eye
     float4 lean : TEXCOORD1;     // the swell's slope, 1 on level water, its height
-    float4 more : TEXCOORD2;     // where it stood before it was moved (x, z), the mean square of what the mesh is too coarse for, 0
+    float4 more : TEXCOORD2;     // where it stood before it was moved (x, z), the mean square of what the mesh is too coarse for, eye depth
 };
 
 WaterVertex WaterVS(float2 ring : POSITION0)   // the angle, and the distance from under the eye
@@ -48,7 +48,7 @@ WaterVertex WaterVS(float2 ring : POSITION0)   // the angle, and the distance fr
     o.place = float3(at.x,WaterPlace.x,at.y)+w.moved;
     o.clip = mul(float4(o.place,1),WaterClip);
     o.lean = float4(w.lean,w.up,w.moved.y);
-    o.more = float4(at,w.spread,0);
+    o.more = float4(at,w.spread,o.clip.w);
     return o;
 }
 
@@ -101,7 +101,7 @@ WaterPixel WaterPS(WaterVertex v, bool front : SV_IsFrontFace)
     }
 
     float2 uv = v.clip.xy*RayScreen.xy;
-    float depth = v.clip.w, far = length(p);
+    float depth = v.more.w, far = length(p);
     float3 view = -p/max(far,1e-4);
     float bed = BehindDepths.Load(int3((int2)v.clip.xy,0)).a;
     // How deep the ground is under this place, as well as the picture tells it: straight down from the surface to what is seen through it.

@@ -21,6 +21,8 @@ public struct SceneOpen { }
 public struct OpaqueDrawn { }
 /// <summary>The surface target can be read (<see cref="ScreenSpaceAmbientOcclusion.Surfaces"/>) and the scene alone is bound.</summary>
 public struct SurfaceDepthReady { }
+/// <summary>The frame's particles are made, moved and in order: their cards can be drawn.</summary>
+public struct ParticlesMoved { }
 /// <summary>The water is in the scene and in <see cref="ScreenSpaceAmbientOcclusion.Surfaces"/>.</summary>
 public struct WaterDrawn { }
 /// <summary>All of the scene is drawn.</summary>

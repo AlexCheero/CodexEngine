@@ -14,7 +14,9 @@ public enum FrameExtras
     Decals = 2,
     /// <summary><see cref="WaterPass"/> and <see cref="UnderwaterPass"/>.</summary>
     Water = 4,
-    All = Motion | Decals | Water
+    /// <summary><see cref="ParticleStepPass"/> and <see cref="ParticlePass"/>.</summary>
+    Particles = 8,
+    All = Motion | Decals | Water | Particles
 }
 
 /// <summary>
@@ -43,12 +45,14 @@ public static class StockFrame
         var frame = asset.Group(ESystemCategory.Draw, "Frame");
         frame.Add<FrameBeginPass>();
         if (Has(FrameExtras.Motion)) frame.Add<MotionPass>();
+        if (Has(FrameExtras.Particles)) frame.Add<ParticleStepPass>();
         frame.Add<LightClusterPass>();
         frame.Group("Shadows").Add<SunShadowPass>().Add<LocalShadowPass>();
         var scene = frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>();
         if (Has(FrameExtras.Decals)) scene.Add<DecalPass>();
         if (Has(FrameExtras.Water)) scene.Add<WaterPass>();
         scene.Add<TransparentPass>();
+        if (Has(FrameExtras.Particles)) scene.Add<ParticlePass>();
         if (Has(FrameExtras.Water)) scene.Add<UnderwaterPass>();
         frame.Group("Finish").Add<TemporalResolvePass>().Add<PostPass>();
         return asset;
@@ -59,13 +63,14 @@ public static class StockFrame
     /// Makes the parts of the context the passes of <paramref name="extras"/> draw with; one that is there already is kept. The
     /// context disposes them.
     /// </summary>
-    /// <param name="content">The game's content folder: decal looks are read from its Decals folder.</param>
+    /// <param name="content">The game's content folder: decal looks are read from its Decals folder, effects from its Particles folder.</param>
     /// <param name="cache">Where compressed colour maps are kept between runs, or null.</param>
     public static void Extend(FrameContext frame, FrameExtras extras, string content = null, string cache = null)
     {
         string Folder(string name) => content == null ? null : Path.Combine(content, name);
         if ((extras & FrameExtras.Decals) != 0) frame.Decals ??= new DecalRenderer(frame.Gpu, new DecalLibrary(frame.Gpu, Folder("Decals"), cache));
         if ((extras & FrameExtras.Water) != 0) frame.Water ??= new WaterRenderer(frame.Gpu, frame.Effect("Water"));
+        if ((extras & FrameExtras.Particles) != 0) frame.Particles ??= new ParticleSystem(frame.Gpu, new ParticleLibrary(Folder("Particles")), cache: cache);
         if ((extras & FrameExtras.Motion) != 0) frame.Motion ??= new ObjectMotion(frame.Gpu);
     }
 

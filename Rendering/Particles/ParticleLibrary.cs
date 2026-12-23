@@ -10,13 +10,16 @@ namespace CodexEngine.Rendering;
 public sealed class ParticleLibrary
 {
     /// <summary>Float4s an emitter takes in the table.</summary>
-    internal const int Rows = 35;
+    internal const int Rows = 38;
+    /// <summary>The most textures the effects of a library may name (ParticlePages in ParticleCard.inc.slang).</summary>
+    internal const int MostTextures = 63;
     const int SizeSamples = 16, ColorSamples = 16;
 
     readonly List<ParticleEffect> effects = new();
     readonly List<string> names = new();
     readonly Dictionary<string, int> numbers = new(StringComparer.Ordinal);
     readonly List<int> first = new();
+    readonly List<string> textures = new();
     Vector4[] table = [];
 
     /// <summary>The folder read; null for one filled by hand.</summary>
@@ -26,6 +29,10 @@ public sealed class ParticleLibrary
     public int Version { get; private set; }
     public IReadOnlyList<string> Names => names;
     internal ReadOnlySpan<Vector4> Table => table;
+    /// <summary>The textures the effects name, by number from 1; one keeps its number while the library lives.</summary>
+    public IReadOnlyList<string> Textures => textures;
+    /// <summary>Whether an effect leaves trails: they take a buffer of their own.</summary>
+    internal bool HasTrails { get; private set; }
 
     public ParticleLibrary(string folder = null)
     {
@@ -88,12 +95,24 @@ public sealed class ParticleLibrary
         for (int i = 0; i < effects.Count; i++) { first[i] = total; total += effects[i].Emitters.Count; }
         if (table.Length != total * Rows) table = new Vector4[total * Rows];
         int at = 0;
+        HasTrails = false;
         foreach (var effect in effects)
-            foreach (var e in effect.Emitters) { Row(e, table.AsSpan(at, Rows)); at += Rows; }
+            foreach (var e in effect.Emitters) { Row(e, table.AsSpan(at, Rows), Number(e.Texture)); at += Rows; HasTrails |= e.Look == ParticleLook.Trail; }
         Version++;
     }
 
-    static void Row(ParticleEmitter e, Span<Vector4> to)
+    int Number(string texture)
+    {
+        if (string.IsNullOrWhiteSpace(texture)) return 0;
+        texture = texture.Trim().Replace('\\', '/');
+        int n = textures.IndexOf(texture);
+        if (n >= 0) return n + 1;
+        if (textures.Count == MostTextures) throw new InvalidDataException($"{texture}: the effects of one library may name {MostTextures} textures, and they do already");
+        textures.Add(texture);
+        return textures.Count;
+    }
+
+    static void Row(ParticleEmitter e, Span<Vector4> to, int texture)
     {
         static float Flag(bool b) => b ? 1 : 0;
         to[0] = new((float)e.Shape, Flag(e.Surface), Flag(e.UpperHalf), e.Spread);
@@ -117,5 +136,9 @@ public sealed class ParticleLibrary
             to[15 + i] = new(At(0), At(1), At(2), At(3));
         }
         for (int i = 0; i < ColorSamples; i++) to[19 + i] = e.ColorAt(i / (float)(ColorSamples - 1));
+        static int Whole(float v) => Math.Clamp((int)(v + .5f), 1, 63);
+        to[35] = new(texture, Whole(e.Columns) + 64 * Whole(e.Rows), (float)e.Frames, e.FrameRate);
+        to[36] = new(Flag(e.BlendFrames), e.Soft, e.Lit, Flag(e.AnyAngle));
+        to[37] = new(Flag(e.HitScene), 0, 0, 0);
     }
 }

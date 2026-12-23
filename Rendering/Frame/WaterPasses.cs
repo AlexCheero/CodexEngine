@@ -49,7 +49,7 @@ public sealed class WaterPass : FramePass
 public sealed class UnderwaterPass : FramePass
 {
     public UnderwaterPass(EcsWorld world) : base(world) =>
-        Order().Needs<WaterDrawn>().Needs<SceneDrawn>().Before<TemporalResolvePass>().Before<PostPass>();
+        Order().Needs<WaterDrawn>().Needs<SceneDrawn>().After<ParticlePass>().Before<TemporalResolvePass>().Before<PostPass>();
 
     public override void Tick(EcsWorld world)
     {

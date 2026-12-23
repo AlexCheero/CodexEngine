@@ -70,6 +70,8 @@ public sealed record RenderQuality
     /// <summary>The most decals drawn in a frame that has them (<see cref="Frame.FrameExtras.Decals"/>): past it the least important go.</summary>
     public int DecalBudget { get; init; } = 1024;
 
+    /// <summary>Whether alpha particles are drawn from the back to the front (<see cref="ParticleSystem.Sort"/>) and not oldest first.</summary>
+    public bool SortedParticles { get; init; } = true;
     /// <summary>Whether water mirrors what is on screen (<see cref="WaterRenderer.Reflections"/>); without it, only the sky.</summary>
     public bool WaterReflections { get; init; } = true;
     /// <summary>Points of the water's mesh round the eye (<see cref="WaterRenderer.Detail"/>).</summary>
@@ -102,7 +104,7 @@ public sealed record RenderQuality
     };
     public static readonly RenderQuality Low = new()
     {
-        Anisotropy = 4, TextureSize = 1024, DecalBudget = 256, WaterReflections = false, WaterDetail = 96, ShadowResolution = 1536, ShadowCascades = 1, ShadowFilter = 2
+        Anisotropy = 4, TextureSize = 1024, DecalBudget = 256, WaterReflections = false, WaterDetail = 96, SortedParticles = false, ShadowResolution = 1536, ShadowCascades = 1, ShadowFilter = 2
     };
 
     /// <summary>Tiers in menu order: 0 Ultra, 1 High, 2 Medium, anything else Low.</summary>

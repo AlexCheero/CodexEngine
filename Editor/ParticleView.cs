@@ -38,7 +38,7 @@ public sealed class ParticleView : IDisposable
     /// <summary>The emitter whose fields were copied.</summary>
     ParticleEmitter copied;
     int effect;
-    bool paused, stale, alone, ground = true, circling;
+    bool paused, stale, alone, ground = true, circling, sorted;
     float pace = 1, sincePlay, clock;
 
     public string Title => document == null ? "no effect" : document.Key + (document.Dirty ? " *" : "");
@@ -49,7 +49,7 @@ public sealed class ParticleView : IDisposable
     public ParticleView(GraphicsDevice gpu, EditorProject project, EditorUi ui, EditorView view, Action<string, bool> say, string first, ParticleMode mode)
     {
         this.project = project; this.ui = ui; this.view = view; this.say = say;
-        system = new ParticleSystem(gpu, library, 32768) { Mode = mode };
+        system = new ParticleSystem(gpu, library, 32768, name => Texture(gpu, name)) { Mode = mode };
         keys = ParticleLibrary.Keys(project.Particles);
         int taken = 0;
         foreach (var key in ParticleLibrary.Keys(project.UnsavedParticles))
@@ -62,6 +62,16 @@ public sealed class ParticleView : IDisposable
         if (first != null && !keys.Contains(first) && !open.ContainsKey(first)) { say($"no particle effect {first}", true); first = null; }
         first ??= document?.Key ?? keys.FirstOrDefault();
         if (first != null) Open(first);
+    }
+
+    string PathOf(string texture) => Path.Combine(project.Particles, texture.Trim());
+
+    /// <summary>The texture an emitter names, for as long as the editor runs; null, and said, when it does not read.</summary>
+    Texture2D Texture(GraphicsDevice gpu, string name)
+    {
+        Texture2D texture = null;
+        Try(() => texture = TexturePreparation.Load(gpu, PathOf(name), TextureUse.Colour, null));
+        return texture;
     }
 
     bool Try(Action what)
@@ -112,7 +122,7 @@ public sealed class ParticleView : IDisposable
         if (stale)
         {
             stale = false;
-            effect = library.Set(Playing, Shown());
+            Try(() => effect = library.Set(Playing, Shown()));
         }
         float step = paused ? 0 : Math.Min(dt, .1f) * pace;
         clock += step;
@@ -125,15 +135,25 @@ public sealed class ParticleView : IDisposable
             if (step > 0) system.Stream(effect, spawn, step);
         }
         system.Update(step);
+        if (sorted) system.Sort(view.ViewMatrix * view.Projection);
     }
 
     /// <summary>The effect as it plays: whole, or the selected emitter alone.</summary>
     ParticleEffect Shown()
     {
-        if (!alone || document.Emitter is not { } e) return document.Effect;
-        var only = new ParticleEffect();
-        only.Cpu = document.Effect.Cpu;
-        only.Emitters.Add(e);
+        // (a texture's name half typed is no texture yet, and would take a place among the library's)
+        bool Missing(ParticleEmitter e) => e.Texture.Length > 0 && !File.Exists(PathOf(e.Texture));
+        ParticleEmitter Ready(ParticleEmitter e)
+        {
+            if (!Missing(e)) return e;
+            e = ParticleJson.Copy(e);
+            e.Texture = "";
+            return e;
+        }
+        bool one = alone && document.Emitter != null;
+        if (!one && !document.Effect.Emitters.Exists(Missing)) return document.Effect;
+        var only = new ParticleEffect { Cpu = document.Effect.Cpu };
+        if (one) only.Emitters.Add(Ready(document.Emitter)); else only.Emitters.AddRange(document.Effect.Emitters.Select(Ready));
         return only;
     }
 
@@ -294,7 +314,7 @@ public sealed class ParticleView : IDisposable
     public void TopBar(Rectangle at)
     {
         ui.BeginPanel("top particles", at, EditorUi.Edge);
-        ui.Columns(16);
+        ui.Columns(17);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes {document.Path} (Ctrl+S)" : null, enabled: any)) Save();
         if (ui.Button("RELOAD", help: "Reads the file again (undo brings the changes back)", enabled: any)) Change(document.Reload);
@@ -309,6 +329,7 @@ public sealed class ParticleView : IDisposable
         if (ui.Button("GROUND", ground, "The grid is ground to fall on; off: there is none")) ground = !ground;
         if (ui.Button("MOVE", circling, "Played by something that goes round at 3 m/s")) circling = !circling;
         if (ui.Button("ON CPU", system.Mode == ParticleMode.Cpu, "Moves every effect on the CPU, as the game's CPU switch does; off: on the GPU")) { system.Mode = system.Mode == ParticleMode.Cpu ? ParticleMode.Gpu : ParticleMode.Cpu; Restart(); }
+        if (ui.Button("SORTED", sorted, "Alpha particles from the back to the front, as a game draws them that sorts; off: each look oldest first")) sorted = !sorted;
         if (ui.Button("FRAME", help: "The whole of it in view (F)", enabled: any)) Frame();
         ui.Label(system.AliveOnGpu > 0 ? $"up to {system.Alive} alive" : $"{system.Alive} alive");
         ui.EndPanel();
@@ -437,6 +458,10 @@ public sealed class ParticleView : IDisposable
         {
             case float v:
                 if (Number("", label, ref v, v == (float)usual)) { value = v; changed = true; }
+                break;
+            case string s:
+                ui.Label(s.Length == 0 || File.Exists(PathOf(s)) ? label : label + ": no such file among the effects");
+                if (ui.Text(id, ref s, "Folder/name.png", clears: false)) { value = s; changed = true; }
                 break;
             case bool b:
                 if (ui.Toggle(label, b, says.Help, b != (bool)usual)) { value = !b; changed = true; }
