@@ -25,6 +25,8 @@ internal sealed class MaterialEffect
     public readonly int Number;
     public readonly EffectTechnique Opaque, Moving, Glass, Shadow;
     public readonly EffectParameter ViewProjection, Eye, Seconds, InstanceBase, SkinTint, SkinGlow, SkinCustom, SkinMaterial, World, Palette, BoneNumbers, Tint;
+    /// <summary>The solid surfaces' depth, for an effect that fades out before them (MaterialGraph.inc.slang); null: it does not ask.</summary>
+    readonly EffectParameter sceneDepth, sceneDepthShare;
     /// <summary>The parameters that are neither the stock effect's nor of a kind a material cannot give.</summary>
     public readonly MaterialParameter[] Own = [];
     readonly EffectParameter[] own = [];
@@ -43,6 +45,7 @@ internal sealed class MaterialEffect
         ViewProjection = p["ViewProjection"]; Eye = p["EyePosition"]; Seconds = p["Seconds"]; InstanceBase = p["InstanceBase"];
         SkinTint = p["SkinTint"]; SkinGlow = p["SkinGlow"]; SkinCustom = p["SkinCustom"]; SkinMaterial = p["SkinMaterial"];
         World = p["World"]; Palette = p["Palette"]; BoneNumbers = p["BoneNumbers"]; Tint = p["Tint"];
+        sceneDepth = p["MaterialSceneDepth"]; sceneDepthShare = p["MaterialSceneDepthShare"];
         if (stock == null) return;
         if (Opaque == null || Moving == null || Glass == null || Shadow == null)
         {
@@ -53,7 +56,7 @@ internal sealed class MaterialEffect
         var names = new List<MaterialParameter>(); var found = new List<EffectParameter>();
         foreach (var one in p)
         {
-            if (stock.Effect.Parameters[one.Name] != null || one.Elements.Count > 0) continue;
+            if (stock.Effect.Parameters[one.Name] != null || one.Elements.Count > 0 || one == sceneDepth || one == sceneDepthShare) continue;
             if (one.ParameterClass is EffectParameterClass.Scalar or EffectParameterClass.Vector && one.ParameterType == EffectParameterType.Single)
                 names.Add(new(one.Name, one.ColumnCount, one.ColumnCount switch
                 {
@@ -64,6 +67,13 @@ internal sealed class MaterialEffect
             found.Add(one);
         }
         Own = names.ToArray(); own = found.ToArray();
+    }
+
+    /// <summary>Gives it the depth of what is drawn already, or with null takes it back: it may not be bound while it is written.</summary>
+    public void SeeDepth(Texture2D surfaces)
+    {
+        if (sceneDepth == null) return;
+        sceneDepth.SetValue(surfaces); sceneDepthShare.SetValue(surfaces != null ? 1f : 0);
     }
 
     /// <summary>All its values as a material has them, those it leaves out too: another material's must not stay.</summary>

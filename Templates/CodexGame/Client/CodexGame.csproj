@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The game: window, input, picture and console over the simulation in ../Game. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <RootNamespace>CodexGame.Client</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Game/CodexGame.Game.csproj" />
+    <ProjectReference Include="$(CodexEngineRoot)Rendering/CodexEngine.Rendering.csproj" />
+    <ProjectReference Include="$(CodexEngineRoot)Devices/CodexEngine.Devices.csproj" />
+  </ItemGroup>
+</Project>

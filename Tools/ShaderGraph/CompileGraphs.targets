@@ -1,0 +1,47 @@
+<Project>
+  <!--
+    Makes the effects of a game's shader graphs before its content is gathered: $(ShaderGraphContent)/Shaders/lava.shadergraph.json
+    becomes lava.cfx beside it (Docs/ShaderGraph.md). In the game's project:
+
+      <ProjectReference Include="Engine/Tools/ShaderGraph/CodexEngine.ShaderGraph.csproj" ReferenceOutputAssembly="false" />
+      <Import Project="Engine/Tools/ShaderGraph/CompileGraphs.targets" />
+
+    ShaderGraphContent: the content folder (Content beside the project). ShaderGraphCopy: true for a game whose output has its content
+    copied by the build: the effects then go to Content/ there, also those that were not there when the project was read.
+    A graph that is built as it now is costs nothing but the look.
+  -->
+  <PropertyGroup>
+    <ShaderGraphContent Condition="'$(ShaderGraphContent)'==''">$(MSBuildProjectDirectory)/Content</ShaderGraphContent>
+    <ShaderGraphSources Condition="'$(ShaderGraphSources)'==''">$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)shadergraphs</ShaderGraphSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Update="@(ProjectReference)">
+      <OutputItemType Condition="'%(Filename)'=='CodexEngine.ShaderGraph'">_CodexShaderGraphOutput</OutputItemType>
+      <!-- (it runs on the machine that builds, whatever the game is built for) -->
+      <GlobalPropertiesToRemove Condition="'%(Filename)'=='CodexEngine.ShaderGraph'">%(ProjectReference.GlobalPropertiesToRemove);RuntimeIdentifier;SelfContained;PublishSingleFile;PublishAot;PublishTrimmed</GlobalPropertiesToRemove>
+    </ProjectReference>
+  </ItemGroup>
+  <Target Name="CodexCompileGraphs" AfterTargets="ResolveProjectReferences" BeforeTargets="PrepareResources;AssignTargetPaths" Condition="Exists('$(ShaderGraphContent)')">
+    <PropertyGroup>
+      <_CodexGraphTool>@(_CodexShaderGraphOutput->'%(FullPath)')</_CodexGraphTool>
+      <_CodexGraphDotNet>$(DOTNET_HOST_PATH)</_CodexGraphDotNet>
+      <_CodexGraphDotNet Condition="'$(_CodexGraphDotNet)'=='' and Exists('$(NetCoreRoot)dotnet.exe')">$(NetCoreRoot)dotnet.exe</_CodexGraphDotNet>
+      <_CodexGraphDotNet Condition="'$(_CodexGraphDotNet)'==''">dotnet</_CodexGraphDotNet>
+    </PropertyGroup>
+    <Error Condition="'$(_CodexGraphTool)'==''" Text="$(MSBuildProjectName) builds shader graphs, but CodexEngine.ShaderGraph was not built: add a ProjectReference to it." />
+    <!-- (no folder in quotes ends in a stroke: on Windows it would take the quote with it) -->
+    <Exec Command="&quot;$(_CodexGraphDotNet)&quot; &quot;$(_CodexGraphTool)&quot; --content &quot;$(ShaderGraphContent.TrimEnd('/').TrimEnd('\'))&quot; --slang &quot;$(ShaderGraphSources)&quot; -I &quot;$(MSBuildThisFileDirectory)../../Rendering/Shaders&quot; -I &quot;$(MSBuildThisFileDirectory)../../Framework/Shaders&quot;" />
+    <ItemGroup Condition="'$(ShaderGraphCopy)'=='true'">
+      <_CodexGraph Include="$(ShaderGraphContent)/**/*.shadergraph.json" />
+      <!-- (lava.shadergraph is the name without its last ending: this takes the other off) -->
+      <_CodexGraph Update="@(_CodexGraph)">
+        <Stem>$([System.IO.Path]::GetFileNameWithoutExtension('%(Filename)'))</Stem>
+      </_CodexGraph>
+      <_CodexGraphEffect Include="@(_CodexGraph->'%(RootDir)%(Directory)%(Stem).cfx');@(_CodexGraph->'%(RootDir)%(Directory)%(Stem).skinned.cfx')" Kept="%(_CodexGraph.RecursiveDir)" />
+      <_CodexGraphEffect Remove="@(_CodexGraphEffect)" Condition="!Exists('%(FullPath)')" />
+      <None Remove="@(_CodexGraphEffect)" />
+      <Content Remove="@(_CodexGraphEffect)" />
+      <Content Include="@(_CodexGraphEffect)" Link="Content/%(_CodexGraphEffect.Kept)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

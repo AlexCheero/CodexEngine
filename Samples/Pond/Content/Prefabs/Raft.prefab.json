@@ -1,0 +1,16 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "raft"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/raft.brm"},
+        "PhysicsBody": {"Layer": 1, "HalfExtents": [1, 0.1, 0.79], "Mass": 130},
+        "Floating": {"Span": 1.8},
+        "Splashes": {}
+      }
+    }
+  ]
+}

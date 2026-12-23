@@ -2,6 +2,7 @@
 #   EditProject.ps1 -Project <folder with codex.project.json> [-DotNet <dotnet.exe>] [-NoOpen] [-Publish <folder>] [editor arguments...]
 # The game's component assembly (codex.project.json: Build) is built into <project>/.codex/game, the editor into
 # <project>/.codex/editor (the game with the link to the editor in it, Docs/PlayInEditor.md), so neither touches the game's own builds. -NoOpen only builds.
+# The project with extensions of the editor (codex.project.json: BuildEditor), if there is one, goes into <project>/.codex/extensions.
 # With no -DotNet it takes the .NET 10 SDK on PATH, or downloads one into the engine's .tools (FindDotNet.ps1).
 # -Publish puts a self-contained editor into that folder (under the project; what is there is replaced) and opens nothing:
 # its CodexEditor.exe finds the project above it. Run it again after the game's components or the editor change.
@@ -25,6 +26,7 @@ function Build([string]$file, [string]$name, [string[]]$more = @()) {
     if ($LASTEXITCODE -ne 0) { Write-Host "`n$file did not build. If the editor is open, close it first."; exit $LASTEXITCODE }
 }
 if ($settings.Build) { Build (Join-Path $Project $settings.Build) 'game' @('-p:CodexDevLink=true') }
+if ($settings.BuildEditor) { Build (Join-Path $Project $settings.BuildEditor) 'extensions' @('-p:CodexDevLink=true') }
 if ($Publish) {
     $out = [IO.Path]::GetFullPath((Join-Path $Project $Publish))
     if (-not $out.StartsWith("$Project\", [StringComparison]::OrdinalIgnoreCase)) { throw "-Publish names a folder under $Project" }

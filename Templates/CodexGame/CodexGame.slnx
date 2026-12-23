@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Game/CodexGame.Game.csproj" />
+  <Project Path="Client/CodexGame.csproj" />
+</Solution>

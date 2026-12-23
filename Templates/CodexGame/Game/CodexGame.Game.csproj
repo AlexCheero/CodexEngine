@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The simulation. It references the engine's runtime alone, so it runs without a window too. Its build imports Art/ and bakes the scenes. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>CodexGame</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CodexEngineRoot)Runtime/CodexEngine.Runtime.csproj" />
+  </ItemGroup>
+  <Import Project="$(CodexEngineRoot)Tools/GameContent.targets" />
+</Project>

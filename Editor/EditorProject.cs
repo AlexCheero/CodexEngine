@@ -18,8 +18,11 @@ public sealed class EditorProject
         public string Name { get; set; }
         /// <summary>The built assemblies with component types.</summary>
         public string[] Assemblies { get; set; } = [];
+        /// <summary>The built assemblies with extensions of the editor (Docs/Editor.md, "Extensions"). None of them goes into the game.</summary>
+        public string[] EditorAssemblies { get; set; } = [];
         /// <summary>The project Tools/EditProject.ps1 builds first, so those assemblies are there and current.</summary>
         public string Build { get; set; }
+        // (BuildEditor, the project of the EditorAssemblies, is only for that script; Export is read by CodexEngine.Export.ExportSettings)
         public string Prefabs { get; set; } = "Content/Prefabs";
         public string Content { get; set; } = "Content";
         /// <summary>The folder of its scenes, each a folder in it.</summary>
@@ -52,6 +55,8 @@ public sealed class EditorProject
     public readonly ComponentCatalog Components;
     /// <summary>The game's own assemblies, as the file lists them.</summary>
     public readonly Assembly[] Assemblies;
+    /// <summary>The files of the assemblies that extend the editor: full paths, perhaps not there.</summary>
+    public readonly string[] EditorAssemblies;
     readonly string[] assemblyFolders;
     public readonly PrefabLibrary Prefabs;
 
@@ -72,7 +77,8 @@ public sealed class EditorProject
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
-        var folders = assemblyFolders = file.Assemblies.Select(a => Path.GetDirectoryName(Path.Combine(Root, a))).Distinct().ToArray();
+        EditorAssemblies = file.EditorAssemblies.Select(a => Path.GetFullPath(Path.Combine(Root, a))).ToArray();
+        var folders = assemblyFolders = file.Assemblies.Concat(file.EditorAssemblies).Select(a => Path.GetDirectoryName(Path.Combine(Root, a))).Distinct().ToArray();
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {
             foreach (var folder in folders)
@@ -90,6 +96,9 @@ public sealed class EditorProject
         Components = new ComponentCatalog(Assemblies);
         Prefabs = new PrefabLibrary(Path.Combine(Root, file.Prefabs), Components);
     }
+
+    /// <summary>Reads an assembly of the project's, or gives the one read already.</summary>
+    public static Assembly LoadOnce(string dll) => AssemblyLoadContext.Default.Assemblies.FirstOrDefault(a => a.GetName().Name == Path.GetFileNameWithoutExtension(dll)) ?? Load(dll);
 
     static Assembly Load(string dll) => AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(File.ReadAllBytes(dll)));
 
@@ -136,6 +145,10 @@ public sealed class EditorProject
     public string UnsavedAnimations => Path.Combine(Root, ".codex", "unsaved-animations");
     /// <summary>Where materials not saved when the editor closed wait for its next start.</summary>
     public string UnsavedMaterials => Path.Combine(Root, ".codex", "unsaved-materials");
+
+    /// <summary>Where shader graphs not saved when the editor closed wait for its next start, and where the sources made of graphs are kept.</summary>
+    public string UnsavedGraphs => Path.Combine(Root, ".codex", "unsaved-graphs");
+    public string GraphSources => Path.Combine(Root, ".codex", "graphs");
 
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");

@@ -14,8 +14,9 @@
 // Besides MATERIAL_SURFACE it may define
 //     MATERIAL_CUT      float f(MaterialPoint p): below 0 where there is nothing, for the shadow (else the stock colour's cutout)
 //     MATERIAL_OFFSET   float3 f(float3 position, float3 normal, float2 uv, float4 color, float4 custom): moves a vertex in the world
+//     MATERIAL_MOVE     float3 f(MaterialCorner c): the same, told the place in the mesh and the entity's as well
 //     MATERIAL_SKINNED  for meshes with bones: a second effect, lava.skinned.cfx beside lava.cfx
-// A function of MATERIAL_OFFSET that wants the time declares `float Seconds` itself, before this file, with MATERIAL_SECONDS defined.
+// A function of these that wants the time declares `float Seconds` itself, before this file, with MATERIAL_SECONDS defined.
 #include "MaterialSurface.inc.slang"
 #include "StockLight.inc.slang"
 #include "Person.inc.slang"
@@ -97,6 +98,12 @@ MaterialVertex MaterialPlaced(float4 position, float3 normal, float2 uv, float4 
 #ifdef MATERIAL_OFFSET
     o.position += MATERIAL_OFFSET(o.position, o.normal, uv, color, at.custom);
 #endif
+#ifdef MATERIAL_MOVE
+    MaterialCorner corner;
+    corner.position = o.position; corner.normal = o.normal; corner.uv = uv; corner.color = color; corner.custom = at.custom;
+    corner.local = position.xyz; corner.origin = float3(at.worldX.w, at.worldY.w, at.worldZ.w);
+    o.position += MATERIAL_MOVE(corner);
+#endif
     o.clip = mul(float4(o.position, 1), ViewProjection);
     o.depth = o.clip.z; o.uv = uv; o.color = color; o.instance = instance; o.number = number;
     return o;
@@ -157,6 +164,11 @@ MaterialPoint MaterialPointOf(MaterialVertex v, out bool behind)
     p.normal = behind ? -normal : normal;
     p.frame = MaterialFrameOf(v.position, p.normal, v.uv);
     p.material = at.row.x; p.tint = at.tint.rgb; p.glow = at.glow.rgb; p.roughness = at.glow.w; p.custom = at.custom;
+    // (an entity has one size, so the turned axes lead back)
+    p.origin = float3(at.worldX.w, at.worldY.w, at.worldZ.w);
+    float3 from = v.position - p.origin;
+    p.local = (at.worldX.xyz * from.x + at.worldY.xyz * from.y + at.worldZ.xyz * from.z) / max(dot(at.worldX.xyz, at.worldX.xyz), 1e-12);
+    p.pixel = v.clip.xy; p.depth = max(mul(float4(v.position, 1), ViewProjection).w, 0);
     return p;
 }
 

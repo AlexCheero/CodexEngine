@@ -1,0 +1,17 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "lamp"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/lamp.brm"},
+        "PhysicsBody": {"Shape": "Sphere", "Layer": 1, "HalfExtents": [0.15, 0.15, 0.15], "Mass": 3, "LinearDamping": 0.1, "AngularDamping": 0.4},
+        "BallJoint": {"Ends": {"ToWorld": true, "Anchor": [0, 0.6, 0]}},
+        "LocalLight": {"Range": 11, "Radius": 0.14, "Color": [14, 9, 4.5], "ShadowChannel": -1},
+        "Lantern": {}
+      }
+    }
+  ]
+}

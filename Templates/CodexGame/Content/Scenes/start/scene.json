@@ -1,0 +1,54 @@
+{
+  "Version": 1,
+  "NextId": 9,
+  "Nodes": [
+    {"Id": 1, "Components": {"Name": {"Value": "start"}}},
+    {
+      "Id": 2,
+      "Parent": "1",
+      "Components": {
+        "Name": {"Value": "sun"},
+        "LocalTransform": {"Rotation": [-0.387912, -0.274708, -0.122308, 0.871264], "Position": [0, 10, 0], "Scale": 1},
+        "SunLight": {"Color": [1, 0.93, 0.82], "Intensity": 2.6}
+      }
+    },
+    {
+      "Id": 3,
+      "Parent": "1",
+      "Components": {"Name": {"Value": "player start"}, "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 8], "Scale": 1}, "SpawnPoint": {}}
+    },
+    {
+      "Id": 4,
+      "Parent": "1",
+      "Components": {
+        "Name": {"Value": "ground"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/ground.brm"}
+      }
+    },
+    {
+      "Id": 5,
+      "Parent": "1",
+      "Prefab": "Crate",
+      "Components": {"Name": {"Value": "crate 1"}, "LocalTransform": {"Rotation": [0, 0.052336, 0, 0.99863], "Position": [-1.1, 0.51, 0], "Scale": 1}}
+    },
+    {
+      "Id": 6,
+      "Parent": "1",
+      "Prefab": "Crate",
+      "Components": {"Name": {"Value": "crate 2"}, "LocalTransform": {"Rotation": [0, -0.043619, 0, 0.999048], "Position": [0.1, 0.51, -0.2], "Scale": 1}}
+    },
+    {
+      "Id": 7,
+      "Parent": "1",
+      "Prefab": "Crate",
+      "Components": {"Name": {"Value": "crate 3"}, "LocalTransform": {"Rotation": [0, 0.104528, 0, 0.994522], "Position": [-0.5, 1.53, -0.1], "Scale": 1}}
+    },
+    {
+      "Id": 8,
+      "Parent": "1",
+      "Prefab": "Crate",
+      "Components": {"Name": {"Value": "crate 4"}, "LocalTransform": {"Rotation": [0, 0.258819, 0, 0.965926], "Position": [3.5, 0.51, -2], "Scale": 1}}
+    }
+  ]
+}

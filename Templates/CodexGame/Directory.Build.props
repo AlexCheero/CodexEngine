@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Where the engine is: a submodule of this repository. -p:CodexEngineRoot=<folder>/ builds with another checkout. -->
+    <CodexEngineRoot Condition="'$(CodexEngineRoot)' == ''">$(MSBuildThisFileDirectory)@ENGINE@</CodexEngineRoot>
+  </PropertyGroup>
+</Project>

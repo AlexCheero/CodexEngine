@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Packs a game for players (Docs/Export.md). Used by Tools/Export and the editor; never by a game. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../Import/CodexEngine.Import.csproj" />
+    <InternalsVisibleTo Include="CodexEngine.Tests" />
+    <!-- (the glyphs of GridFont are inside CodexEngine.Rendering.dll, so their licence goes with that) -->
+    <EmbeddedResource Include="../Rendering/Fonts/DejaVu-LICENSE.txt" LogicalName="DejaVu-LICENSE.txt" />
+  </ItemGroup>
+</Project>

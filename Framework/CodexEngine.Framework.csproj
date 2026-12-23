@@ -46,4 +46,9 @@
     <Content Include="Notices/*" Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>The framework of CodexEngine: the XNA-shaped API over Vulkan, SDL3 and OpenAL.</Description>
+  </PropertyGroup>
+  <Import Project="../Tools/Packaging/PackContent.targets" />
 </Project>

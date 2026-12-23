@@ -1,0 +1,4 @@
+{
+  "buses": {"Master": {"buses": {"World": {}, "Effects": {}}}},
+  "snapshots": {"Menu": {"World": {"volume": 0.3, "lowPass": 900}, "Effects": {"volume": 0.3, "lowPass": 900}}}
+}

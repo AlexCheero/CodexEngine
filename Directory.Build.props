@@ -14,4 +14,6 @@
     <CodexOuterBuildProps>$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))</CodexOuterBuildProps>
   </PropertyGroup>
   <Import Project="$(CodexOuterBuildProps)" Condition="'$(CodexOuterBuildProps)' != ''" />
+  <!-- The engine's version, what its packages say of themselves and the XML documentation (Docs/Packages.md). -->
+  <Import Project="Tools/Packaging/Packaging.props" />
 </Project>

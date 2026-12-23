@@ -1,0 +1,90 @@
+# Builds the engine, its sample and its packages. Nothing is published: the packages are files of the run.
+# It runs for main, for pull requests, and when started by hand. The tests run only when this is started by hand with "tests" ticked.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Run the tests too
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # All projects, the shaders, and the sample with its imports and its bake
+      - name: Build
+        run: dotnet build CodexEngine.sln -c Release -p:NuGetAudit=false -p:CodexDevLink=false --nologo -v minimal
+      - name: Test
+        if: github.event_name == 'workflow_dispatch' && inputs.tests
+        run: dotnet run --project Tests/CodexEngine.Tests -c Release --no-build
+      - name: Pack
+        shell: pwsh
+        run: ./Tools/Pack.ps1
+      - name: Export the sample
+        run: dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -p:NuGetAudit=false -- --project Samples/Pond --out artifacts/Pond
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor
+          path: Editor/bin/Release/net10.0/**
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pond-win-x64
+          path: artifacts/Pond/**
+          if-no-files-found: error
+          retention-days: 14
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # (the API docs' project references every library, so this builds them all)
+      - name: Build the libraries
+        run: dotnet build Tools/ApiDocs/CodexEngine.ApiDocs.csproj -c Release -p:NuGetAudit=false -p:CodexDocs=true -p:CodexDevLink=false --nologo -v minimal
+      - name: Build the tools
+        run: |
+          dotnet build Tools/Export/CodexEngine.ExportTool.csproj -c Release -p:NuGetAudit=false --nologo -v minimal
+          dotnet build Tools/SceneBake/CodexEngine.SceneBakeTool.csproj -c Release -p:NuGetAudit=false --nologo -v minimal
+      - name: A new game out of the template
+        run: |
+          Tools/NewGame.sh Kite "$RUNNER_TEMP/Kite" --engine "$GITHUB_WORKSPACE"
+          dotnet build "$RUNNER_TEMP/Kite/Client/Kite.csproj" -c Release -p:NuGetAudit=false -p:CodexDevLink=false --nologo -v minimal
+      - name: API docs
+        run: dotnet run --project Tools/ApiDocs/CodexEngine.ApiDocs.csproj -c Release -p:NuGetAudit=false -p:CodexDocs=true -p:CodexDevLink=false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-docs
+          path: artifacts/api/**
+          if-no-files-found: error
+          retention-days: 14

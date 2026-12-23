@@ -1,4 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><LangVersion>12</LangVersion></PropertyGroup>
   <ItemGroup><ProjectReference Include="../CodexECS/CodexECS.csproj" /></ItemGroup>
+  <ItemGroup><None Include="LICENSE.md" Pack="true" PackagePath="/" /></ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Networking of CodexEngine: transport, serialization, snapshots, prediction and rollback over CodexECS.</Description>
+    <PackageLicenseFile>LICENSE.md</PackageLicenseFile>
+  </PropertyGroup>
 </Project>

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Writes the engine's API as Markdown, a file per namespace (Docs/Packages.md). What it references is what it writes about: their assemblies and
+       the XML files of their comments lie beside it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>codex-apidocs</AssemblyName>
+    <RootNamespace>CodexEngine.ApiDocs</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../CodexECS/CodexECS.csproj" />
+    <ProjectReference Include="../../CodexNetworking/CodexNetworking.csproj" />
+    <ProjectReference Include="../../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../../Framework/CodexEngine.Framework.csproj" />
+    <ProjectReference Include="../../Rendering/CodexEngine.Rendering.csproj" />
+    <ProjectReference Include="../../Devices/CodexEngine.Devices.csproj" />
+    <ProjectReference Include="../../Import/CodexEngine.Import.csproj" />
+    <ProjectReference Include="../../Ui/CodexEngine.Ui.csproj" />
+    <ProjectReference Include="../../EditorApi/CodexEngine.EditorApi.csproj" />
+  </ItemGroup>
+</Project>

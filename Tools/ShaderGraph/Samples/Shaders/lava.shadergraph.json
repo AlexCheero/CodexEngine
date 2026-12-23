@@ -1,0 +1,33 @@
+{
+  "Version": 1,
+  "Kind": "Material",
+  "Tooltip": "Dark crust with glowing cracks between its plates",
+  "Parameters": [
+    { "Name": "Hot", "Type": "Color", "Default": [1, 0.18, 0.02, 1], "Tooltip": "The colour of the cracks" },
+    { "Name": "Glow", "Type": "Float", "Default": 6, "Min": 0, "Max": 40, "Tooltip": "How brightly they shine" },
+    { "Name": "Plates", "Type": "Float", "Default": 4, "Min": 0.5, "Max": 30, "Tooltip": "How many across the uv" },
+    { "Name": "Width", "Type": "Float", "Default": 0.12, "Min": 0.01, "Max": 0.5, "Tooltip": "Of the cracks, as a share of a plate" }
+  ],
+  "Nodes": [
+    { "Id": 1, "Kind": "Output", "At": [1500, 60], "Settings": { "Rest": "Plain" }, "Inputs": { "BaseColor": "12.Color", "Emission": "11.Value", "Roughness": 0.9, "Normal": "14.Value" } },
+    { "Id": 2, "Kind": "UV", "At": [0, 0] },
+    { "Id": 3, "Kind": "Subgraph", "At": [290, 0], "Settings": { "Graph": "Shaders/drift.shadergraph.json" }, "Inputs": { "At": "2.Value" } },
+    { "Id": 4, "Kind": "Tiling", "At": [580, 0], "Inputs": { "UV": "2.Value", "Offset": "15.Value" } },
+    { "Id": 5, "Kind": "Parameter", "At": [580, 180], "Settings": { "Name": "Plates" } },
+    { "Id": 6, "Kind": "Voronoi", "At": [870, 0], "Inputs": { "At": "4.Value", "Scale": "5.Value" } },
+    { "Id": 7, "Kind": "Parameter", "At": [580, 260], "Settings": { "Name": "Width" } },
+    { "Id": 8, "Kind": "Smoothstep", "At": [870, 220], "Inputs": { "From": 0, "To": "7.Value", "X": "6.Edge" } },
+    { "Id": 17, "Kind": "OneMinus", "At": [1180, 560], "Inputs": { "X": "8.Value" } },
+    { "Id": 9, "Kind": "Parameter", "At": [870, 400], "Settings": { "Name": "Hot" } },
+    { "Id": 10, "Kind": "Parameter", "At": [870, 480], "Settings": { "Name": "Glow" } },
+    { "Id": 11, "Kind": "Multiply", "At": [1180, 400], "Inputs": { "A": "9.Value", "B": "13.Value" } },
+    { "Id": 12, "Kind": "Ramp", "At": [1180, 0], "Inputs": { "X": "6.Cell" }, "Stops": [[0, 0.01, 0.009, 0.008], [1, 0.05, 0.04, 0.035]] },
+    { "Id": 13, "Kind": "Multiply", "At": [1180, 280], "Inputs": { "A": "17.Value", "B": "10.Value" } },
+    { "Id": 14, "Kind": "NormalFromHeight", "At": [1180, 160], "Inputs": { "Height": "16.Value" } },
+    { "Id": 15, "Kind": "Multiply", "At": [290, 180], "Inputs": { "A": "3.Value", "B": 0.12 } },
+    { "Id": 16, "Kind": "Multiply", "At": [870, 560], "Inputs": { "A": "17.Value", "B": -0.01 } }
+  ],
+  "Comments": [
+    { "At": [-20, -50], "Size": [560, 420], "Text": "The plates' edges wander" }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  // What the engine's tools know of this game (Docs/Editor.md, Docs/AssetImport.md, Docs/PlayInEditor.md, Docs/Export.md of the engine)
+  "Name": "CodexGame",
+  "Assemblies": [".codex/game/CodexGame.Game.dll"],
+  "Build": "Game/CodexGame.Game.csproj",
+  "Sources": ["Art"],
+  "Play": "Client/bin/Dev/CodexGame.exe --scene \"{scene}\" --at {at}",
+  "Rebuild": "dotnet build Client/CodexGame.csproj -c Release -p:CodexDevLink=true -p:NuGetAudit=false -p:OutDir=bin/Dev/",
+  "Watch": "dotnet watch --non-interactive --project Client/CodexGame.csproj run -c Debug",
+  "Export": {
+    "Project": "Client/CodexGame.csproj",
+    "Product": "CodexGame",
+    "Version": "0.1.0",
+    "Scenes": "Baked",
+    "Zip": true
+  }
+}

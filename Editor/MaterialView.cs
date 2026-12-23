@@ -2,6 +2,7 @@ using System.Reflection;
 using CodexEngine.Rendering;
 using CodexEngine.Runtime.Content;
 using CodexEngine.Runtime.Entities;
+using CodexEngine.Runtime.ShaderGraphs;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -22,7 +23,7 @@ public sealed class MaterialView : IDisposable
     readonly AssetPictures pictures;
     readonly MaterialPicture picture;
     readonly Action<string, bool> say;
-    readonly Action<string> openPrefab, saved;
+    readonly Action<string> openPrefab, saved, openGraph;
     readonly Func<string, string> sourceOf;
     readonly Dictionary<string, MaterialDocument> open = new(StringComparer.OrdinalIgnoreCase);
     MaterialDocument document;
@@ -41,9 +42,9 @@ public sealed class MaterialView : IDisposable
 
     /// <param name="sourceOf">The source a file was imported from, or null.</param>
     /// <param name="saved">Told of a file written or taken away, from the content folder.</param>
-    public MaterialView(GraphicsDevice gpu, EditorProject project, EditorUi ui, EditorView view, MeshCache meshes, AssetPictures pictures, Action<string, bool> say, Action<string> openPrefab, Action<string> saved, Func<string, string> sourceOf, string first)
+    public MaterialView(GraphicsDevice gpu, EditorProject project, EditorUi ui, EditorView view, MeshCache meshes, AssetPictures pictures, Action<string, bool> say, Action<string> openPrefab, Action<string> saved, Func<string, string> sourceOf, Action<string> openGraph, string first)
     {
-        this.project = project; this.ui = ui; this.view = view; this.meshes = meshes; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.saved = saved; this.sourceOf = sourceOf;
+        this.project = project; this.ui = ui; this.view = view; this.meshes = meshes; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.saved = saved; this.sourceOf = sourceOf; this.openGraph = openGraph;
         picture = new MaterialPicture(gpu, view, meshes, project.Content);
         if (!picture.Materials.Supported) say("this graphics device cannot draw by materials: they can be edited, not seen", true);
         int taken = 0;
@@ -99,7 +100,7 @@ public sealed class MaterialView : IDisposable
         picture.Forget(files);
         foreach (string file in files) if (open.TryGetValue(file, out var its) && !its.Dirty && File.Exists(its.Path)) Try(() => { its.Reload(); picture.Materials.Set(its.Name, its.Text); });
         foreach (var d in open.Values) if (d.File.Parent.Length > 0) Try(d.Refresh);
-        shown = null;
+        shown = null; graphShader = null;
     }
 
     // ---------------------------------------------------------------- the frame
@@ -540,6 +541,8 @@ public sealed class MaterialView : IDisposable
         }
         if (f.Shader.Length == 0) return;
         var known = picture.Materials.ParametersOf(f.Shader);
+        var graph = GraphOf(f.Shader);
+        if (graph != null && ui.Button("OPEN ITS GRAPH", help: "The effect is made of a shader graph")) { openGraph(f.Shader[..^4] + ShaderGraphFile.Extension); throw stop; }
         if (known.Count == 0) ui.Label("it has no parameters, or did not load");
         foreach (var one in known)
         {
@@ -550,7 +553,8 @@ public sealed class MaterialView : IDisposable
             bool parents = document.Parent?.Parameters?.TryGetValue(one.Name, out theirs) == true;
             bool mine = has != parents || has && given != theirs;
             if (mine && ui.RightClickNext()) { document.ResetParameter(one.Name); changed = false; throw stop; }
-            ui.Label(one.Name, mine ? EditorUi.Amber : null);
+            var its = graph?.Parameter(one.Name);
+            ui.Label(its?.Tooltip != null ? $"{one.Name}: {its.Tooltip}" : one.Name, mine ? EditorUi.Amber : null);
             string id = document.Name + "." + one.Name;
             if (one.Numbers == 0)
             {
@@ -560,7 +564,9 @@ public sealed class MaterialView : IDisposable
                 continue;
             }
             var v = has && !given.IsTexture ? given.Numbers : new N.Vector4(one.Default.X, one.Default.Y, one.Default.Z, one.Default.W);
-            if (Numbers(id, ref v, one.Numbers, -1e6f, 1e6f, "XYZW", .005f)) Put(f, one.Name, new MaterialValue(v, one.Numbers, null));
+            float least = its?.Min ?? -1e6f, most = Math.Max(least, its?.Max ?? 1e6f);
+            if (its?.Type == GraphType.Color) { static float S(float x) => MathF.Pow(Math.Clamp(x, 0, 1), 1 / 2.2f); ui.Strip([new Color(S(v.X), S(v.Y), S(v.Z), 1f)]); }
+            if (Numbers(id, ref v, one.Numbers, least, most, "XYZW", most - least < 100 ? (most - least) / 400 : .005f)) Put(f, one.Name, new MaterialValue(v, one.Numbers, null));
         }
         if (f.Parameters == null) return;
         foreach (string name in f.Parameters.Keys.ToArray())
@@ -569,6 +575,18 @@ public sealed class MaterialView : IDisposable
             if (ui.Item(name + ": the effect has no such parameter", false, dot: EditorUi.Red, help: "Click: takes it out")) { f.Parameters.Remove(name); if (f.Parameters.Count == 0) f.Parameters = null; changed = true; }
         }
     }
+
+    /// <summary>The graph an effect was made of, for its parameters' ranges and what they do; null: it was written by hand.</summary>
+    ShaderGraphFile GraphOf(string shader)
+    {
+        if (shader == graphShader) return graphFile;
+        graphShader = shader; graphFile = null;
+        string path = Path.Combine(project.Content, Path.ChangeExtension(shader, null) + ShaderGraphFile.Extension);
+        if (File.Exists(path)) Try(() => graphFile = ShaderGraphFile.Load(path));
+        return graphFile;
+    }
+    string graphShader;
+    ShaderGraphFile graphFile;
 
     void Put(MaterialFile f, string name, MaterialValue value)
     {

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What an assembly may add to CodexEditor.exe, and what the editor gives it (Docs/Editor.md, "Extensions"). An extension references this and its
+       game's own assemblies; a game does not reference it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <InternalsVisibleTo Include="CodexEditor" />
+    <InternalsVisibleTo Include="CodexEngine.Tests" />
+  </ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>The contract of extensions to CodexEditor.exe: panels, component inspectors, field drawers, view gizmos, commands.</Description>
+  </PropertyGroup>
+</Project>

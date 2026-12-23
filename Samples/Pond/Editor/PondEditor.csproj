@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What this game adds to the editor (codex.project.json: EditorAssemblies; Docs/Editor.md, "Extensions"). Built into
+       .codex/extensions by Tools/EditProject.ps1, and no part of the game. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PondSample.Editor</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Game/PondGame.csproj" />
+    <ProjectReference Include="../../../EditorApi/CodexEngine.EditorApi.csproj" />
+  </ItemGroup>
+</Project>
