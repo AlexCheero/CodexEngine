@@ -26,6 +26,11 @@ namespace CodexECS
         public bool IsCompleted => Job == null || Volatile.Read(ref Job.State) == JobScheduler.Done ||
                                    Volatile.Read(ref Job.Version) != Version;
 
+        // Complete, with no failure that nobody was told of yet. The error is written before the state that reads Done, and
+        // a failed job's object is not reused.
+        internal bool IsSettled => IsCompleted &&
+                                   (Job == null || Volatile.Read(ref Job.Version) != Version || Job.Error == null);
+
         /// <summary>Runs or waits for the job and everything it depends on, then rethrows its failure.</summary>
         public void Complete()
         {

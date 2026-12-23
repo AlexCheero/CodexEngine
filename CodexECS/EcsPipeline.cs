@@ -50,6 +50,11 @@ namespace CodexECS
             /// <summary>Stopwatch ticks the sync point before this system spent finishing jobs and playing back commands.</summary>
             public long ProfiledSyncTicks { get; internal set; }
             public IReadOnlyList<EcsFilter> Filters => _filters;
+            /// <summary>
+            /// What the system declared, with what follows from its order statements: a mark it needs is read; one it makes
+            /// or ends, the system itself and those it is said to stand after or before are written. Null when it declares nothing.
+            /// </summary>
+            public ComponentAccess Effective => System.Access;
 
             internal Registration(EcsSystem system, Node parent, bool active, bool nonPausable, EcsFilter[] filters)
             {
@@ -368,6 +373,7 @@ namespace CodexECS
             for (int i = 0; i < capturedFilters.Count; i++)
                 filters[i] = capturedFilters[i].Filter;
 
+            system.Access?.IncludeOrder(system);
             var registration = new Registration(system, state.Current, active, nonPausable, filters);
             var systemIndex = state.Registrations.Count;
             state.Registrations.Add(registration);

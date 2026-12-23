@@ -638,6 +638,9 @@ namespace CodexECS
             return Pool<T>();
         }
 
+        /// <summary>The pool to read only. In a system, EcsSystem.Read gives it and declares the read.</summary>
+        public ComponentsReader<T> GetComponentsReader<T>() => GetComponentsPool<T>().AsReader();
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref T Get<T>(EntityType eid)
         {

@@ -41,6 +41,15 @@ namespace CodexECS
             T[] segment = pool.Segments[page >> (Layout.SegmentShift - Layout.PageShift)];
             return new Span<T>(segment, (page << Layout.PageShift) & Layout.SegmentMask, 1 << Layout.PageShift);
         }
+
+        /// <summary>The same 64 components to read only.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ReadOnlySpan<T> Page<T>(this ComponentsReader<T> reader, in FilterChunk chunk)
+        {
+            int page = chunk.Page;
+            T[] segment = reader.Pool.Segments[page >> (Layout.SegmentShift - Layout.PageShift)];
+            return new ReadOnlySpan<T>(segment, (page << Layout.PageShift) & Layout.SegmentMask, 1 << Layout.PageShift);
+        }
     }
 
     // Page-at-a-time loops: foreach (var c in filter.Chunks()) { var a = pool.Page(c); for (ulong m = c.Mask; ...) }

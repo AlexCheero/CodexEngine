@@ -264,6 +264,20 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref T Get(int id) => ref this[id];
 
+        /// <summary>The same element to read only.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref readonly T Peek(int id)
+        {
+#if DEBUG && !ECS_PERF_TEST
+            if (!Has(id))
+                throw new EcsException($"entity {id} has no {typeof(T).Name}");
+#endif
+            return ref Segments[id >> Layout.SegmentShift][id & Layout.SegmentMask];
+        }
+
+        /// <summary>The pool to read only. A system gets one, with the declaration that goes with it, from EcsSystem.Read.</summary>
+        public ComponentsReader<T> AsReader() => new ComponentsReader<T>(this);
+
         /// <summary>
         /// Borrows membership and payload directories for a synchronous phase.
         /// Workers may write disjoint owned slots only. The caller must complete
