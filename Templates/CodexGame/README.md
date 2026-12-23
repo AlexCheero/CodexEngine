@@ -1,0 +1,21 @@
+# CodexGame
+
+A game on [CodexEngine](@ENGINE@README.md).
+
+| | |
+| --- | --- |
+| `Game/` | the simulation: components, systems, `GameSession`. No window, no graphics |
+| `Client/` | the window: input, picture, console |
+| `Art/` | sources; the build imports them into `Content/Meshes` and `Content/Textures` |
+| `Content/` | prefabs, scenes, the pipeline, input |
+| `codex.project.json` | what the engine's tools know of the game |
+
+On Windows, in PowerShell:
+
+- `./Build.ps1` builds, imports `Art/` and bakes the scenes. `./Run.ps1` builds and starts the game.
+- `./Edit.ps1` opens the editor.
+- `./Export.ps1 -Version 0.1.0` makes a folder and a zip for players in `Export/`.
+
+After cloning: `git submodule update --init --recursive`.
+
+W A S D and the mouse, Space to jump, Esc to quit, F10 or ` for the console.

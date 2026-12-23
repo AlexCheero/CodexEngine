@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+# The editor's files and the exported game
+.codex/
+/Export/
+# What the build makes of Art/ and Content/Scenes
+/Content/Baked/
+/Content/Meshes/
+/Content/Textures/

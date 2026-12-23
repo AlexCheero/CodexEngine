@@ -1,0 +1,17 @@
+{
+  "Init": [],
+  "Update": [],
+  "LateUpdate": [],
+  "FixedUpdate": [
+    {"Name": "CodexGame.PlayerMoveSystem"},
+    {
+      "Group": "Physics",
+      "Children": [
+        {"Name": "CodexEngine.Dynamics.PhysicsBodySystem"},
+        {"Name": "CodexEngine.Runtime.PhysicsStepSystem"},
+        {"Name": "CodexEngine.Dynamics.BodyPlaceSystem"}
+      ]
+    }
+  ],
+  "LateFixedUpdate": [{"Name": "CodexEngine.Runtime.Entities.TransformSystem"}]
+}

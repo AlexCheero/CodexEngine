@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "crate"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/crate.brm"},
+        "PhysicsBody": {"Layer": 1, "HalfExtents": [0.5, 0.5, 0.5], "Mass": 25}
+      }
+    }
+  ]
+}

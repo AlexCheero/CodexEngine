@@ -1,0 +1,6 @@
+newmtl ground
+Kd 0.32 0.42 0.24
+Pr 0.95
+newmtl crate
+Kd 0.62 0.42 0.22
+Pr 0.8

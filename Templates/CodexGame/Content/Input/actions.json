@@ -1,0 +1,18 @@
+{
+  "maps": {
+    "Play": {
+      "actions": {
+        "Move": {
+          "kind": "Stick",
+          "bindings": [{"up": "W", "down": "S", "left": "A", "right": "D"}, {"control": "PadLeftStick", "deadZone": 0.2, "maxZone": 0.95}]
+        },
+        "Look": {
+          "kind": "Stick",
+          "bindings": [{"control": "MouseMove", "scale": 0.1}, {"control": "PadRightStick", "scale": 160, "deadZone": 0.15, "rate": true}]
+        },
+        "Jump": ["Space", "PadA"],
+        "Quit": ["Escape"]
+      }
+    }
+  }
+}
