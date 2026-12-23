@@ -184,6 +184,8 @@ terrain/h_<x>_<z>.r16         heights: raw little-endian 16-bit, TileSamples squ
 terrain/w_<x>_<z>.png         material weights
 terrain/<layer>_<x>_<z>.png   one 8-bit image per declared layer and tile
 terrain/detail_<x>_<z>.fine   the finer blocks of a tile that has some (section 11)
+terrain/hand/hand.json        there: the terrain has a hand layer (5.5)
+terrain/hand/<x>_<z>.hand     what is changed by hand in a tile, over the files above
 ```
 
 Raw 16-bit and PNG because grids do not belong in JSON (MassFrontier's maps show the cost) and every terrain tool
@@ -220,6 +222,34 @@ jobs over tiles.
 
 Not in the first version: erosion, roads that shape
 the ground (a `[Path]` with a width that flattens under it: its own package), terrain that changes in play.
+
+### 5.5 Generated ground and hand edits
+
+A terrain can keep what is changed by hand apart from the ground a generator makes (`Runtime/Terrain/TerrainHand.cs`). The files
+beside `terrain.json` are then the generated ground, those in `hand/` the edits; the ground is the two together.
+
+- **An override, not a difference.** For each changed height, sample of materials, cell of a layer (holes and diagonals are layers)
+  and finer block the file has the hand's value and the generated value it was made over. So the ground made by hand is exactly what
+  was made, and a generated value that is another now is found by comparing, with no history kept.
+- **Read as one.** `TerrainFiles.Load` and `LoadLayer` give the sum; the runtime, the bake and the editor need nothing else.
+  `LoadGenerated` gives the generated ground alone. `Save` writes only what differs, once there is a hand layer.
+- **Overlaps** (`HandOverlap`) are edits whose generated value has changed, and those that found no room: their tile is gone, has another
+  layer or no place for a fifth material. The hand's value stands until there is an answer: `Keep`, `Carry` (a height goes along with the
+  ground below it) or `Drop`. `Fold` writes all into the ground and ends the layer; it refuses while there are overlaps.
+- A terrain without `hand/hand.json` is as before. `StartHand()` begins the layer; `StartHand(generated)` also finds what was edited
+  earlier, by comparing with the ground the generator would have made then.
+
+What a generator calls:
+
+```csharp
+var files = File.Exists(Path.Combine(folder, TerrainFiles.SettingsFile)) ? new TerrainFiles(folder) : TerrainFiles.Create(folder, settings);
+if (!files.HasHand) files.StartHand();                      // or StartHand(tiles), when the ground was edited already
+var report = files.WriteGenerated(tiles, whole: true);      // one tile at a time; only files that change are written
+Console.WriteLine(report);
+foreach (var overlap in report.Overlaps) Console.WriteLine(overlap);
+```
+
+Without a hand layer `WriteGenerated` refuses to write over ground that is there, unless told to (`over`).
 
 ## 6. The bake
 
@@ -282,7 +312,7 @@ later package. It needs the game's services built in the editor's process, which
 ### 7.3 From the command line
 
 As for prefabs and particles: `--scene <name>`, `--at x,y,z`, `--select <id or name>`, `--capture f.png`, and
-`--bake <name>` with no window, so an agent or a build script can check a level without the mouse.
+`--bake <name>` and `--hand <name>` (5.5) with no window, so an agent or a build script can check a level without the mouse.
 
 ## 8. The three games on it
 
@@ -324,6 +354,7 @@ Sizes are relative (S, M, L). Each ends with its docs: `Docs/Editor.md` for what
 | S18 (built) | Far cells | coarser levels of cells with the larger scenery and a ground of fewer samples; nothing is drawn twice | M | S16 |
 | S19 (built) | Generated layers by cell | a tool's layer in one file per cell, loaded with the cell, overridden by cell | M | S11 |
 | S20 (built) | Cells without a scene | `SceneWriter` and `SceneReader`: a game's own tool writes the format, its own loader reads it (GTA-Like's city) | S | S18 |
+| S21 (built, never run) | A whole city in the editor | the terrain streams by view, far cells are shown beyond the loaded ones with their age, hand edits lie apart from generated ground | L | S18, S19 |
 
 A first useful slice for an RTS map: S2, S5, S6, S7, S8, then a game-side bake. For a streamed city: S1 to S4, S9,
 S10, S11. S1 serves any game with attached parts and needs none of the rest.
@@ -373,6 +404,12 @@ that is large enough, each piece with the nearest cell it stands in (its home), 
 the same tiles. A piece is drawn while neither its home nor any level's cell between is there; a ground tile while no nearer
 ground has it. So cells may come in any order, and nothing is missing or drawn twice. Where a triangle of the ground is hidden
 under a mesh, the far sample is the lowest near it, so a road still lies on top; deeper skirts hide the step between two levels.
+
+A far cell also says what it was made from, in the block `codex.source` (`FarSources`): the scene's files and the ground's tiles under it,
+each with a hash (a file's with all prefabs nested in it), and for each piece the file it is of. The editor's far view leaves out by it
+what it has loaded itself, and marks what is out of date (`Docs/Editor.md`). Games do not read it. Bakes without the block load as ever;
+their age is unknown, and pieces are left out by their stable ids and by the cell their middle is in. A game's own bake can write the
+block too, with `SceneWriter.FarCell(..., blocks)` and `SourceStamps`.
 
 Not in it: meshes with fewer triangles for far away, and anything the game spawns (it is not seen from a far cell).
 

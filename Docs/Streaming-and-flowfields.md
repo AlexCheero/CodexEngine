@@ -20,6 +20,14 @@ Hierarchical levels of detail: with a coarse level whose cells are whole multipl
 `ActiveChildren(coarseKey)` returns a bit per fine child that is active. Draw the coarse cell only for the clear bits and
 the two levels never overlap, while the coarse content keeps covering a fine cell until it has loaded.
 
+The terrain's part of `Load`: `TerrainFiles.Load(x, z, buffers)` reads a tile with its grids from a `TerrainBuffers`, and
+`Terrain.Prepare(tile, buffers)` computes what `Terrain.Add` would otherwise on the calling thread; both on any thread. Give the grids
+of a tile that was removed back with `buffers.Return(tile)`, once nothing reads it any more.
+
+The editor streams a scene with the same class (`Editor/SceneLoading.cs` its cells, `TerrainLoading.cs` its ground, `FarView.cs` the
+bake's far cells). `LooseScenery` (`Rendering/Frame`) is for such a tool: a service of the world with baked cells that are drawn without
+a `SceneSet`, each piece hidden or shown as the tool says.
+
 ## PreparedShape (`Runtime/Physics/PreparedShape.cs`)
 
 `PreparedShape.Mesh(positions, indices)` and `PreparedShape.Compound(parts)` build Jolt shapes on any thread (degenerate

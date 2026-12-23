@@ -63,6 +63,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 | `Sources`, `ImportTextures`, `Importers`, `ImportManifest`, `Blender` | what is imported and how (`Docs/AssetImport.md`) |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
+| `Far` | the far levels the stock bake makes when its command line has no `--far`: `[8, 30]`, the smallest radius in each, in metres. None: no far cells |
 | `Play` | the command `PLAY` and `PLAY HERE` start the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
 | `Rebuild`, `Watch` | the commands that build it for a restart with its state kept, and that run it under `dotnet watch` (`Docs/PlayInEditor.md`) |
 
@@ -139,6 +140,12 @@ Cells of all shown scenes load near the view; the borders of those beside are da
 #### Cells, layers and looking for things
 
 - Cells within `REACH` metres (300) of the view or of what it looks at are read on other threads and appear one a frame. Those farther away go again, but not one with changes not saved or with something selected. `LOAD ALL` takes them all at once. Their sections in the list are folded until opened or until something in them is clicked in the view.
+- **Far view.** Beyond the loaded cells the editor shows the far cells of the scene's stock bake: only to look at, nothing in them can be clicked. To have them:
+  1. Name the levels in `codex.project.json` (`"Far": [8, 30]`), or bake with `CodexEditor.exe --bake <scene> --far 8,30`. A project with a `Bake` of its own needs that command beside it: the editor looks into `Baked/Scenes/<scene>` under the content folder.
+  2. Open the scene. A bake made while it is open is taken up within two seconds.
+  3. `FAR VIEW` beside `REACH` switches it off and on. It is kept with `REACH`.
+
+  A piece disappears from the far view as soon as the file it was baked from is loaded, hidden with its layer, or gone; a tile of the far ground as soon as the scene's own is loaded. Far cells that were made from other files than there are now, or over something not saved, are amber, with an amber border, and counted in the corner: `BAKE`. The files are compared every five seconds on another thread (the scene's files, the prefabs nested in them, the ground's tiles), what is not saved at once. A bake made before this was recorded, or by a game's own tool, is shown as of unknown age.
 - Undo loads the cells its step was in. A new `CellSize` loads all of them, and everything stays loaded until it is saved.
 - `LAYERS` lists each layer with `SHOWN`/`HIDDEN` and `FREE`/`LOCKED`. A locked one is seen but not clicked on, and nothing changes it. Both, and `REACH`, are how the editor shows the scene: they are kept in `.codex/view/scenes/`, not in the scene.
 - A click on a layer's name, or a name typed in the box, makes it the one new entities go to. `MOVE TO LAYER` puts the selected ones there, whole with the prefab they are part of; with an empty box it takes them out of their layer.
@@ -171,7 +178,7 @@ An image has a `SymmetryOf` that names the first of its group. It is turned as a
 #### Baking and playing
 
 - `BAKE`, beside `NEW`, runs the project's `Bake` with `{scene}` (the scene's name) and `{at}` (where the view stands, as `--at` takes it: x,y,z,yaw,pitch) filled in, on the files as they are saved. Its output shows over the foot of the view, `x` stops it and then closes the panel. It went well when it ends with 0; the terrain's layers marked `"Derived": true` are then read again.
-- A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written. On the command line `--far 8,30` adds coarser cells for far away (`README.md`, "The bake and the run-time cells").
+- A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written. `Far` in `codex.project.json`, or `--far 8,30` on the command line, adds coarser cells for far away (`README.md`, "The bake and the run-time cells"); a bake with neither takes them away again.
 - `BAKED CELLS` beside `LOAD ALL` draws the borders of the cells the stock bake made, in violet.
 - `PLAY HERE` saves, bakes and, when that went well, starts `Play`. A game that is running is ended first. It runs on when the editor closes.
 - The game started, its buttons at the foot of the window (`PLAY`, `PAUSE`, `STEP`, `STOP`), its entities (`LIVE`, F7) and what its frames take (`PROFILER`, F8): `Docs/PlayInEditor.md`.
@@ -179,11 +186,13 @@ An image has a `SymmetryOf` that names the first of its group. It is turned as a
 
 The editor knows nothing of what a bake writes. The command is run by `Editor/ProjectCommand.cs`.
 
-The work is in `Editor/SceneLoading.cs` (cells, layers, generated ones), `SceneFinder.cs` and `ScenePlacing.cs` (placing, images), none of which needs a window; `ScenePanels.cs`, `PlacingTools.cs` and `FieldShapes.cs` are the mouse and the panels.
+The work is in `Editor/SceneLoading.cs` (cells, layers, generated ones), `FarView.cs` (the far cells), `SceneFinder.cs` and `ScenePlacing.cs` (placing, images), none of which needs a window; `ScenePanels.cs`, `PlacingTools.cs` and `FieldShapes.cs` are the mouse and the panels.
 
 ### The terrain
 
-`TERRAIN` (T) gives the mouse in a scene's view to a brush, and the panel on the right to the terrain the scene names with a `TerrainRef`; T again goes back to the entities. All its tiles are loaded. The ground is drawn, stood on and clicked in both modes, and `ALL` frames it.
+`TERRAIN` (T) gives the mouse in a scene's view to a brush, and the panel on the right to the terrain the scene names with a `TerrainRef`; T again goes back to the entities. The ground is drawn, stood on and clicked in both modes, and `ALL` frames it.
+
+In a scene cut into cells the tiles come and go with the view as the cells do, within `REACH`, read on other threads. A tile with changes not saved stays. Everything works on tiles that are not loaded, too: a brush over their border, its symmetric images, undo and redo, `GroundSnap` and placing load what they touch first; `EXPORT`, `IMPORT` and `FIT DIAGONALS` go over the whole terrain. A tile that cannot be read refuses the stroke or the step, and says why: nothing is done in part. A click beyond the loaded tiles is on the far view's ground, and loads the tile. In a scene without cells all tiles are loaded.
 
 To make a map's ground from nothing:
 
@@ -218,7 +227,26 @@ The brushes; `SIZE`, `PUSH` (strength) and `SOFT` (the share of the size over wh
 - Entities with a `GroundSnap` where the ground changed are put back on it when the stroke ends, in the same step.
 - `SAVE` writes the tiles that changed. A file of the folder that changed outside is named first, as with a scene's. `RELOAD` reads the folder again, and undo brings back what was here. Tiles not saved when the window closes wait with the scene.
 
-The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `TerrainDocument.cs` (files) and `Symmetry.cs`, none of which needs a window; `TerrainTools.cs` is the mouse and the panel.
+#### Hand edits over generated ground
+
+For ground that a tool makes and that is changed by hand as well. The edits are kept apart, in `hand/` in the terrain's folder, and the tool can write new ground under them (`Docs/Scenes-and-level-editor.md`, 5.5).
+
+1. `HAND EDITS`, `KEEP THEM APART` (or `--hand <scene> --answer start`). The ground as it is in its files counts as generated from then on. Do this before the first edit; the tool can begin the layer itself and tell earlier edits from its own ground.
+2. Use the brushes as before. `SAVE` writes only what differs from the generated ground.
+3. Run the tool, `RELOAD`. Edits over ground that is another now are listed under `HAND EDITS`, by tile. They stand as they were made until you say; a click goes there.
+4. For the chosen tile or for all: `KEEP` (as made by hand), `CARRY` (heights go up and down with the ground below them) or `DROP` (as generated). It is written at once. Undo brings the old ground back as a change to save.
+5. `FOLD INTO THE GROUND`, when the ground is generated no more: the edits become the ground itself. Not undone.
+
+On the command line, with no window: `--hand <scene>` lists them, `--answer keep|carry|drop [--tiles 3_-2,3_-1]` answers, `--answer drop --all` takes every edit in the tiles, `--answer fold` folds. It ends with 2 while some wait.
+
+#### Large scenes: limits, and what was never measured
+
+- `IMPORT`, `FIT DIAGONALS` and `EXPORT` read the whole terrain and stop the editor while they run. A large brush, or its image far away, waits for the tiles it needs.
+- An undo past a `RELOAD` reads tiles that were not loaded then as their files are now. Where edges no longer meet, the tile is named; `RELOAD` again.
+- After `KEEP`, `CARRY` or `DROP`, entities with a `GroundSnap` are not put back on the ground; the bake names those that float.
+- Not verified: whether the editor stays fluent with a whole city open (39 x 26 cells of 192 m, about 158,000 props). To check: bake it with `--far 8,30`, open it with `REACH` 300, 600 and 1000, fly across it, stroke over a tile's border, undo far away. Watch the frame's time, the memory, and the hitch when a cell comes; then once with `FAR VIEW` off, to see what it costs. `LOAD ALL` is not meant for a scene of that size.
+
+The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `TerrainDocument.cs` and `TerrainLoading.cs` (files, tiles by view, the hand layer) and `Symmetry.cs`, none of which needs a window; `TerrainTools.cs` is the mouse and the panel.
 
 ### The particle effects
 
