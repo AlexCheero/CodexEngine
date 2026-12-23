@@ -117,19 +117,16 @@ namespace CodexECS
             var plan = state.Plan;
             var list = state.Registrations;
             long began = Profile ? Stopwatch.GetTimestamp() : 0;
-            _inFlightOf = list;
-#if PERFORMANCE_BENCHMARK
-            _inFlightGroup = group;
-#endif
             StartShuffle();
             try
             {
-                for (int i = node.First; i < node.End; i++)
+                // (what is registered meanwhile ticks from the next time on: the plan does not have it)
+                for (int i = node.First, last = node.End; i < last; i++)
                 {
                     if (plan.Entries[i] is { } entry)
                     {
-                        int end = Math.Min(entry.End, node.End);
-                        Begin(state, entry, i, end, force);
+                        int end = Math.Min(entry.End, last);
+                        Begin(group, state, entry, i, end, force);
                         i = end - 1;
                         continue;
                     }
@@ -140,7 +137,7 @@ namespace CodexECS
                     if (registration.Kind == SystemKind.Batch)
                     {
                         SyncPoint(registration);
-                        i = TickBatchGroup(state, i, Math.Min(plan.BatchEnd[i], node.End), force);
+                        i = TickBatchGroup(state, i, Math.Min(plan.BatchEnd[i], last), force);
                         continue;
                     }
                     var access = system.Access;
@@ -213,7 +210,7 @@ namespace CodexECS
 
         // A job system or detached group at its turn: its members that run in [first, end) of the list are gathered, its
         // commands get their place, and it runs here or becomes jobs behind what it conflicts with.
-        private void Begin(GroupState state, StageEntry entry, int first, int end, bool force)
+        private void Begin(TGroup group, GroupState state, StageEntry entry, int first, int end, bool force)
         {
             var world = World;
             bool sequential = Sequential;
@@ -235,7 +232,10 @@ namespace CodexECS
             entry.Timed = entry.Profiled || entry.Small;
 #if PERFORMANCE_BENCHMARK
             entry.Timed |= SystemTicked != null;
+            _inFlightGroup = group;
 #endif
+            // (an exclusive system may have ticked another group since the last)
+            _inFlightOf = state.Registrations;
             _inFlight.Add(entry);
             var jobs = world.Jobs;
             var dependency = jobs != null ? world.Dependencies.Get(entry.Access) : default;
