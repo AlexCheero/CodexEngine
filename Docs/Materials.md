@@ -136,7 +136,7 @@ Nothing here changes one: its passes and effects draw as they did, and `frame.Ma
 
 1. **The values from the files.** Read `MeshMaterials.Of(content, mesh)` and `MaterialFile.Load(content, name)` where the game now looks its constants up, and hand its effect the same numbers. GTA-Like keeps metalness, depth and which maps for each colour texture in `Content/Materials/materials.json`: a script can write a `.material.json` for each entry, with the relief and detail textures as `ReliefMap` and `DetailMap`, which are the packing `MaterialMaps` has. MassFrontier has classes found by a pattern in the texture's name: a parent material for each class, a child for each texture with its `BaseColorMap`, its smoothness as `Roughness` = 1 - smoothness.
 2. **A `.meshmaterials.json`** for each mesh, by the texture its surfaces name. From here the editor shows and edits the same looks.
-3. **The effect.** Either the stock one, or the game's special surface (dents, wetness, team colours) as an effect of the material's own by the contract above, with per-entity numbers in `MaterialTweak.Custom`. Where the game draws in passes of its own, `new MaterialDraws(gpu)` does what the stock passes do: `Begin(frame, pass, viewProjection)`, `Add(item)` for each `DrawItem`, `End()`.
+3. **The effect.** Either the stock one, or the game's special surface (dents, wetness, team colours) as an effect of the material's own by the contract above, with per-entity numbers in `MaterialTweak.Custom`. Where the game draws in passes of its own, a `new MaterialDraws()` does what the stock passes do: `Begin(frame, pass, viewProjection)`, `Add(item)` for each `DrawItem`, `End()`.
 
 A game that has a class named `MaterialLibrary` keeps it: inside its own namespace that one is meant.
 
