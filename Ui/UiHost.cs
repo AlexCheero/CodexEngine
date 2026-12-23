@@ -1,3 +1,4 @@
+using CodexEngine.Accessibility;
 using Gum;
 using Gum.DataTypes;
 using Gum.Forms;
@@ -140,6 +141,7 @@ public sealed class UiHost : IDisposable
     {
         if (screen.Modal) Service.ModalRoot.Children.Add(screen.Root);
         else screen.Root.AddToRoot();
+        Contrast(screen.Root);
         screen.Root.UpdateLayout();
         if (screen.Modal) FocusFirst(screen.Root);
     }
@@ -192,6 +194,56 @@ public sealed class UiHost : IDisposable
             virtualPad.Activity(time.TotalGameTime.TotalSeconds);
         }
         Service.Update(time);
+        if (accessibility?.Narration == true) Narrate(); else told = null;
+    }
+
+    // ---- Accessibility
+    AccessibilitySettings accessibility;
+    float scale = 1;
+    object told;
+
+    /// <summary>
+    /// Follows a player's settings from here on: the interface is drawn <see cref="AccessibilitySettings.TextScale"/> times as large (its
+    /// canvas is that much smaller, so screens have to be laid out by their edges); elements with a state category
+    /// <c>HighContrast</c> take its state <c>On</c> or <c>Off</c>; and the focused control is told through <see cref="Narrated"/>.
+    /// </summary>
+    public void Follow(AccessibilitySettings settings)
+    {
+        if (accessibility != null) accessibility.Changed -= Adapt;
+        accessibility = settings;
+        if (settings != null) settings.Changed += Adapt;
+        Adapt();
+    }
+
+    void Adapt()
+    {
+        scale = accessibility?.TextScale ?? 1;
+        lastWidth = lastHeight = -1;
+        for (int i = 0; i < shown.Count; i++) Contrast(shown[i].Root);
+    }
+
+    void Contrast(GraphicalUiElement root) { if (accessibility != null) root.ApplyStateRecursive("HighContrast", accessibility.HighContrast ? "On" : "Off"); }
+
+    /// <summary>With <see cref="AccessibilitySettings.Narration"/>: the text of a control that took the focus, and what kind it is (Button, CheckBox...), for a game's voice or screen reader.</summary>
+    public event Action<string, string> Narrated;
+
+    void Narrate()
+    {
+        var focused = InteractiveGue.CurrentInputReceiver as FrameworkElement;
+        if (ReferenceEquals(focused, told)) return;
+        told = focused;
+        if (focused?.Visual == null || Narrated == null) return;
+        var words = new System.Text.StringBuilder();
+        Read(focused.Visual, words);
+        Narrated(words.Length > 0 ? words.ToString() : focused.Visual.Name ?? "", focused.GetType().Name);
+    }
+
+    static void Read(GraphicalUiElement element, System.Text.StringBuilder words)
+    {
+        if (!element.Visible) return;
+        if (element is Gum.GueDeriving.TextRuntime { Text: { Length: > 0 } text }) words.Append(words.Length > 0 ? " " : "").Append(text);
+        if (element.Children == null) return;
+        for (int i = 0; i < element.Children.Count; i++) if (element.Children[i] is GraphicalUiElement child) Read(child, words);
     }
 
     // ---- Synthetic input, for previews and checks: it stands in for the devices until StopSimulating. A host whose
@@ -228,7 +280,7 @@ public sealed class UiHost : IDisposable
     void Rescale(int width, int height)
     {
         lastWidth = width; lastHeight = height;
-        Zoom = Math.Clamp(height / options.DesignHeight, options.MinZoom, options.MaxZoom);
+        Zoom = Math.Clamp(height / options.DesignHeight, options.MinZoom, options.MaxZoom) * scale;
         SystemManagers.Default.Renderer.Camera.Zoom = Zoom;
         Service.CanvasWidth = width / Zoom;
         Service.CanvasHeight = height / Zoom;
@@ -260,6 +312,7 @@ public sealed class UiHost : IDisposable
     public void Dispose()
     {
         if (options.HotReload) Service.HotReloadCompleted -= Rebind;
+        Follow(null);
         Service.Uninitialize();
     }
 
