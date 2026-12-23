@@ -32,7 +32,7 @@ public sealed class SceneryGatherSystem : EcsSystem
     readonly List<Shown> cells = new();
     readonly Func<BoundingSphere, bool> casts;
     SceneSet scenes;
-    int revision = -1;
+    int revision = -1, refilled;
 
     /// <summary>How many items the last tick put into the lists: seen, and casting.</summary>
     internal int Seen, Casting;
@@ -51,6 +51,12 @@ public sealed class SceneryGatherSystem : EcsSystem
         if (!world.TryService(out SceneSet now)) return;
         if (now != scenes || now.Revision != revision) Sort(now);
         if (cells.Count == 0 || frame.Library == null) return;
+        // (in development: a mesh has other materials than when it was first seen)
+        if (frame.Materials != null && frame.Materials.Refilled != refilled)
+        {
+            refilled = frame.Materials.Refilled;
+            foreach (var shown in cells) Array.Clear(shown.Known);
+        }
         // (without perspective nothing is smaller for being far away)
         bool flat = frame.Projection.M44 == 1;
         var view = new VisibilityView
@@ -69,7 +75,7 @@ public sealed class SceneryGatherSystem : EcsSystem
                     ref var item = ref shown.Items[i];
                     if (shown.IsCovered(i) || !Find(shown, i, ref item)) continue;
                     if (item.Opacity >= 1) frame.Opaque.Add() = item;
-                    if (item.Opacity < 1 || item.Mesh.HasBlended) frame.Blended.Add() = item;
+                    if (item.Opacity < 1 || item.Mesh.HasBlended || item.Materials is { SeenThrough: true }) frame.Blended.Add() = item;
                     Seen++;
                 }
                 foreach (int i in grid.CastersIn(c))
@@ -87,7 +93,9 @@ public sealed class SceneryGatherSystem : EcsSystem
     {
         if (shown.Known[i]) return item.Mesh != null;
         shown.Known[i] = true;
-        return frame.Library.TryGet(shown.Cell.Scenery[i].Mesh, out item.Mesh, out _);
+        if (!frame.Library.TryGet(shown.Cell.Scenery[i].Mesh, out item.Mesh, out _)) return false;
+        item.Materials = frame.Materials?.For(shown.Cell.Scenery[i].Mesh);
+        return true;
     }
 
     /// <summary>Cells came or went: keeps the grids of those that stayed.</summary>

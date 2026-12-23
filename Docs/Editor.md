@@ -59,6 +59,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Assemblies` | built assemblies with the game's components, systems and pipelines |
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
 | `Content`, `Prefabs`, `Particles`, `Scenes` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`, `Content/Scenes`) |
+| `Ui` | the Gum project (`UI/Game.gumx`) the layouts are edited in; without it the first `.gumx` under `Content` |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 | `Sources`, `ImportTextures`, `Importers`, `ImportManifest`, `Blender` | what is imported and how (`Docs/AssetImport.md`) |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
@@ -100,6 +101,10 @@ The prefab files, with the box under the search for the name (`Folder/name`; wit
 
 - The entities that came with a nested prefab are moved or deleted in that prefab, not here.
 
+The picture is the engine's stock frame. It shows the meshes' materials and the `LocalLight`s; of those that ask for shadows (`CastsShadows`) the eight that matter most in the view have them. `LIGHTS` and `MATERIAL` over the view leave them out, in prefabs and scenes. `FLAT` is the view without perspective.
+
+Under a `MeshRef`, `MATERIALS OF ITS SURFACES` lists what each surface of the mesh has. Open one and choose another: `HERE` for this entity (its `MaterialOverride`, with undo), `THE MESH` for the mesh wherever it is, written at once into `<mesh>.meshmaterials.json` and not undone by Ctrl+Z. `EDIT IT` opens the material.
+
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
 Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's systems.
 
@@ -114,7 +119,7 @@ Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's 
 - `+ PREFAB` opens the palette ("Placing"). `+ ENTITY` puts the new one beside the selected one, at the point the middle of the view looks at.
 - A click takes the whole prefab; clicking it again goes to the entity inside it. Arrow keys, Page Up and Page Down nudge by 10 cm (Shift 1 cm, Ctrl 1 m).
 - The right button held: the mouse looks round and W A S D, Q and E fly; the wheel then changes the speed (0.5 to 128 m/s) and Shift makes it four times that. With the button up those keys are the handles' again. The wheel alone goes nearer, the middle button slides.
-- A `Camera` is drawn as the outline of what it sees, a `SunLight` as an arrow the way it shines. `THROUGH` shows the selected camera's view until Esc. `LocalLight`s are not in the picture.
+- A `Camera` is drawn as the outline of what it sees, a `SunLight` as an arrow the way it shines. `THROUGH` shows the selected camera's view until Esc.
 - SAVE writes the files that changed, and only those. When one of them changed on disk since it was read, none is written and it is named; SAVE again overwrites it, `RELOAD` reads it anew.
 - Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-scenes/<scene>`).
 - `T` or `TERRAIN`: the brushes for the ground ("The terrain").
@@ -220,13 +225,24 @@ The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `Te
 `PARTICLES` (O) shows the game's particle effects in place of the prefabs, to edit as they play; O again goes back. `--particles [Folder/effect]`
 starts there. `Docs/Particles.md` has the rest: the files, the fields, checking and picturing effects from the command line.
 
+### The materials
+
+`MATERIALS` (I) shows the project's materials in place of the prefabs; I again goes back. `--material [Folder/name]` starts there, with `--capture f.png` for a picture. What the fields mean is in `Docs/Materials.md`.
+
+- Left: the search, `NEW`, `COPY`, `CHILD` (a material made from the open one, which holds only what is changed in it) and `DELETE` by the name in the box, from the content folder; then the files. `DELETE` refuses while a file names the material, and moves its file into `.codex/deleted`.
+- Middle: the material on a sphere, a cube, a plane or any mesh of the project (chosen at the lower left), in the stock frame. The left button turns the sun, `LAMP` (K) adds a white lamp with a shadow by the camera. A mesh that has the material on some surface is shown with its others as they are.
+- Right: every field. Amber: other than the parent, or than a new material. A right click puts one back. A map opens to its file, scale, shift and turn, and small pictures of the content folder's `.btex` textures. `AN EFFECT OF ITS OWN` lists the compiled effects of the content folder and the parameters of the one chosen.
+- `USED BY` looks through the materials, meshes, prefabs and scenes on disk. A click opens a material or prefab, or shows the material on that mesh. Names in the game's code are not seen.
+- A change shows at once. `SAVE` (Ctrl+S) writes the file, and the prefabs and scenes shown take it over. What is not saved when the window closes is taken up at the next start (`.codex/unsaved-materials`).
+- A material an import made says so: change a `CHILD` of it, the next import writes the file anew.
+
 ### The assets
 
 `ASSETS` (B) shows the project's files in place of the prefabs; B again goes back. `--assets` starts there. How sources become content, and every setting, is in `Docs/AssetImport.md`.
 
 - On the left: the search, the kinds, the folders with what is below them counted, and what failed or was warned of in the imports (click it for the whole message). `SOURCES` shows the source art, in its own folders.
 - In the middle: a picture of each texture and mesh. A mesh's is drawn once, from its front, and kept in `.codex/pictures`. Models with bones, materials and sounds have a word in place of one.
-- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab or an effect in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
+- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab, an effect or a material in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
 - `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
 - Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 
@@ -253,6 +269,36 @@ A state machine:
 6. What keeps the machine from running is said in red at the right; until it is put right nothing plays.
 
 Limb goals and looking are the game's to give, so the preview does not show them. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-animations`).
+
+### The timelines
+
+`TIMELINES` (L) shows the game's cutscenes (`*.timeline.json` anywhere under `Content`; `Docs/GameServices.md`) in place of the prefabs, in the scene that is open, from where the view stands there; L again goes back. `--timeline [Folder/name]` starts there, with `--scene` for the scene.
+
+- Left: the timelines, with `NEW` by the name in the box, which entity of the scene plays the open one (a `TimelinePlayer` that names its file; without one, names are looked for from the scene's root), and what is wrong with it.
+- Middle: the scene as it is at the playhead, through the timeline's own cameras (`SHOTS` off: through the view's), and under it the tracks. The scene is put back after every picture: nothing of it is changed or written. A track in red has a target the open scene lacks; the game may name it when it plays.
+- Right: the length and the note; the selected track (whose it is and which field it drives, both chosen from the scene), then the selected key or clip: its time, value, and how it goes on to the next, with the curve drawn.
+
+| | |
+|---|---|
+| `PLAY` (Space), `START` (Home), End, the arrows, dragging in the ruler | the time; the box `x` plays it slower or faster here |
+| `ADD A TRACK` | asks for the kind; its target is the entity last picked in the scene |
+| `KEY` (K) | a key at the playhead with the value there is then, the first with the value the scene has; on a track of clips a clip of a second |
+| `FROM SCENE`, `FROM VIEW` | keys of where the target stands in the scene, or, for a camera, of where the view stands and looks |
+| dragging a key, a clip or a clip's end | steps of .05 s, Shift: freely |
+| `COPY HERE` (Ctrl+D), `DELETE` (Del), Ctrl+Z, Ctrl+Y, Ctrl+S | copy to the playhead, delete, undo, redo, save |
+| the wheel over the ruler, or with Ctrl | nearer and further; `ALL` shows the whole length |
+
+A thing is not dragged about in the picture here: put it there in the scenes (N), take the key with `FROM SCENE`, and undo the move there. Sounds, signals, subtitles and animations are shown as clips and not played, and one key or clip is selected at a time. What is not saved when the editor closes waits in `.codex/unsaved-timelines`.
+
+### The layouts
+
+`LAYOUTS` (U) shows the screens and components of the game's Gum project in place of the prefabs, drawn by Gum itself as the game draws them; U again goes back. `--ui [Name]` starts there. The files stay the Gum tool's own: only what was changed is written, everything else in them stays as it was, and a file changed elsewhere since it was read is not written over unasked.
+
+- Left: the screens and components, then what is in the open one. Click to select, in the picture too.
+- Middle: the layout, with grips to move and size the selected element, in the units it is laid out in.
+- Right: its values, those it has from its base or the project's standards dimmed until they are set here; the states of the layout, each edited by itself; adding, deleting and ordering elements.
+
+Not here, and still done in the Gum tool: making, renaming or deleting screens, components and states, renaming an element, lists and references among the values (their number is shown and they are kept; a reference wins over a value set here), several elements at once, projects in the newer `.gumj` files, and baking fonts (it says when a size has none). What a game draws in classes of its own shows as what it is made from in the project. Unsaved changes wait in `.codex/unsaved-ui`.
 
 ### The pipelines
 

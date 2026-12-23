@@ -93,14 +93,15 @@ public sealed partial class EditorUi : IDisposable
     }
 
     // ---------------------------------------------------------------- panels
-    public void BeginPanel(string id, Rectangle at, Color? back = null)
+    /// <param name="wheel">The mouse wheel scrolls it; false: the caller has another use for the wheel.</param>
+    public void BeginPanel(string id, Rectangle at, Color? back = null, bool wheel = true)
     {
         panel = at; panelId = id; rowCells = 0;
         gpu.ScissorRectangle = Rectangle.Intersect(at, gpu.Viewport.Bounds);
         batch.Begin(SpriteSortMode.Deferred, BlendState.NonPremultiplied, SamplerState.PointClamp, DepthStencilState.None, Clipped);
         Fill(at, back ?? Back);
         int scroll = scrolls.GetValueOrDefault(id), most = Math.Max(0, heights.GetValueOrDefault(id) - at.Height);
-        if (at.Contains(mouse.X, mouse.Y)) scroll -= (mouse.ScrollWheelValue - lastMouse.ScrollWheelValue) * Row * 3 / 120;
+        if (wheel && at.Contains(mouse.X, mouse.Y)) scroll -= (mouse.ScrollWheelValue - lastMouse.ScrollWheelValue) * Row * 3 / 120;
         scrolls[id] = scroll = Math.Clamp(scroll, 0, most);
         x = at.X + Pad; y = at.Y + Pad - scroll; top = y;
     }
@@ -516,6 +517,64 @@ public sealed partial class EditorUi : IDisposable
         batch.End();
         batch.Begin(SpriteSortMode.Deferred, BlendState.NonPremultiplied, SamplerState.PointClamp, DepthStencilState.None, Clipped);
         pictures.Clear();
+    }
+
+    // ---------------------------------------------------------------- a drawing of the caller's own
+    /// <summary>What the mouse does to something that is dragged.</summary>
+    public enum Grip : byte { None, Pressed, Held, Let }
+
+    /// <summary>The next <paramref name="rows"/> rows, for a drawing of one's own.</summary>
+    public Rectangle Space(int rows, bool whole)
+    {
+        rowCells = 0;
+        var r = whole ? new Rectangle(panel.X, y, panel.Width - 4, Row * rows) : new Rectangle(x, y, panel.Width - Pad * 2 - 4, Row * rows - 2);
+        y += Row * rows;
+        return r;
+    }
+
+    public Point Mouse => new(mouse.X, mouse.Y);
+    /// <summary>The mouse is on it, and holds nothing.</summary>
+    public bool Under(Rectangle r) => IsOver(r);
+    public bool Pressed(Rectangle r) => IsOver(r) && Clicked;
+    public bool RightPressed(Rectangle r) => IsOver(r) && RightClicked;
+    /// <summary>Says what is under the mouse.</summary>
+    public void Tell(string what) => tip = what;
+    public void Paint(Rectangle r, Color c) { if (Visible(r)) Fill(r, c); }
+    public void Put(string text, int x, int y, Color c, int width = int.MaxValue) { if (y + Row > panel.Y && y < panel.Bottom) Write(text, x, y, c, width); }
+    public void Outline(Rectangle r, Color c, int thick = 1)
+    {
+        Fill(new Rectangle(r.X, r.Y, r.Width, thick), c); Fill(new Rectangle(r.X, r.Bottom - thick, r.Width, thick), c);
+        Fill(new Rectangle(r.X, r.Y + thick, thick, r.Height - thick * 2), c); Fill(new Rectangle(r.Right - thick, r.Y + thick, thick, r.Height - thick * 2), c);
+    }
+
+    /// <summary>
+    /// Something that is dragged by the left button: Pressed in the frame it is taken, Held while it is, Let in the frame it is
+    /// let go. <paramref name="by"/>: how far the mouse is from where it was taken.
+    /// </summary>
+    public Grip Grab(string id, Rectangle r, out Point by)
+    {
+        by = default;
+        if (held == id)
+        {
+            heldSeen = true;
+            by = new(mouse.X - heldX, mouse.Y - heldY);
+            if (mouse.LeftButton == ButtonState.Pressed) return Grip.Held;
+            held = null;
+            return Grip.Let;
+        }
+        if (!IsOver(r) || !Clicked) return Grip.None;
+        held = id; heldX = mouse.X; heldY = mouse.Y; heldSeen = true;
+        return Grip.Pressed;
+    }
+    int heldY;
+
+    /// <summary>A picture as it is, what it lets through included (outside a panel).</summary>
+    public void Picture(Texture2D picture, Rectangle at)
+    {
+        gpu.ScissorRectangle = Rectangle.Intersect(at, gpu.Viewport.Bounds);
+        batch.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp, DepthStencilState.None, Clipped);
+        batch.Draw(picture, at, Color.White);
+        batch.End();
     }
 
     /// <summary>A right click on the next <paramref name="rows"/> rows (asked before they are laid out): the shell's "back to fitted".</summary>

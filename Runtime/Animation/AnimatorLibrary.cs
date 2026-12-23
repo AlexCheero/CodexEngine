@@ -1,3 +1,5 @@
+using CodexECS;
+
 namespace CodexEngine.Runtime.Animation;
 
 /// <summary>
@@ -41,6 +43,19 @@ public sealed class AnimatorLibrary
         // (a component names the file: from the folder, with its ending)
         var name = key.ToString();
         return bySymbol[key] = Find(name.EndsWith(AnimatorFile.Extension, StringComparison.OrdinalIgnoreCase) ? name[..^AnimatorFile.Extension.Length] : name);
+    }
+
+    /// <summary>
+    /// What a timeline's Parameter tracks set: give it to <see cref="Timelines.TimelineLibrary.Parameter"/>. An entity without an
+    /// animator, or a machine without that parameter, is left alone.
+    /// </summary>
+    public void SetParameter(EcsWorld world, int entity, Entities.Symbol name, float value)
+    {
+        if (!world.Have<Animator>(entity)) return;
+        ref var animator = ref world.Get<Animator>(entity);
+        if (animator.Controller.IsEmpty) return;
+        int at = this[Find(animator.Controller)].Parameter(name.ToString());
+        if (at >= 0) animator[at] = value;
     }
 
     public AnimatorProgram this[int number] => programs[number];

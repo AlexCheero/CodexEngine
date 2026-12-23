@@ -31,7 +31,7 @@ public sealed class ExtensionHost : IEditor
         foreach (string line in Catalog.Problems) say("extensions: " + line, true);
     }
 
-    void Failed(ExtensionEntry entry) => say($"{entry.Name} failed and is off until TOOLS (K), TRY AGAIN: {entry.Fault.Message}", true);
+    void Failed(ExtensionEntry entry) => say($"{entry.Name} failed and is off until TOOLS (J), TRY AGAIN: {entry.Fault.Message}", true);
 
     /// <summary>Lays out one extension's controls. What it threw is shown in their place.</summary>
     bool Guard(ExtensionEntry entry, string id, Action what)

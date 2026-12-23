@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 using CodexECS;
+using CodexEngine.Runtime.Content;
 using CodexEngine.Runtime.Entities;
 using Microsoft.Xna.Framework;
 using N = System.Numerics;
@@ -26,7 +27,16 @@ public sealed class Inspector
     /// <summary>The controls that extensions bring, or null.</summary>
     public ExtensionHost Extensions;
 
-    public Inspector(EditorProject project, EditorUi ui) { this.project = project; this.ui = ui; }
+    readonly Action<string, bool> say;
+    readonly Action<string> openMaterial, materialsChanged;
+
+    /// <param name="openMaterial">Shows a material in its own editor.</param>
+    /// <param name="materialsChanged">Told of a file written that says which materials a mesh has.</param>
+    public Inspector(EditorProject project, EditorUi ui, Action<string, bool> say, Action<string> openMaterial, Action<string> materialsChanged)
+    { this.project = project; this.ui = ui; this.say = say; this.openMaterial = openMaterial; this.materialsChanged = materialsChanged; }
+
+    /// <summary>What was read of the meshes' materials may have changed.</summary>
+    public void Forget() => surfacesOf.Clear();
 
     static int Order(string name) => name switch { nameof(Name) => 0, nameof(LocalTransform) => 1, nameof(MeshRef) => 2, _ => 3 };
 
@@ -59,6 +69,7 @@ public sealed class Inspector
             if (!fields) continue;
             if (type.IsTag) { ui.Label("a tag: no fields"); continue; }
             if (Fields(its, "", ref value)) document.Set(id, type, value);
+            else if (value is MeshRef shows && Surfaces(document, id, node.Path, shows.Mesh)) return;
         }
         foreach (var name in node.Unknown.Keys) { ui.Space(4); ui.Label(name + ": no such component (kept as it is)", EditorUi.Red); }
         foreach (var name in changed.Where(c => node.Base.ContainsKey(c)))
@@ -85,6 +96,82 @@ public sealed class Inspector
 
     /// <summary>A component's fields of no document's: one of the running game (<see cref="LiveView"/>). True when one was changed; the value is changed in place.</summary>
     public bool Edit(string id, ref object value) => Fields(id, "", ref value);
+
+    // ---------------------------------------------------------------- the materials of a mesh's surfaces
+    /// <summary>A mesh's surfaces: the texture and the material each has of its own, and which materials were chosen by hand.</summary>
+    sealed record MeshSurfaces(string[] Textures, string[] Materials, string[] Chosen);
+    readonly Dictionary<int, MeshSurfaces> surfacesOf = new();
+
+    MeshSurfaces SurfacesOf(Symbol mesh)
+    {
+        if (surfacesOf.TryGetValue(mesh.Id, out var known)) return known;
+        MeshSurfaces found = null;
+        string name = mesh.ToString(), path = Path.Combine(project.Content, name);
+        if (name.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+            try
+            {
+                string own = Path.Combine(project.Content, MeshMaterials.FileOf(name));
+                found = new(Foundry.Content.Geometry.ReadHead(path).Surfaces.Select(s => s.Texture).ToArray(), MeshMaterials.Of(project.Content, name), File.Exists(own) ? MeshMaterials.Load(own).Materials : []);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { say(e.Message, true); }
+        return surfacesOf[mesh.Id] = found;
+    }
+
+    /// <summary>Each surface with its material and a choice of others, for this entity alone or for the mesh wherever it is. True when the document changed.</summary>
+    bool Surfaces(EntityDocument document, int id, string path, Symbol mesh)
+    {
+        if (mesh.IsEmpty || !ui.Fold(document.Key + "#" + path + ".surfaces", "MATERIALS OF ITS SURFACES") || SurfacesOf(mesh) is not { } its) return false;
+        var kind = project.Components.Find(nameof(MaterialOverride));
+        var change = kind.Have(document.World, id) ? (MaterialOverride)kind.Get(document.World, id) : default;
+        for (int i = 0; i < its.Textures.Length; i++)
+        {
+            bool canSlot = i < MaterialOverride.MostSlots;
+            Symbol here = canSlot && !change.Slots[i].IsEmpty ? change.Slots[i] : change.Material;
+            string meshHas = i < its.Materials.Length ? its.Materials[i] : "", now = here.IsEmpty ? meshHas : here.ToString();
+            string fold = $"{document.Key}#{path}.surface{i}";
+            if (!ui.Fold(fold, $"{i}: {(now.Length > 0 ? Path.GetFileName(now)[..^(now.EndsWith(MaterialFile.Extension, StringComparison.OrdinalIgnoreCase) ? MaterialFile.Extension.Length : 0)] : "its own texture")}{(here.IsEmpty ? "" : " (here)")}")) continue;
+            ui.Label(its.Textures[i].Length > 0 ? "  texture " + its.Textures[i] : "  no texture");
+            bool everywhere = forMesh.Contains(fold);
+            ui.Columns(3);
+            if (ui.Button("HERE", !everywhere, canSlot ? "What is chosen below is for this entity only (MaterialOverride)" : $"An entity can change its first {MaterialOverride.MostSlots} surfaces only", enabled: canSlot)) { forMesh.Remove(fold); everywhere = false; }
+            if (ui.Button("THE MESH", everywhere, $"What is chosen below is for the mesh wherever it is, written at once into {MeshMaterials.FileOf(mesh.ToString())}")) { forMesh.Add(fold); everywhere = true; }
+            if (ui.Button("EDIT IT", help: now, enabled: now.Length > 0)) { openMaterial(now); return false; }
+            if (!everywhere && !canSlot) continue;
+
+            string chosen = null, set = everywhere ? i < its.Chosen.Length ? its.Chosen[i] ?? "" : "" : change.Slots[i].ToString();
+            if (ui.Item(everywhere ? "as the import has it" : "as the mesh has it", set.Length == 0)) chosen = "";
+            string search = searches.GetValueOrDefault(fold, "");
+            ui.Text(fold + ".search", ref search, "search materials");
+            searches[fold] = search;
+            int shown = 0;
+            foreach (string material in project.Assets(MaterialFile.Extension))
+            {
+                if (!material.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                if (++shown > 40) { ui.Label("more: search for them"); break; }
+                if (ui.Item(material, material == set)) chosen = material;
+            }
+            if (chosen == null || chosen == set) continue;
+            if (everywhere) { Choose(mesh, its, i, chosen); return false; }
+            change.Slots[i] = Symbol.Of(chosen);
+            bool empty = change.Material.IsEmpty;
+            for (int k = 0; k < MaterialOverride.MostSlots; k++) empty &= change.Slots[k].IsEmpty;
+            if (empty) document.Remove(id, kind); else document.Set(id, kind, change);
+            return true;
+        }
+        return false;
+    }
+    /// <summary>The surfaces whose choice goes to the mesh, not the entity.</summary>
+    readonly HashSet<string> forMesh = new();
+
+    void Choose(Symbol mesh, MeshSurfaces its, int surface, string material)
+    {
+        string name = MeshMaterials.FileOf(mesh.ToString()), file = Path.Combine(project.Content, name);
+        var all = new string[Math.Max(its.Textures.Length, its.Chosen.Length)];
+        for (int i = 0; i < all.Length; i++) all[i] = i == surface ? material : i < its.Chosen.Length ? its.Chosen[i] ?? "" : "";
+        if (Array.TrueForAll(all, m => m.Length == 0)) File.Delete(file); else new MeshMaterials { Materials = all }.Save(file);
+        materialsChanged(name);
+        say($"{(material.Length > 0 ? material : "the import's own")} on surface {surface} of {mesh}, wherever it is: written to {name}", false);
+    }
 
     static string NestedIn(EntityDocument document, int id)
     {
@@ -168,7 +255,7 @@ public sealed class Inspector
             for (int i = 0; i < buffer.Length; i++)
             {
                 var v = ComponentJson.GetElement(value, i);
-                if (!Field($"{id}[{i}]", $"  {i}", null, ref v)) continue;
+                if (!Field($"{id}[{i}]", $"  {i}", info, ref v)) continue;
                 ComponentJson.SetElement(value, i, v);
                 any = true;
             }
@@ -260,7 +347,7 @@ public sealed class Inspector
     static ulong Bits(Enum value) => Convert.GetTypeCode(value) is TypeCode.UInt64 ? Convert.ToUInt64(value) : unchecked((ulong)Convert.ToInt64(value));
 
     /// <summary>Pitch, yaw and roll (degrees) that make a rotation.</summary>
-    static N.Vector3 Angles(N.Quaternion q)
+    internal static N.Vector3 Angles(N.Quaternion q)
     {
         float sine = 2 * (q.W * q.X - q.Y * q.Z);
         float pitch = MathF.Asin(Math.Clamp(sine, -1, 1)), yaw, roll;

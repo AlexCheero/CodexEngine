@@ -18,7 +18,7 @@ namespace CodexEngine.Editor;
 /// </summary>
 public sealed class EntityPicture : IDisposable
 {
-    static readonly RenderQuality Tier = RenderQuality.Ultra with { TemporalSmoothing = false, MultiSampleCount = 4, LocalShadows = 0, LightShafts = false };
+    static readonly RenderQuality Tier = RenderQuality.Ultra with { TemporalSmoothing = false, MultiSampleCount = 4, LocalShadows = 8, LocalShadowFaces = 24, LightShafts = false };
 
     /// <summary>What a scene may hold beside its meshes. (Particles are a game's to play: the particle mode shows those.)</summary>
     const FrameExtras Extras = FrameExtras.Decals | FrameExtras.Water;
@@ -46,6 +46,8 @@ public sealed class EntityPicture : IDisposable
     float shadowReach;
     readonly GraphicsDevice gpu;
     readonly string content;
+    /// <summary>The project's, kept here while the view shows meshes without them.</summary>
+    readonly MaterialLibrary materials;
     bool looksRead;
     /// <summary>The layer shown over the ground.</summary>
     string layer;
@@ -63,6 +65,7 @@ public sealed class EntityPicture : IDisposable
             SmallestDrawn = 3,
         };
         frame.Library = new MeshLibrary(name => meshes.BatchOf(frame.Meshes, name));
+        frame.Materials = materials = new MaterialLibrary(frame, content);
         world.SetService(frame);
         world.SetService(view);
         frame.LightWorlds.Add(world);
@@ -88,8 +91,10 @@ public sealed class EntityPicture : IDisposable
     /// <summary>Draws the document into the view's area of the back buffer, with the lines gathered for among its meshes.</summary>
     /// <param name="layer">A layer of the terrain to lay over the ground in colours, or null.</param>
     /// <param name="together">The scenes shown, the document among them; null: it alone.</param>
-    public void Draw(EntityDocument document, string layer = null, IReadOnlyList<SceneDocument> together = null)
+    /// <param name="moved">Its entities stand elsewhere than its last change left them, for this picture only.</param>
+    public void Draw(EntityDocument document, string layer = null, IReadOnlyList<SceneDocument> together = null, bool moved = false)
     {
+        if (moved && copies.TryGetValue(document, out var before)) before.Revision = -1;
         shown.Clear();
         shown.Add(document);
         if (together != null) foreach (var other in together) if (other != document) shown.Add(other);
@@ -98,12 +103,25 @@ public sealed class EntityPicture : IDisposable
         Shine();
         Reach();
         frame.Area = view.Area;
+        frame.Materials = view.Materials ? materials : null;
+        if (frame.LightWorlds.Count > 0 != view.LocalLights) { if (view.LocalLights) frame.LightWorlds.Add(world); else frame.LightWorlds.Clear(); }
         host.Tick(ESystemCategory.LateUpdate);
         host.Tick(ESystemCategory.Draw);
+        if (moved) copies[document].Revision = -1;
     }
 
-    /// <summary>Meshes or textures changed: every mesh is made anew from the cache when it is next drawn.</summary>
-    public void Forget() => frame.Library.Clear();
+    /// <summary>Files of the content folder changed: every mesh is made anew from the cache when it is next drawn, and what is of materials among them is read again.</summary>
+    public void Forget(IReadOnlyList<string> changed)
+    {
+        frame.Library.Clear();
+        foreach (string path in changed) materials.Reload(path);
+    }
+
+    /// <summary>Materials or which mesh has which changed, and no mesh.</summary>
+    public void ReloadMaterial(string path) => materials.Reload(path);
+
+    /// <summary>Textures of materials are still being read.</summary>
+    public bool Loading => materials.Waiting > 0;
 
     void Grounds(string wanted)
     {
@@ -171,6 +189,8 @@ public sealed class EntityPicture : IDisposable
             if (used == its.Ids.Count) its.Ids.Add(world.Create());
             int copy = its.Ids[used++];
             Take<MeshRef>(document.World, id, copy);
+            Take<MaterialOverride>(document.World, id, copy);
+            Take<MaterialTweak>(document.World, id, copy);
             Take<LocalLight>(document.World, id, copy);
             Take<Decal>(document.World, id, copy);
             if (!looksRead && document.World.Have<Decal>(id)) ReadLooks();
@@ -224,7 +244,7 @@ public sealed class EntityPicture : IDisposable
         frame.MakeShadows(wanted, wanted * 2);
     }
 
-    public void Dispose() { host.Dispose(); frame.Dispose(); }
+    public void Dispose() { host.Dispose(); frame.Materials = materials; frame.Dispose(); }
 }
 
 /// <summary>The editor's camera in place of CameraSystem: the view as <see cref="EditorView"/> has it.</summary>

@@ -44,3 +44,11 @@ Sources, each removing an allocation that happened every frame:
 
 Measured with `GtaLike.exe --ui <screen> --frames 600 --alloc` (Design/Ui.md 11 of GTA-Like): Gum allocated 0 bytes
 a frame with no screen, the HUD and the modal pause menu, before 328, 328 and 328 + 256.
+
+Sources, for scripts Gum does not lay out (off until `Ui/UiFonts.cs` installs itself):
+
+| File | Change |
+|---|---|
+| `RenderingLibrary/Graphics/IWrappedText.cs` | `IWrappedTextExtensions.ComplexLayout`, asked before Gum wraps a text, and `CharactersShown` |
+| `MonoGameGum/GueDeriving/TextRuntime.cs` | the check for characters a font lacks looks at `CharactersShown` |
+| `RenderingLibrary/Graphics/Text.cs`, `MonoGameGum/Forms/Controls/TextBoxBase.cs` | `Text.IsEdited`, set for a text box's text, whose characters are counted |

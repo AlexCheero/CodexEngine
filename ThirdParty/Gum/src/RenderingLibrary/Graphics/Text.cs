@@ -370,6 +370,9 @@ public class Text : SpriteBatchRenderableBase, IRenderableIpso, IVisible, IWrapp
         set;
     }
 
+    /// <summary>CodexEngine: a text box edits this text and counts its characters, so its lines hold them as they are.</summary>
+    public bool IsEdited { get; set; }
+
     int? maxLettersToShow;
     /// <summary>
     /// The maximum letters to display. This can be used to 

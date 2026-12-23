@@ -19,6 +19,10 @@ public struct DrawItem
     public int Motion;
     /// <summary>The layers of decals that do not lie on it, a bit each.</summary>
     public byte Refuses;
+    /// <summary>The materials of its surfaces (<see cref="MaterialLibrary.For(Runtime.Entities.Symbol)"/>), or null: drawn by the mesh's own textures and colours.</summary>
+    public MaterialSet Materials;
+    /// <summary>The entity's own changes to them: a place given by <see cref="FrameContext.Tweak"/>; 0 for none.</summary>
+    public int Tweak;
 }
 
 /// <summary>The meshes of a frame, in one array that is kept and doubled when it is full.</summary>

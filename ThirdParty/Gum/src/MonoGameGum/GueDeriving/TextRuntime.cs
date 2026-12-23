@@ -1209,6 +1209,12 @@ public class TextRuntime : InteractiveGue
             return;
         }
 
+        // CodexEngine: joined letters are characters of their own
+        if (global::RenderingLibrary.Graphics.IWrappedTextExtensions.CharactersShown is { } shown)
+        {
+            text = shown(text);
+        }
+
         if (UseAutomaticFontGrowth)
         {
             GrowFontIfNeeded(text);

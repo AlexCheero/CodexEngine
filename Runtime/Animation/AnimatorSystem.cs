@@ -1,4 +1,5 @@
 using CodexECS;
+using CodexEngine.Timelines;
 
 namespace CodexEngine.Runtime.Animation;
 
@@ -82,7 +83,7 @@ public sealed class AnimatedPoses
 /// <summary>
 /// Moves every <see cref="Animator"/> on by the <see cref="AnimationClock"/> and makes its pose, a batch of entities at a time on
 /// the job threads. Needs the services <see cref="AnimatorLibrary"/>, <see cref="AnimatedPoses"/> and the clock. Goes after what sets the
-/// parameters and before what reads the poses, events and root motion.
+/// parameters and before what reads the poses, events and root motion. A <see cref="TimelineAnimation"/> on the entity goes over the pose.
 /// </summary>
 [System(ESystemCategory.Update)]
 public sealed class AnimatorSystem : EcsBatchSystem
@@ -95,6 +96,7 @@ public sealed class AnimatorSystem : EcsBatchSystem
     readonly ComponentsPool<AnimatorEvents> events;
     readonly ComponentsPool<RootMotion> roots;
     readonly ComponentsPool<AnimatorIk> iks;
+    readonly ComponentsPool<TimelineAnimation> tracks;
     [ThreadStatic] static AnimatorRun run;
 
     public AnimatorSystem(EcsWorld world)
@@ -103,6 +105,7 @@ public sealed class AnimatorSystem : EcsBatchSystem
         bodies = world.Filter().With<Animator>().Build();
         animators = world.GetComponentsPool<Animator>(); events = world.GetComponentsPool<AnimatorEvents>();
         roots = world.GetComponentsPool<RootMotion>(); iks = world.GetComponentsPool<AnimatorIk>();
+        tracks = world.GetComponentsPool<TimelineAnimation>();
         Order().Makes<PosesCurrent>();
     }
 
@@ -150,6 +153,7 @@ public sealed class AnimatorSystem : EcsBatchSystem
             if (!a.Posed) { pose.Made = false; continue; }
             pose.Turn();
             runner.Evaluate(program, ref a.Values.Parameters, ref a.Values.Layers, pose.Kept, pose.Local);
+            if (tracks.Has(id)) runner.Overlay(program.Set, in tracks[id], pose.Local);
             pose.Local.ToModel(program.Skeleton.Parents, pose.Model);
             if (iks.Has(id)) Reach(program, pose.Model, iks[id]);
             // (its first pose has none before it: it did not move)
