@@ -41,6 +41,8 @@ At most 131,072 lines and 4,096 words are held; what goes over is counted in `Dr
 
 ## Clocks
 
+A profiler with history, stages, allocations and GPU passes, in the editor or as a file: `Docs/PlayInEditor.md`, "The profiler".
+
 - `SectionClock`: a stretch of the frame split into named sections, `Start` and a `Lap(n)` at the end of each.
 - `UpdateClock`: an update's sections and the pipeline's systems over a run of frames, printed as medians (lines begin `UPDATETIME`).
 - `GpuClock` (Rendering): the frame's GPU time with the draw's sections (lines begin `GPUTIME`). It waits for the GPU twice a frame, so the

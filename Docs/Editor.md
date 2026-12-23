@@ -62,7 +62,8 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 | `Sources`, `ImportTextures`, `Importers`, `ImportManifest`, `Blender` | what is imported and how (`Docs/AssetImport.md`) |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
-| `Play` | the command `PLAY HERE` starts the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
+| `Play` | the command `PLAY` and `PLAY HERE` start the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
+| `Rebuild`, `Watch` | the commands that build it for a restart with its state kept, and that run it under `dotnet watch` (`Docs/PlayInEditor.md`) |
 
 To set a game up:
 
@@ -167,7 +168,8 @@ An image has a `SymmetryOf` that names the first of its group. It is turned as a
 - `BAKE`, beside `NEW`, runs the project's `Bake` with `{scene}` (the scene's name) and `{at}` (where the view stands, as `--at` takes it: x,y,z,yaw,pitch) filled in, on the files as they are saved. Its output shows over the foot of the view, `x` stops it and then closes the panel. It went well when it ends with 0; the terrain's layers marked `"Derived": true` are then read again.
 - A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written. On the command line `--far 8,30` adds coarser cells for far away (`README.md`, "The bake and the run-time cells").
 - `BAKED CELLS` beside `LOAD ALL` draws the borders of the cells the stock bake made, in violet.
-- `PLAY HERE` saves, bakes and, when that went well, starts `Play`. The game is left to itself: it runs on when the editor closes.
+- `PLAY HERE` saves, bakes and, when that went well, starts `Play`. A game that is running is ended first. It runs on when the editor closes.
+- The game started, its buttons at the foot of the window (`PLAY`, `PAUSE`, `STEP`, `STOP`), its entities (`LIVE`, F7) and what its frames take (`PROFILER`, F8): `Docs/PlayInEditor.md`.
 - To see a change in a game that is already running, the game calls `SceneCells.Watch()` (`README.md`, "The bake and the run-time cells"); then `SAVE` and `BAKE` are enough.
 
 The editor knows nothing of what a bake writes. The command is run by `Editor/ProjectCommand.cs`.
