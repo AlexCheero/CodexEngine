@@ -412,7 +412,7 @@ namespace CodexECS
                 filters[i] = capturedFilters[i].Filter;
 
             var registration = new Registration(system, state.Current, active, nonPausable, filters);
-            system.Access?.IncludeOrder(system);
+            system.Access?.IncludeOrder(PipelineOrder.FactsOf(system, null, 0, active));
 #if CODEX_ACCESS_CHECKS
             CheckServices(system, takenServices);
 #endif

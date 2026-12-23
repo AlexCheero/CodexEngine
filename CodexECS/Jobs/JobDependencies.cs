@@ -111,6 +111,22 @@ namespace CodexECS
             Conflict(Reads, Writes, other.Reads, other.Writes) ||
             Conflict(ResourceReads, ResourceWrites, other.ResourceReads, other.ResourceWrites);
 
+        /// <summary>The components and resources that make the two conflict.</summary>
+        internal List<Type> CausesWith(ComponentAccess other)
+        {
+            var causes = new List<Type>();
+            void Add(List<int> writes, List<int> reads, List<int> theirWrites, List<int> theirReads, Func<int, Type> typeOf)
+            {
+                foreach (int id in writes)
+                    if (theirWrites.Contains(id) || theirReads.Contains(id)) causes.Add(typeOf(id));
+                foreach (int id in reads)
+                    if (theirWrites.Contains(id)) causes.Add(typeOf(id));
+            }
+            Add(Writes, Reads, other.Writes, other.Reads, ComponentMapping.GetTypeForId);
+            Add(ResourceWrites, ResourceReads, other.ResourceWrites, other.ResourceReads, ResourceIds.TypeOf);
+            return causes;
+        }
+
         private static bool Conflict(List<int> reads, List<int> writes, List<int> otherReads, List<int> otherWrites)
         {
             foreach (int id in writes)
@@ -143,20 +159,17 @@ namespace CodexECS
 
         /// <summary>
         /// What a system states about its order is a conflict too: whoever needs a mark waits for whoever makes or ends
-        /// it, and a system said to stand after or before another does not overlap it.
+        /// it, and a system said to stand after or before another does not overlap it. The pipeline does this as it registers a system.
         /// </summary>
-        internal void IncludeOrder(EcsSystem system)
+        public void IncludeOrder(OrderFacts order)
         {
-            WriteResource(system.GetType());
-            var order = system.Ordering;
-            if (order == null)
-                return;
-            if (order.NeedsList != null)
-                foreach (var (mark, _) in order.NeedsList) ReadResource(mark);
-            WriteAll(order.MakesList);
-            WriteAll(order.EndsList);
-            WriteAll(order.AfterList);
-            WriteAll(order.BeforeList);
+            WriteResource(order.System);
+            if (order.Needs != null)
+                foreach (var (mark, _) in order.Needs) ReadResource(mark);
+            WriteAll(order.Makes);
+            WriteAll(order.Ends);
+            WriteAll(order.After);
+            WriteAll(order.Before);
         }
 
         private void WriteAll(List<Type> types)

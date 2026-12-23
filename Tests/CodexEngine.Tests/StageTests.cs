@@ -192,7 +192,7 @@ sealed class StageJob<A, B> : EcsJobSystem, IStageSystem
 }
 
 /// <summary>How a list is run: with which threads, and whether it stands in groups.</summary>
-readonly record struct StageRun(int Threads, bool Sequential = false, long InlineBelow = 0, uint Seed = 0, StageShape Shape = StageShape.Flat);
+readonly record struct StageRun(int Threads, bool Sequential = false, long InlineBelow = 0, uint Seed = 0, StageShape Shape = StageShape.Flat, uint Fuzz = 0);
 enum StageShape
 {
     Flat,
@@ -299,6 +299,9 @@ static class StageTests
     static ulong[] Hashes(List<StageSpec> list, StageRun run, int ticks = Ticks, int entities = Entities)
     {
         using var jobs = run.Threads > 0 ? new JobScheduler(run.Threads) : null;
+#if CODEX_ACCESS_CHECKS
+        if (jobs != null) jobs.FuzzSeed = run.Fuzz;
+#endif
         var world = WorldOf(entities, jobs);
         var pipeline = new EcsPipeline<ESystemCategory>(world, Cat) { Sequential = run.Sequential, InlineBelow = run.InlineBelow, ShuffleSeed = run.Seed };
         var nodes = new List<EcsPipeline<ESystemCategory>.Node>();
@@ -332,6 +335,116 @@ static class StageTests
         }
         pipeline.Dispose();
         return hashes;
+    }
+
+    [Test]
+    public static void ShuffledWithinTheDeclarationsGivesOneWorld()
+    {
+        for (int seed = 1; seed <= Pipelines; seed++)
+        {
+            var list = Random(seed);
+            var expected = Hashes(list, new(0), 10, 2000);
+            for (uint shuffle = 1; shuffle <= 50; shuffle++) Same(expected, Hashes(list, new(0, Seed: shuffle), 10, 2000), $"pipeline {seed}, shuffled with {shuffle}");
+            Same(expected, Hashes(list, new(2, Sequential: true, Seed: 1), 10, 2000), $"pipeline {seed}, sequential and shuffled");
+        }
+    }
+
+    sealed class SharedCounter { public int Value; }
+
+    [Test]
+    public static void ShufflingShowsWhatTheTrapCannotSee()
+    {
+        static int After(uint seed)
+        {
+            int value = 0;
+            With(0, (world, pipeline) =>
+            {
+                world.SetService(new SharedCounter { Value = 1 });
+                pipeline.ShuffleSeed = seed;
+                // (both write what they said they read)
+                pipeline.Register(Cat, w => { SharedCounter shared = null; return new ProbeJob(s => shared = s.ReadsService<SharedCounter>(w), _ => shared.Value = shared.Value * 31 + 1); });
+                pipeline.Register(Cat, w => { SharedCounter shared = null; return new ProbeJobB(s => shared = s.ReadsService<SharedCounter>(w), _ => shared.Value = shared.Value * 31 + 2); });
+                for (int i = 0; i < 5; i++) pipeline.Tick(Cat);
+                value = world.Service<SharedCounter>().Value;
+            }, 10);
+            return value;
+        }
+        var worlds = new HashSet<int>();
+        for (uint seed = 1; seed <= 20; seed++)
+        {
+            int value = After(seed);
+            Check.That(value == After(seed), $"seed {seed} repeats");
+            worlds.Add(value);
+        }
+        Check.That(worlds.Count >= 2, "a missing declaration gives another world for some seed");
+    }
+
+#if CODEX_ACCESS_CHECKS
+    [Test]
+    public static void ThreadsThatTakeAnyJobGiveOneWorld()
+    {
+        for (int seed = 1; seed <= Pipelines; seed++)
+        {
+            var list = Random(seed);
+            Same(Hashes(list, new(0), 10, 2000), Hashes(list, new(4, Fuzz: (uint)seed), 10, 2000), $"pipeline {seed}, fuzzed");
+        }
+    }
+#endif
+
+    [Test]
+    public static void APipelineSaysWhatItDoes() => With(0, (world, pipeline) =>
+    {
+        world.SetService(new SharedCounter());
+        var filter = world.Filter().With<Stage0>().Build(false);
+        pipeline.Register(Cat, w => new ProbeJob(s => s.Writes<Stage1>(w), _ => { }));
+        pipeline.BeginGroup(Cat, "Move");
+        pipeline.Register(Cat, _ => new ProbeBatch(filter, s => s.Say().Write<Stage0>().Read<Stage1>().Detached()));
+        pipeline.EndGroup(Cat);
+        pipeline.Register(Cat, w => new ProbeJobB(s => { s.Reads<Stage0>(w); s.ReadsService<SharedCounter>(w); }, _ => { }));
+        pipeline.Register(Cat, w => new AccessProbeB(w, s => s.Writes<Stage2>(w))).Active = false;
+        pipeline.Register(Cat, w => new BenchBatchA(w));
+        pipeline.Register(Cat, w => new BenchBatchB(w));
+        pipeline.Register(Cat, w => new AccessProbe(w, _ => { }));
+        var text = new StringWriter { NewLine = "\n" };
+        pipeline.Describe(text);
+        const string expected =
+            "FixedUpdate: 7 systems in 3 stages\n" +
+            "  [0] ProbeJob: job, stage 1\n" +
+            "  [1] Move/ProbeBatch: detached batch, stage 1, waits for [0] (Stage1)\n" +
+            "  [2] ProbeJobB: job, stage 1, waits for [1] (Stage0)\n" +
+            "  [3] AccessProbeB: in turn, stage 1, off\n" +
+            "  -- sync point, batch group not detached: BenchBatchA, BenchBatchB\n" +
+            "  [4] BenchBatchA: batch, stage 2, with [4] to [5]\n" +
+            "  [5] BenchBatchB: batch, stage 2, with [4] to [5]\n" +
+            "  -- sync point, exclusive: AccessProbe declares nothing\n" +
+            "  [6] AccessProbe: exclusive, stage 3\n";
+        Check.That(text.ToString() == expected, $"it says:\n{text}");
+        pipeline.Profile = true;
+        for (int i = 0; i < 3; i++) pipeline.Tick(Cat);
+        text = new StringWriter();
+        pipeline.Describe(text);
+        Check.That(text.ToString().Contains("with unlimited threads this cannot run faster than"), $"with times it says more:\n{text}");
+        string file = Path.GetTempFileName();
+        pipeline.ExportProfile(file);
+        Check.That(File.ReadAllText(file).Contains("CodexEngine.Tests.ProbeJobB"), "the profile names the systems");
+        File.Delete(file);
+    });
+
+    [Test]
+    public static void TheCriticalPathIsTheLongestChain()
+    {
+        static StageFacts Job(string name, ComponentAccess access) => new() { Name = name, Kind = SystemKind.Job, Access = access };
+        static ComponentAccess New() => new();
+        var stages = new PipelineStages(
+        [
+            Job("a", New().Write<Stage0>()), Job("b", New().Write<Stage1>()), Job("c", New().Read<Stage0>().Write<Stage2>()),
+            new() { Name = "d", Kind = SystemKind.InTurn, Access = New().Read<Stage1>() },
+            new() { Name = "e", Kind = SystemKind.Exclusive },
+        ]);
+        var path = new List<int>();
+        var each = new List<double>();
+        double all = stages.CriticalPath([5, 2, 4, 1, 3], path, each);
+        Check.That(all == 12 && path.SequenceEqual([0, 2, 4]) && each.SequenceEqual([9.0, 3.0]), $"{all}: {string.Join(' ', path)}; {string.Join(' ', each)}");
     }
 
     static void Same(ulong[] expected, ulong[] got, string what)
