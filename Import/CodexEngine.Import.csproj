@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Turns source art (glTF, OBJ, images, sound; FBX and .blend through Blender) into the engine's content files (Docs/AssetImport.md).
+       Used by Tools/AssetImport and the editor. A game references it only from an assembly with importers of its own. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
+    <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
+    <ProjectReference Include="../Rendering/CodexEngine.Rendering.csproj" />
+    <InternalsVisibleTo Include="CodexEngine.Tests" />
+    <EmbeddedResource Include="blender_to_glb.py" LogicalName="blender_to_glb.py" />
+  </ItemGroup>
+</Project>

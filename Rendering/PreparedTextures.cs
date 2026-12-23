@@ -15,7 +15,29 @@ public enum TextureUse
     /// <summary>A number per channel: normals, masks, blend weights. Levels average the stored values.</summary>
     Data,
     /// <summary>RGBM radiance (rgb × alpha × 8), as baked lightmaps store it. Levels average the decoded light.</summary>
-    Radiance
+    Radiance,
+    /// <summary>A tangent-space normal map. Levels average the directions and give each its full length again.</summary>
+    Normal
+}
+
+/// <summary>How a content step wants a texture made (<see cref="TexturePreparation.Build(byte[], int, int, in TextureOptions)"/>).</summary>
+public struct TextureOptions
+{
+    public TextureUse Use;
+    /// <summary>The longest side; larger images are halved until they fit. 0: no limit.</summary>
+    public int MaxSize;
+    /// <summary>Smaller levels down to one texel.</summary>
+    public bool Mips;
+    /// <summary>BC7. An image whose sides are no powers of two is first resized to the nearest ones.</summary>
+    public bool Compress;
+    /// <summary>1 to 4: this channel alone, red to alpha, is kept, in red, green and blue. 0: all as they are.</summary>
+    public int Channel;
+    /// <summary>For a normal map with y down the picture (DirectX): turns green round.</summary>
+    public bool FlipGreen;
+    /// <summary>Above 0: alpha is a cutout tested against this, and each smaller level keeps the share that passes, so foliage does not thin out far away.</summary>
+    public float KeepCoverage;
+
+    public TextureOptions(TextureUse use) { Use = use; Mips = Compress = true; }
 }
 
 /// <summary>An image decoded and filtered off the game thread, ready for <see cref="Create"/>.</summary>
@@ -40,6 +62,51 @@ public sealed class PreparedTexture
         catch { texture.Dispose(); throw; }
         return texture;
     }
+
+    /// <summary>
+    /// Writes the engine's .btex: width, height, format (1, 3 and 5: DXT; 7: BC7; 0: RGBA8, not compressed), level count, then each
+    /// level's length and bytes.
+    /// </summary>
+    public void Write(Stream to)
+    {
+        using var w = new BinaryWriter(to, System.Text.Encoding.UTF8, leaveOpen: true);
+        w.Write(Width); w.Write(Height);
+        w.Write(Format switch { SurfaceFormat.Color => 0, SurfaceFormat.Dxt1 => 1, SurfaceFormat.Dxt3 => 3, SurfaceFormat.Dxt5 => 5, SurfaceFormat.Bc7EXT => 7, _ => throw new InvalidOperationException($"a .btex holds no {Format}") });
+        w.Write(Levels.Length);
+        foreach (var level in Levels) { w.Write(level.Length); w.Write(level); }
+    }
+
+    /// <summary>Reads a .btex, leaving out the levels longer than <paramref name="maxSize"/> while smaller ones follow. Safe on any thread.</summary>
+    public static PreparedTexture Read(string path, int maxSize = int.MaxValue)
+    {
+        using var r = new BinaryReader(File.OpenRead(path));
+        try
+        {
+            int width = r.ReadInt32(), height = r.ReadInt32();
+            var format = FormatOf(r.ReadInt32(), path);
+            int count = r.ReadInt32();
+            if (width < 1 || height < 1 || count is < 1 or > 32) throw new InvalidDataException("Not a texture: " + path);
+            int first = 0;
+            while (first < count - 1 && Math.Max(width, height) >> first > maxSize) first++;
+            var levels = new byte[count - first][];
+            for (int i = 0; i < count; i++)
+            {
+                int length = r.ReadInt32();
+                if (length < 0 || length > r.BaseStream.Length - r.BaseStream.Position) throw new InvalidDataException("Incomplete texture: " + path);
+                if (i < first) r.BaseStream.Seek(length, SeekOrigin.Current);
+                else r.BaseStream.ReadExactly(levels[i - first] = new byte[length]);
+            }
+            return new PreparedTexture { Width = Math.Max(1, width >> first), Height = Math.Max(1, height >> first), Format = format, Levels = levels };
+        }
+        catch (EndOfStreamException e) { throw new InvalidDataException("Incomplete texture: " + path, e); }
+    }
+
+    /// <summary>The format a .btex's third number stands for.</summary>
+    internal static SurfaceFormat FormatOf(int code, string name) => code switch
+    {
+        0 => SurfaceFormat.Color, 1 => SurfaceFormat.Dxt1, 3 => SurfaceFormat.Dxt3, 5 => SurfaceFormat.Dxt5, 7 => SurfaceFormat.Bc7EXT,
+        _ => throw new InvalidDataException("Not a texture this reads: " + name)
+    };
 }
 
 /// <summary>
@@ -177,6 +244,159 @@ public static class TexturePreparation
         return new PreparedTexture { Width = texture.Width, Height = texture.Height, Format = SurfaceFormat.Bc7EXT, Levels = levels };
     }
 
+    /// <summary>
+    /// The same with everything a content step can ask for: a size limit, one channel, compression of any use, levels or none. The
+    /// pixels are RGBA8; the array may be changed. Safe on any thread.
+    /// </summary>
+    public static PreparedTexture Build(byte[] rgba, int width, int height, in TextureOptions options)
+    {
+        var use = options.Use;
+        if (options.Channel is >= 1 and <= 4)
+            for (int i = 0, from = options.Channel - 1; i < rgba.Length; i += 4)
+            {
+                byte v = rgba[i + from];
+                rgba[i] = rgba[i + 1] = rgba[i + 2] = v; rgba[i + 3] = 255;
+            }
+        if (options.FlipGreen) for (int i = 1; i < rgba.Length; i += 4) rgba[i] = (byte)(255 - rgba[i]);
+        if (options.Compress && (!BitOperations.IsPow2(width) || !BitOperations.IsPow2(height) || width < 4 || height < 4))
+        {
+            int w = Nearest(width), h = Nearest(height);
+            rgba = Store(Resize(rgba, width, height, w, h, use), w * h, use);
+            (width, height) = (w, h);
+        }
+        while (options.MaxSize > 0 && Math.Max(width, height) > options.MaxSize && Math.Max(width, height) > 1)
+        {
+            int w = Math.Max(1, width / 2), h = Math.Max(1, height / 2);
+            // (a compressed image keeps whole blocks)
+            if (options.Compress && Math.Min(w, h) < 4) break;
+            rgba = Store(HalveSource(rgba, width, height, w, h, use), w * h, use);
+            (width, height) = (w, h);
+        }
+
+        int count = options.Mips ? BitOperations.Log2((uint)Math.Max(width, height)) + 1 : 1;
+        var levels = new byte[count][];
+        levels[0] = options.Compress ? Bc7.Encode(rgba, width, height) : rgba;
+        float covered = options.KeepCoverage > 0 ? Coverage(rgba, options.KeepCoverage, 1) : 0;
+        float[] light = null;
+        for (int level = 1, w = width, h = height; level < count; level++)
+        {
+            int nw = Math.Max(1, w / 2), nh = Math.Max(1, h / 2);
+            light = light == null ? HalveSource(rgba, w, h, nw, nh, use) : Halve(light, w, h, nw, nh);
+            w = nw; h = nh;
+            var stored = Store(light, w * h, use);
+            // (the stored level only: the next one averages what was there)
+            if (covered > 0) KeepCovered(stored, options.KeepCoverage, covered);
+            levels[level] = options.Compress ? Bc7.Encode(stored, w, h) : stored;
+        }
+        return new PreparedTexture { Width = width, Height = height, Format = options.Compress ? SurfaceFormat.Bc7EXT : SurfaceFormat.Color, Levels = levels };
+    }
+
+    /// <summary>The power of two nearest to a side, at least 4.</summary>
+    static int Nearest(int side)
+    {
+        int below = 1 << BitOperations.Log2((uint)side);
+        return Math.Max(4, side - below < below * 2 - side ? below : below * 2);
+    }
+
+    /// <summary>The share of texels whose alpha, scaled, passes a cutoff.</summary>
+    static float Coverage(byte[] rgba, float cutoff, float scale)
+    {
+        int passed = 0;
+        for (int i = 3; i < rgba.Length; i += 4) if (rgba[i] / 255f * scale >= cutoff) passed++;
+        return passed / (rgba.Length / 4f);
+    }
+
+    /// <summary>Scales a level's alpha until the wanted share passes.</summary>
+    static void KeepCovered(byte[] rgba, float cutoff, float wanted)
+    {
+        float low = 0, high = 8;
+        for (int i = 0; i < 12; i++) { float middle = (low + high) / 2; if (Coverage(rgba, cutoff, middle) < wanted) low = middle; else high = middle; }
+        for (int i = 3; i < rgba.Length; i += 4) rgba[i] = (byte)Math.Min(255, rgba[i] * high + .5f);
+    }
+
+    /// <summary>
+    /// RGBA8 pixels at another size, in the space their use averages in: each new texel is the mean of those it covers, or lies between
+    /// the nearest two where the image grows.
+    /// </summary>
+    static float[] Resize(byte[] rgba, int w, int h, int nw, int nh, TextureUse use)
+    {
+        var colour = use == TextureUse.Colour ? DisplayToLinear : Unit;
+        var across = new float[nw * h * 4];
+        for (int x = 0; x < nw; x++)
+        {
+            var (first, last, from, to) = Covered(x, w, nw);
+            for (int s = first; s <= last; s++)
+            {
+                float share = Share(s, first, last, from, to, w >= nw);
+                if (share == 0) continue;
+                int column = Math.Clamp(s, 0, w - 1);
+                for (int y = 0; y < h; y++)
+                {
+                    int i = (y * w + column) * 4, o = (y * nw + x) * 4;
+                    float a = Unit[rgba[i + 3]], scale = use == TextureUse.Radiance ? a * 8 : 1;
+                    across[o] += colour[rgba[i]] * scale * share; across[o + 1] += colour[rgba[i + 1]] * scale * share;
+                    across[o + 2] += colour[rgba[i + 2]] * scale * share; across[o + 3] += (use == TextureUse.Radiance ? 1 : a) * share;
+                }
+            }
+        }
+        if (h == nh) return across;
+        var result = new float[nw * nh * 4];
+        for (int y = 0; y < nh; y++)
+        {
+            var (first, last, from, to) = Covered(y, h, nh);
+            for (int s = first; s <= last; s++)
+            {
+                float share = Share(s, first, last, from, to, h >= nh);
+                if (share == 0) continue;
+                int i = Math.Clamp(s, 0, h - 1) * nw * 4, o = y * nw * 4;
+                for (int k = 0; k < nw * 4; k++) result[o + k] += across[i + k] * share;
+            }
+        }
+        return result;
+
+        // Shrinking: the source texels under the new one. Growing: the two whose middles lie round its middle.
+        static (int First, int Last, float From, float To) Covered(int at, int size, int wanted)
+        {
+            float step = (float)size / wanted;
+            if (size >= wanted) { float from = at * step, to = from + step; return ((int)from, Math.Min(size, (int)MathF.Ceiling(to - 1e-4f)) - 1, from, to); }
+            float middle = (at + .5f) * step - .5f;
+            int first = (int)MathF.Floor(middle);
+            return (first, first + 1, middle, step);
+        }
+        static float Share(int s, int first, int last, float from, float to, bool shrinks)
+        {
+            if (shrinks) return Math.Max(0, (Math.Min(s + 1, to) - Math.Max(s, from)) / (to - from));
+            float t = from - first;
+            return s == first ? 1 - t : t;
+        }
+    }
+
+    /// <summary>
+    /// An image file's pixels as RGBA8: PNG of 8 or 16 bits a channel with the colour under zero alpha as it is, and what the
+    /// framework's decoder reads (JPEG, TGA, BMP, PNG with a palette). Safe on any thread.
+    /// </summary>
+    public static byte[] Decode(byte[] file, out int width, out int height)
+    {
+        if (CodexEngine.Runtime.PngImage.TryDecode(file, out var image))
+        {
+            (width, height) = (image.Width, image.Height);
+            if (image.Channels == 4 && image.BitDepth == 8) return image.Data;
+            var rgba = new byte[width * height * 4];
+            int size = image.BitDepth / 8, pixel = image.Channels * size;
+            // (16 bits: the high byte, which is stored first)
+            for (int from = 0, to = 0; to < rgba.Length; from += pixel, to += 4)
+            {
+                bool grey = image.Channels < 3;
+                rgba[to] = image.Data[from]; rgba[to + 1] = image.Data[grey ? from : from + size]; rgba[to + 2] = image.Data[grey ? from : from + 2 * size];
+                rgba[to + 3] = image.Channels switch { 2 => image.Data[from + size], 4 => image.Data[from + 3 * size], _ => 255 };
+            }
+            return rgba;
+        }
+        using var stream = new MemoryStream(file);
+        Texture2D.TextureDataFromStreamEXT(stream, out width, out height, out var pixels);
+        return pixels;
+    }
+
     static readonly float[] DisplayToLinear = Table(c => c <= .04045f ? c / 12.92f : MathF.Pow((c + .055f) / 1.055f, 2.4f));
     static readonly float[] Unit = Table(c => c);
     static float[] Table(Func<float, float> f) { var t = new float[256]; for (int i = 0; i < 256; i++) t[i] = f(i / 255f); return t; }
@@ -241,6 +461,13 @@ public static class TexturePreparation
         {
             float r = light[i], g = light[i + 1], b = light[i + 2];
             if (use == TextureUse.Colour) { bytes[i] = Byte(Display(r)); bytes[i + 1] = Byte(Display(g)); bytes[i + 2] = Byte(Display(b)); bytes[i + 3] = Byte(light[i + 3]); }
+            else if (use == TextureUse.Normal)
+            {
+                var n = new System.Numerics.Vector3(r * 2 - 1, g * 2 - 1, b * 2 - 1);
+                float length = n.Length();
+                n = length > 1e-4f ? n / length : System.Numerics.Vector3.UnitZ;
+                bytes[i] = Byte(n.X * .5f + .5f); bytes[i + 1] = Byte(n.Y * .5f + .5f); bytes[i + 2] = Byte(n.Z * .5f + .5f); bytes[i + 3] = Byte(light[i + 3]);
+            }
             else if (use == TextureUse.Data) { bytes[i] = Byte(r); bytes[i + 1] = Byte(g); bytes[i + 2] = Byte(b); bytes[i + 3] = Byte(light[i + 3]); }
             else
             {
@@ -277,11 +504,7 @@ public static class TexturePreparation
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var w = new BinaryWriter(File.Create(temporary)))
-            {
-                w.Write(texture.Width); w.Write(texture.Height); w.Write(7); w.Write(texture.Levels.Length);
-                foreach (var level in texture.Levels) { w.Write(level.Length); w.Write(level); }
-            }
+            using (var file = File.Create(temporary)) texture.Write(file);
             File.Move(temporary, path, true);
         }
         finally { File.Delete(temporary); }

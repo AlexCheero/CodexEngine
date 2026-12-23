@@ -454,6 +454,68 @@ public sealed class EditorUi : IDisposable
         return over && Clicked ? Math.Clamp((mouse.X - r.X) / (float)r.Width, 0, 1) : -1;
     }
 
+    /// <summary>One of <see cref="Tiles"/>: a picture, or a word in its place, over a name.</summary>
+    public readonly record struct Tile(Texture2D Picture, string Word, string Name, bool Selected, Color? Ink = null, string Help = null);
+
+    readonly List<(Texture2D Picture, Rectangle At)> pictures = new();
+
+    /// <summary>A field of pictures as many side by side as fit. Only those in sight are asked for. Returns the one clicked, or -1.</summary>
+    public int Tiles(int count, int size, Func<int, Tile> tile)
+    {
+        rowCells = 0;
+        const int gap = 8;
+        int across = Math.Max(1, (panel.Width - Pad * 2 - 4) / (size + gap)), high = size + Row + gap, rows = (count + across - 1) / across, clicked = -1;
+        int first = Math.Max(0, (panel.Y - y) / high), last = Math.Min(rows, (panel.Bottom - y) / high + 1);
+        pictures.Clear();
+        for (int i = first * across; i < Math.Min(count, last * across); i++)
+        {
+            var box = new Rectangle(x + i % across * (size + gap), y + i / across * high, size, size + Row);
+            var t = tile(i);
+            bool over = IsOver(box);
+            if (over && t.Help != null) tip = t.Help;
+            if (over && Clicked) clicked = i;
+            Fill(new Rectangle(box.X - 2, box.Y - 2, size + 4, size + Row + 4), t.Selected ? On : over ? Over : Bar);
+            Fill(new Rectangle(box.X, box.Y, size, size), Well);
+            if (t.Picture != null) pictures.Add((t.Picture, Fitted(t.Picture, new Rectangle(box.X, box.Y, size, size))));
+            else Write(t.Word, box.X + Math.Max(2, (size - t.Word.Length * font.Advance) / 2), box.Y + (size - font.Height) / 2, Dim, size - 2);
+            Write(t.Name, box.X + 2, box.Y + size + 2, t.Ink ?? Ink, size - 2);
+        }
+        y += rows * high;
+        DrawPictures();
+        return clicked;
+    }
+
+    /// <summary>A picture as wide as the panel, or as high as this if that is less.</summary>
+    public void Picture(Texture2D picture, int high)
+    {
+        rowCells = 0;
+        var at = new Rectangle(x, y, panel.Width - Pad * 2 - 4, high);
+        y += high + 4;
+        if (!Visible(at)) return;
+        pictures.Clear();
+        pictures.Add((picture, Fitted(picture, at)));
+        DrawPictures();
+    }
+
+    static Rectangle Fitted(Texture2D picture, Rectangle inside)
+    {
+        float scale = Math.Min((float)inside.Width / picture.Width, (float)inside.Height / picture.Height);
+        int w = Math.Max(1, (int)(picture.Width * scale)), h = Math.Max(1, (int)(picture.Height * scale));
+        return new(inside.X + (inside.Width - w) / 2, inside.Y + (inside.Height - h) / 2, w, h);
+    }
+
+    // As they are stored, whatever their alpha is for, and smooth: so apart from the letters.
+    void DrawPictures()
+    {
+        if (pictures.Count == 0) return;
+        batch.End();
+        batch.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.LinearClamp, DepthStencilState.None, Clipped);
+        foreach (var (picture, at) in pictures) batch.Draw(picture, at, Color.White);
+        batch.End();
+        batch.Begin(SpriteSortMode.Deferred, BlendState.NonPremultiplied, SamplerState.PointClamp, DepthStencilState.None, Clipped);
+        pictures.Clear();
+    }
+
     /// <summary>A right click on the next <paramref name="rows"/> rows (asked before they are laid out): the shell's "back to fitted".</summary>
     public bool RightClickNext(int rows = 1) => RightClicked && held == null && panel.Contains(mouse.X, mouse.Y)
         && new Rectangle(x, y, panel.Width - Pad * 2, Row * rows).Contains(mouse.X, mouse.Y);

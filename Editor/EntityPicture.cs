@@ -93,6 +93,9 @@ public sealed class EntityPicture : IDisposable
         host.Tick(ESystemCategory.Draw);
     }
 
+    /// <summary>Meshes or textures changed: every mesh is made anew from the cache when it is next drawn.</summary>
+    public void Forget() => frame.Library.Clear();
+
     void Grounds(string wanted)
     {
         wantedGrounds.Clear(); groundKeys.Clear();

@@ -32,10 +32,13 @@ public sealed class EditorProject
         public string Play { get; set; }
         /// <summary>Folders with textures, besides a Textures folder next to a mesh's own.</summary>
         public string[] Textures { get; set; } = [];
+        /// <summary>The folder in the content where imports put the textures of models (Docs/AssetImport.md).</summary>
+        public string ImportTextures { get; set; } = "Textures";
     }
 
     public readonly string Root, Name, Content, Particles, Scenes;
     public readonly string[] Textures;
+    readonly string ImportTextures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
     public readonly string Bake, Play;
     public readonly ComponentCatalog Components;
@@ -55,6 +58,7 @@ public sealed class EditorProject
         Content = Path.Combine(Root, file.Content);
         Particles = Path.Combine(Root, file.Particles);
         Scenes = Path.Combine(Root, file.Scenes);
+        ImportTextures = Path.Combine(Content, file.ImportTextures);
         Bake = file.Bake; Play = file.Play;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
@@ -132,4 +136,20 @@ public sealed class EditorProject
         return assets[extension] = found;
     }
     readonly Dictionary<string, string[]> assets = new();
+
+    /// <summary>The content folder has other files than before: <see cref="Assets"/> looks again.</summary>
+    public void ForgetAssets() => assets.Clear();
+
+    /// <summary>The file of a texture a mesh names, or null: beside the mesh's folder, in the project's texture folders, or where imports put them.</summary>
+    /// <param name="mesh">The mesh's full path.</param>
+    public string TextureFile(string mesh, string name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        // (a texture's name may carry a mark for the game after a bar)
+        var stem = Path.GetFileNameWithoutExtension(name.Split('|')[0]);
+        foreach (var folder in Textures.Prepend(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(mesh), "..", "Textures"))).Append(ImportTextures))
+            foreach (var ending in new[] { ".btex", ".png" })
+                if (Path.Combine(folder, stem + ending) is var path && File.Exists(path)) return path;
+        return null;
+    }
 }
