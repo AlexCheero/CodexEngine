@@ -140,6 +140,28 @@ public sealed class FrameContext : IDisposable
     }
 
     /// <summary>
+    /// Material files on the meshes' surfaces; null (the default): meshes are drawn by their own textures and colours. Set it
+    /// before the first mesh is loaded. The context disposes it.
+    /// </summary>
+    public MaterialLibrary Materials;
+    /// <summary>The draws of the stock pass that is on, with materials. A pass has them to itself from its Begin to its last draw.</summary>
+    public MaterialDraws MaterialDraws => materialDraws ??= new MaterialDraws();
+    MaterialDraws materialDraws;
+    MaterialTweak[] tweaks = [new() { Color = System.Numerics.Vector3.One, Emissive = System.Numerics.Vector3.One, Roughness = 1 }, default];
+    int tweakCount = 1;
+
+    /// <summary>Keeps an entity's changes to its materials for this frame's draws; the answer is a <see cref="DrawItem.Tweak"/>.</summary>
+    public int Tweak(in MaterialTweak tweak)
+    {
+        if (tweakCount == tweaks.Length) { long before = GC.GetAllocatedBytesForCurrentThread(); Array.Resize(ref tweaks, tweakCount * 2); CodexEngine.Diagnostics.PoolGrowth.Since(before); }
+        tweaks[tweakCount] = tweak;
+        return tweakCount++;
+    }
+    internal ref readonly MaterialTweak TweakOf(int place) => ref tweaks[place < tweakCount ? place : 0];
+    /// <summary>With the lists they belong to.</summary>
+    internal void ForgetTweaks() => tweakCount = 1;
+
+    /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
     /// below 1) and, a second time, those of <see cref="Opaque"/> that have glass in them. Filled in LateUpdate and cleared
     /// there by the one that fills them (<see cref="MeshGatherSystem"/>), never by a pass: a Draw without a LateUpdate
@@ -328,6 +350,7 @@ public sealed class FrameContext : IDisposable
         foreach (var more in MoreTerrains) more.Dispose();
         MoreTerrains.Clear();
         Motion?.Dispose(); Motion = null;
+        Materials?.Dispose(); Materials = null; materialDraws?.Dispose(); materialDraws = null;
         Decals?.Library.Dispose(); Decals?.Dispose(); Decals = null; stockDecals?.Dispose(); stockDecals = null; decalSurface = null;
         Water?.Dispose(); Water = null;
         Particles?.Dispose(); Particles = null; stockParticles?.Dispose(); stockParticles = null; particleSurface = null; Last = default;

@@ -9,15 +9,15 @@ namespace CodexEngine.Editor;
 
 public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null, bool Particles = false, string Particle = null,
     float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null, bool Assets = false, string Profile = null, bool Animations = false, string Animation = null,
-    bool Layouts = false, string Layout = null, bool Timelines = false, string Timeline = null);
+    bool Layouts = false, string Layout = null, bool Timelines = false, string Timeline = null, bool Materials = false, string Material = null);
 
 /// <summary>What the window shows.</summary>
-enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Assets, Animations, Layouts, Timelines, Live, Profiler }
+enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Materials, Assets, Animations, Layouts, Timelines, Live, Profiler }
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
 /// middle, the selected one's components on the right; or in their place the project's scenes (<see cref="SceneView"/>), its
-/// pipelines (<see cref="PipelineView"/>), its particle effects (<see cref="ParticleView"/>), its animation
+/// pipelines (<see cref="PipelineView"/>), its particle effects (<see cref="ParticleView"/>), its materials (<see cref="MaterialView"/>), its animation
 /// (<see cref="AnimationView"/>), its timelines (<see cref="TimelineView"/>), its interface's screens
 /// (<see cref="LayoutView"/>) or its files (<see cref="AssetBrowser"/>).
 /// A tool: it allocates where that is simpler.
@@ -41,6 +41,7 @@ public sealed class EditorApp : Game
     PipelineView pipelines;
     ParticleView particles;
     AnimationView animations;
+    MaterialView materials;
     /// <summary>There from the start: it imports while anything else is shown.</summary>
     AssetBrowser assets;
     AssetPictures assetPictures;
@@ -86,13 +87,13 @@ public sealed class EditorApp : Game
     {
         ui = new EditorUi(GraphicsDevice, Path.Combine(AppContext.BaseDirectory, "Fonts"));
         view = new EditorView(GraphicsDevice);
-        inspector = new Inspector(project, ui);
+        inspector = new Inspector(project, ui, (line, bad) => Say(line, bad), OpenMaterial, MaterialsChanged);
         meshes = new MeshCache(GraphicsDevice, project);
         entities = new EntityEditor(project, ui, view, input, meshes, (line, bad) => Say(line, bad));
         prefabs = project.Prefabs.Keys();
         assetPictures = new AssetPictures(GraphicsDevice, project);
         assets = new AssetBrowser(project, ui, assetPictures, importing: options.Capture == null, (line, bad) => Say(line, bad), key => { Switch(EditorMode.Prefabs); Open(key); },
-            key => { Switch(EditorMode.Particles); particles.Open(key); }, key => { Switch(EditorMode.Animations); animations.Open(key); }, PlaceAsset);
+            key => { Switch(EditorMode.Particles); particles.Open(key); }, key => { Switch(EditorMode.Animations); animations.Open(key); }, OpenMaterial, PlaceAsset);
         assets.Changed += Reimported;
         play = new PlayTools(GraphicsDevice, project, ui, inspector, (line, bad) => Say(line, bad), Keep) { Here = () => scenes?.Here };
         TakeUpUnsaved();
@@ -110,6 +111,7 @@ public sealed class EditorApp : Game
         else if (options.Timelines) Switch(EditorMode.Timelines);
         else if (options.Scenes) Switch(EditorMode.Scenes);
         else if (options.Animations) Switch(EditorMode.Animations);
+        else if (options.Materials) Switch(EditorMode.Materials);
         else if (options.Assets) Switch(EditorMode.Assets);
     }
 
@@ -118,7 +120,9 @@ public sealed class EditorApp : Game
     {
         meshes.Forget(changed);
         play?.Wrote(changed);
-        picture?.Forget();
+        picture?.Forget(changed);
+        materials?.Reimported(changed);
+        inspector.Forget();
         animations?.Changed(changed);
         var keys = changed.Where(p => p.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase))
             .Select(p => Path.GetRelativePath(project.Prefabs.Folder, Path.Combine(project.Content, p)).Replace('\\', '/')).Where(p => !p.StartsWith("../")).Select(p => p[..^PrefabFile.Extension.Length]).ToArray();
@@ -139,6 +143,17 @@ public sealed class EditorApp : Game
         if (scenesLast ? scenes?.Any != true : document == null) { Say("open a prefab or a scene first", bad: true); return; }
         Switch(scenesLast ? EditorMode.Scenes : EditorMode.Prefabs);
         if (scenesLast ? scenes.Place(prefab, mesh) : mesh != null ? entities.AddMesh(mesh) : entities.Add(prefab)) Say($"placed {prefab ?? mesh}");
+    }
+
+    void OpenMaterial(string name) { if (mode != EditorMode.Materials) Switch(EditorMode.Materials); materials.Open(name); }
+
+    /// <summary>A material was written or taken away, or which of them a mesh has: a file from the content folder.</summary>
+    void MaterialsChanged(string file)
+    {
+        picture?.ReloadMaterial(file);
+        materials?.Reimported([file]);
+        inspector.Forget();
+        assets.LookAgain();
     }
 
     EntityPicture Picture => picture ??= new EntityPicture(GraphicsDevice, view, meshes, project.Content);
@@ -179,6 +194,11 @@ public sealed class EditorApp : Game
                 break;
             case EditorMode.Layouts:
                 layouts ??= new LayoutView(this, project, ui, (line, bad) => Say(line, bad), options.Layout);
+                break;
+            case EditorMode.Materials:
+                view.Orthographic = false;
+                materials ??= new MaterialView(GraphicsDevice, project, ui, view, meshes, assetPictures, (line, bad) => Say(line, bad),
+                    key => { if (mode != EditorMode.Prefabs) Switch(EditorMode.Prefabs); Open(key); }, MaterialsChanged, assets.SourceOf, options.Material);
                 break;
         }
     }
@@ -263,6 +283,7 @@ public sealed class EditorApp : Game
             if (input.Pressed(Keys.M)) Switch(EditorMode.Animations);
             if (input.Pressed(Keys.U)) Switch(EditorMode.Layouts);
             if (input.Pressed(Keys.L)) Switch(EditorMode.Timelines);
+            if (input.Pressed(Keys.I)) Switch(EditorMode.Materials);
         }
         LiveKeys();
         switch (mode)
@@ -275,16 +296,17 @@ public sealed class EditorApp : Game
             case EditorMode.Scenes: DrawScenes(screen, area, bar, dt); break;
             case EditorMode.Assets: DrawAssets(screen, area, bar); break;
             case EditorMode.Animations: DrawAnimations(screen, area, bar, dt); break;
+            case EditorMode.Materials: DrawMaterials(screen, area, bar, dt); break;
             default: DrawPrefabs(screen, area, bar); break;
         }
 
         // A change is one step of undo once the hand lets go.
         if (document != null && !ui.Holding && !ui.Typing && !entities.Busy) document.Settle();
-        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); animations?.Settle(); pipelines?.Settle(); layouts?.Settle(); timelines?.Settle(); }
+        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); animations?.Settle(); pipelines?.Settle(); layouts?.Settle(); timelines?.Settle(); materials?.Settle(); }
         var shown = mode switch
         {
             EditorMode.Pipelines => pipelines.Title, EditorMode.Particles => particles.Title, EditorMode.Scenes => scenes.Title, EditorMode.Assets => assets.Title, EditorMode.Animations => animations.Title,
-            EditorMode.Layouts => layouts.Title, EditorMode.Timelines => timelines.Title,
+            EditorMode.Materials => materials.Title, EditorMode.Layouts => layouts.Title, EditorMode.Timelines => timelines.Title,
             EditorMode.Live => play.Live.Title, EditorMode.Profiler => play.Profiler.Title,
             _ => (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""),
         };
@@ -295,6 +317,8 @@ public sealed class EditorApp : Game
         // (a scene is there once the cells near the view are)
         if (mode is EditorMode.Scenes or EditorMode.Timelines && scenes.Loading) return;
         if (mode == EditorMode.Assets && frames >= 2 && assets.Loading) return;
+        // (and materials once their textures are)
+        if (mode == EditorMode.Materials && (frames >= 2 && materials.Loading || assetPictures.Waiting) || mode is EditorMode.Prefabs or EditorMode.Scenes && picture?.Loading == true) return;
         frames++;
         if (mode != EditorMode.Particles || options.At == null) { if (frames == 5) { Capture(options.Capture); Exit(); } return; }
         // Pictures of an effect at moments of its life, the same ones each run: a frame is 1/60 s.
@@ -440,6 +464,21 @@ public sealed class EditorApp : Game
         ui.Words(view.Labels, view.Area);
         TopBar(new Rectangle(0, 0, screen.Width, bar));
         animations.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X, picture.Bottom, area.Width, area.Height - picture.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawMaterials(Rectangle screen, Rectangle area, int bar, float dt)
+    {
+        bool inView = area.Contains(input.Mouse.X, input.Mouse.Y) && !ui.Holding;
+        if (!ui.Typing && !ui.Holding) materials.Shortcuts(input.Pressed, input.Ctrl, input.Shift);
+        Camera(inView);
+        materials.Turn(input, inView);
+        view.Begin(area);
+        GraphicsDevice.Clear(EditorUi.Edge);
+        materials.Scene(options.Capture != null ? 1f / 60 : dt);
+        Over(true);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        materials.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
     }
 
@@ -683,9 +722,9 @@ public sealed class EditorApp : Game
     void TopBar(Rectangle at)
     {
         // (its own width: the word is longer than a column of the others)
-        int first = ui.Letter * 74;
+        int first = ui.Letter * 84;
         ui.BeginPanel("top first", new Rectangle(at.X, at.Y, first, at.Height), EditorUi.Edge);
-        ui.Columns(7);
+        ui.Columns(8);
         EditorMode? to = null;
         void Choice(string label, EditorMode its, string key, string what)
         {
@@ -695,6 +734,7 @@ public sealed class EditorApp : Game
         Choice("PARTICLES", EditorMode.Particles, "O", "The game's particle effects");
         Choice("ANIMATION", EditorMode.Animations, "M", "The game's sets of clips and state machines");
         Choice("PIPELINES", EditorMode.Pipelines, "P", "The game's systems in the order they tick");
+        Choice("MATERIALS", EditorMode.Materials, "I", "The project's materials");
         Choice("ASSETS", EditorMode.Assets, "B", "The project's files and what they are imported from");
         Choice("TIMELINES", EditorMode.Timelines, "L", "The game's cutscenes, in the open scene");
         Choice("LAYOUTS", EditorMode.Layouts, "U", "The screens and components of the game's interface");
@@ -711,6 +751,7 @@ public sealed class EditorApp : Game
             case EditorMode.Profiler: play.Profiler.TopBar(rest); break;
             case EditorMode.Layouts: layouts.TopBar(rest); break;
             case EditorMode.Timelines: timelines.TopBar(rest); break;
+            case EditorMode.Materials: materials.TopBar(rest); break;
             default: PrefabBar(rest); break;
         }
         // (last: what is drawn after it belongs to what was shown)
@@ -722,7 +763,7 @@ public sealed class EditorApp : Game
     void PrefabBar(Rectangle at)
     {
         ui.BeginPanel("top", at, EditorUi.Edge);
-        ui.Columns(16);
+        ui.Columns(18);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes {project.Prefabs.PathOf(document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
         if (ui.Button("RELOAD", help: "Reads the file again", enabled: any)) Reload();
@@ -786,12 +827,13 @@ public sealed class EditorApp : Game
         else if (mode == EditorMode.Profiler) ui.Label("F8: back to the prefabs   click in the graph: that report   amber bar: on the critical path   HOLD: stop measuring   SAVE: a file to open again");
         else if (mode == EditorMode.Pipelines) ui.Label("P: back to the prefabs   click a component: marks its systems   bar: one parallel group   Ctrl, Shift+click: several   drag, Alt+up, down: move   Del: delete");
         else if (mode == EditorMode.Animations) ui.Label("M: back to the prefabs   space: pause   R: restart   F: frame   left, right: a frame   up, down: clips   E: an event here   Del: delete   right click a state, then another: a transition   right drag: look round   middle: slide   wheel: nearer");
-        else if (mode == EditorMode.Assets) ui.Label("B: back to the prefabs   click: what it is and how it is imported   twice: open a prefab or an effect, place a mesh   right click on a setting: as the folder has it");
+        else if (mode == EditorMode.Assets) ui.Label("B: back to the prefabs   click: what it is and how it is imported   twice: open a prefab, an effect, a material or an animation, place a mesh   right click on a setting: as the folder has it");
         else if (mode == EditorMode.Timelines) ui.Label("L: back to the prefabs   space: play   drag the ruler: the time   drag keys and clips (Shift: freely)   K: key here   Ctrl+D: copy here   Del: delete   wheel on the ruler or with Ctrl: nearer   arrows, Home, End: the time   right drag in the picture: look round, with WASD QE: fly");
         else if (mode == EditorMode.Layouts) ui.Label("U: back to the prefabs   click: select, again: what is below   drag: move (Shift: one way, Ctrl: tens)   corners and sides: size   arrows: nudge   Esc: what it hangs on   middle or right drag: slide   wheel: nearer   F: all   right click on a value: take it out");
         else if (mode == EditorMode.Scenes && scenes.OnTerrain) ui.Label("T: back to the entities   left drag: the brush   [ ]: its size   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   7: plan   Ctrl+Z: undo a stroke");
         else if (mode == EditorMode.Scenes && scenes.Placing) ui.Label("click: one   drag: a row   Ctrl: on the grid   [ ]: turn it   Esc: out of the hand   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   Ctrl+Z: undo");
         else if (mode == EditorMode.Scenes) ui.Label("right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   F: frame   7: plan   W E R: move, turn, size   click: a prefab, again: inside it   T: terrain   Ctrl+click: several   Alt+click: put on the surface");
+        else if (mode == EditorMode.Materials) ui.Label("I: back to the prefabs   left drag: turn the sun   K: lamp   F: frame   right drag: look round   wheel: nearer   right click on a field: as the parent has it   drag a number (Shift slower, Ctrl faster) or click and type   Ctrl+Z: undo");
         else if (mode == EditorMode.Particles) ui.Label("O: back to the prefabs   space: pause   R: restart   F: frame   up, down: emitters   right click on a number: its default   drag a number (Shift slower, Ctrl faster) or click and type   right drag: look round   wheel: nearer");
         else ui.Label("W E R: move, turn, size (Ctrl: in steps)   X: own axes   Ctrl+click: select several   Alt+click: put on the surface   arrows, PgUp, PgDn: nudge   right drag: look round   middle or Shift+right: slide   wheel: nearer   drag in the tree: new parent");
         ui.EndPanel();
@@ -832,11 +874,12 @@ public sealed class EditorApp : Game
         pipelines?.KeepUnsaved();
         layouts?.KeepUnsaved();
         timelines?.KeepUnsaved();
+        materials?.KeepUnsaved();
     }
 
     protected override void UnloadContent()
     {
-        play?.Dispose(); assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); animations?.Dispose(); layouts?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
+        play?.Dispose(); assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); animations?.Dispose(); materials?.Dispose(); layouts?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
         base.UnloadContent();
     }
 }

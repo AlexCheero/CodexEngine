@@ -31,7 +31,7 @@ public sealed class MeshGatherSystem : EcsSystem
     {
         // The lists still hold the frame before, which has been drawn by now: LateUpdate is after that frame's Draw and
         // before this one's. So they are cleared here, not by a pass of Draw, which would empty what was just gathered.
-        frame.Opaque.Clear(); frame.Blended.Clear(); frame.Casters.Clear();
+        frame.Opaque.Clear(); frame.Blended.Clear(); frame.Casters.Clear(); frame.ForgetTweaks();
         // Draw has not begun, so the view and the sun in the context are still the last frame's: take this frame's first,
         // or what comes into view with a turn of the camera would appear a frame late.
         if (!viewer.Take(world, frame) || frame.Library == null) return;
@@ -60,10 +60,15 @@ public sealed class MeshGatherSystem : EcsSystem
                 World = Matrix.CreateScale(at.Scale) * Matrix.CreateFromQuaternion(at.Rotation.ToFramework()) * Matrix.CreateTranslation(at.Position.ToFramework()),
             };
             if (frame.Decals != null && world.Have<DecalRefusal>(id)) item.Refuses = world.Get<DecalRefusal>(id).Layers;
+            if (frame.Materials != null)
+            {
+                item.Materials = world.Have<MaterialOverride>(id) ? frame.Materials.For(mesh.Mesh, in world.Get<MaterialOverride>(id)) : frame.Materials.For(mesh.Mesh);
+                if (item.Materials != null && world.Have<MaterialTweak>(id)) item.Tweak = frame.Tweak(in world.Get<MaterialTweak>(id));
+            }
             if (seen)
             {
                 if (mesh.Opacity >= 1) frame.Opaque.Add() = item;
-                if (mesh.Opacity < 1 || batch.HasBlended) frame.Blended.Add() = item;
+                if (mesh.Opacity < 1 || batch.HasBlended || item.Materials is { SeenThrough: true }) frame.Blended.Add() = item;
             }
             if (casts) frame.Casters.Add() = item;
         }

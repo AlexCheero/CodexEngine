@@ -461,7 +461,7 @@ public sealed class SceneView
     public void TopBar(Rectangle at)
     {
         ui.BeginPanel("scene top", at, EditorUi.Edge);
-        ui.Columns((ground.On ? 14 : 15) + ground.SymmetryCells);
+        ui.Columns((ground.On ? 16 : 17) + ground.SymmetryCells);
         bool any = document != null;
         if (ui.Button(document?.Dirty == true ? "SAVE *" : "SAVE", document?.Dirty == true, any ? $"Writes the changed files of {SceneDocument.FolderOf(project.Scenes, document.Key)} (Ctrl+S)" : null, enabled: any)) Save();
         if (ui.Button("RELOAD", help: "Reads the files again", enabled: any)) Reload();

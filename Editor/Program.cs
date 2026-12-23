@@ -15,6 +15,7 @@ public static class Program
                         [--at x,y,z[,yaw,pitch]] with --scene: where the view stands, and how it is turned (degrees; pitch down)
                         [--particles [Folder/effect]] the game's particle effects in place of the prefabs, at the one named
                         [--animation [Folder/file]] the game's sets of clips and state machines in place of the prefabs, at the one named
+                        [--material [Folder/name]] the project's materials in place of the prefabs, at the one named (from the content folder)
                         [--assets] the project's files and their imports in place of the prefabs (a picture is of what is there: nothing is imported)
                         [--timeline [Folder/name]] the game's timelines in place of the prefabs, at the one named, in the scene --scene names
                         [--ui [Name]]       the game's interface (its Gum project) in place of the prefabs, at the screen or component named
@@ -56,7 +57,7 @@ public static class Program
         float[] place = scenes ? Arg("--at")?.Split(',').Select(float.Parse).ToArray() : null;
         float[] moments = scenes ? null : Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
         if (args.Contains("--particles") && Arg("--capture") != null) moments ??= [.5f];
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, Assets: args.Contains("--assets"), Profile: Value("--profile"), Animations: args.Contains("--animation"), Animation: Value("--animation"), Layouts: args.Contains("--ui"), Layout: Value("--ui"), Timelines: args.Contains("--timeline"), Timeline: Value("--timeline")));
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, Assets: args.Contains("--assets"), Profile: Value("--profile"), Animations: args.Contains("--animation"), Animation: Value("--animation"), Layouts: args.Contains("--ui"), Layout: Value("--ui"), Timelines: args.Contains("--timeline"), Timeline: Value("--timeline"), Materials: args.Contains("--material"), Material: Value("--material")));
         app.Run();
         return 0;
     }

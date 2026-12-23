@@ -28,6 +28,8 @@ public sealed class EditorView : IDisposable
     /// <summary>Where the eye stands round the target (radians): yaw 0 behind the asset, looking toward -Z.</summary>
     public float Yaw = MathF.PI * .8f, Pitch = .3f, Distance = 6;
     public bool Orthographic;
+    /// <summary>What a picture shows of the meshes' light and surfaces: the local lights, the material files.</summary>
+    public bool LocalLights = true, Materials = true;
     const float Field = 40 * MathF.PI / 180;
     /// <summary>A scene is shown, not one asset: it is seen from close by to kilometres away, whatever <see cref="Distance"/> is.</summary>
     public bool Wide;

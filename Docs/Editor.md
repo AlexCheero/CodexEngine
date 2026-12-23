@@ -101,6 +101,10 @@ The prefab files, with the box under the search for the name (`Folder/name`; wit
 
 - The entities that came with a nested prefab are moved or deleted in that prefab, not here.
 
+The picture is the engine's stock frame. It shows the meshes' materials and the `LocalLight`s; of those that ask for shadows (`CastsShadows`) the eight that matter most in the view have them. `LIGHTS` and `MATERIAL` over the view leave them out, in prefabs and scenes. `FLAT` is the view without perspective.
+
+Under a `MeshRef`, `MATERIALS OF ITS SURFACES` lists what each surface of the mesh has. Open one and choose another: `HERE` for this entity (its `MaterialOverride`, with undo), `THE MESH` for the mesh wherever it is, written at once into `<mesh>.meshmaterials.json` and not undone by Ctrl+Z. `EDIT IT` opens the material.
+
 `--open <key>`, `--select <name>` and `--capture f.png` open a prefab, pick an entity and take a picture of the window.
 Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's systems.
 
@@ -115,7 +119,7 @@ Meshes are `.brm`, textures `.btex` or `.png`. The editor does not run a game's 
 - `+ PREFAB` opens the palette ("Placing"). `+ ENTITY` puts the new one beside the selected one, at the point the middle of the view looks at.
 - A click takes the whole prefab; clicking it again goes to the entity inside it. Arrow keys, Page Up and Page Down nudge by 10 cm (Shift 1 cm, Ctrl 1 m).
 - The right button held: the mouse looks round and W A S D, Q and E fly; the wheel then changes the speed (0.5 to 128 m/s) and Shift makes it four times that. With the button up those keys are the handles' again. The wheel alone goes nearer, the middle button slides.
-- A `Camera` is drawn as the outline of what it sees, a `SunLight` as an arrow the way it shines. `THROUGH` shows the selected camera's view until Esc. `LocalLight`s are not in the picture.
+- A `Camera` is drawn as the outline of what it sees, a `SunLight` as an arrow the way it shines. `THROUGH` shows the selected camera's view until Esc.
 - SAVE writes the files that changed, and only those. When one of them changed on disk since it was read, none is written and it is named; SAVE again overwrites it, `RELOAD` reads it anew.
 - Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-scenes/<scene>`).
 - `T` or `TERRAIN`: the brushes for the ground ("The terrain").
@@ -221,13 +225,24 @@ The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `Te
 `PARTICLES` (O) shows the game's particle effects in place of the prefabs, to edit as they play; O again goes back. `--particles [Folder/effect]`
 starts there. `Docs/Particles.md` has the rest: the files, the fields, checking and picturing effects from the command line.
 
+### The materials
+
+`MATERIALS` (I) shows the project's materials in place of the prefabs; I again goes back. `--material [Folder/name]` starts there, with `--capture f.png` for a picture. What the fields mean is in `Docs/Materials.md`.
+
+- Left: the search, `NEW`, `COPY`, `CHILD` (a material made from the open one, which holds only what is changed in it) and `DELETE` by the name in the box, from the content folder; then the files. `DELETE` refuses while a file names the material, and moves its file into `.codex/deleted`.
+- Middle: the material on a sphere, a cube, a plane or any mesh of the project (chosen at the lower left), in the stock frame. The left button turns the sun, `LAMP` (K) adds a white lamp with a shadow by the camera. A mesh that has the material on some surface is shown with its others as they are.
+- Right: every field. Amber: other than the parent, or than a new material. A right click puts one back. A map opens to its file, scale, shift and turn, and small pictures of the content folder's `.btex` textures. `AN EFFECT OF ITS OWN` lists the compiled effects of the content folder and the parameters of the one chosen.
+- `USED BY` looks through the materials, meshes, prefabs and scenes on disk. A click opens a material or prefab, or shows the material on that mesh. Names in the game's code are not seen.
+- A change shows at once. `SAVE` (Ctrl+S) writes the file, and the prefabs and scenes shown take it over. What is not saved when the window closes is taken up at the next start (`.codex/unsaved-materials`).
+- A material an import made says so: change a `CHILD` of it, the next import writes the file anew.
+
 ### The assets
 
 `ASSETS` (B) shows the project's files in place of the prefabs; B again goes back. `--assets` starts there. How sources become content, and every setting, is in `Docs/AssetImport.md`.
 
 - On the left: the search, the kinds, the folders with what is below them counted, and what failed or was warned of in the imports (click it for the whole message). `SOURCES` shows the source art, in its own folders.
 - In the middle: a picture of each texture and mesh. A mesh's is drawn once, from its front, and kept in `.codex/pictures`. Models with bones, materials and sounds have a word in place of one.
-- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab or an effect in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
+- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab, an effect or a material in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
 - `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
 - Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 

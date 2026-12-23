@@ -599,6 +599,8 @@ public sealed class EntityEditor
     public void ViewButtons()
     {
         if (ui.Button("MARKERS", Markers, "Dots at the entities without a mesh, their spheres, cameras and suns")) Markers = !Markers;
+        if (ui.Button("LIGHTS", view.LocalLights, "The local lights, with their shadows")) view.LocalLights = !view.LocalLights;
+        if (ui.Button("MATERIAL", view.Materials, "The meshes' material files; off: their own textures and colours alone")) view.Materials = !view.Materials;
         if (ui.Button("FRAME", help: "What is selected in view (F)", enabled: document != null)) view.Frame(Bounds(document.Tops()));
         if (ui.Button("ALL", help: "The whole of it in view (Shift+F)", enabled: document != null)) view.Frame(Bounds());
     }

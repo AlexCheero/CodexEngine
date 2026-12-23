@@ -15,7 +15,7 @@ are named), *left out* (with the reason).
 | 1 | General code moved out of the games | built | `Docs/GamesToEngine.md`, `Docs/Saves.md`, `Docs/DeveloperTools.md` |
 | 2 | Animation | built | `Docs/Animation.md` |
 | 3 | Asset import | built | `Docs/AssetImport.md` |
-| 4 | Materials | in work | `Docs/Materials.md` |
+| 4 | Materials | built | `Docs/Materials.md` |
 | 5 | Input, physics, audio | built | `Docs/InputPhysicsAudio.md` |
 | 6 | Rendering leftovers | built | `Docs/Rendering.md` |
 | 7 | Play in editor | built | `Docs/PlayInEditor.md` |
@@ -38,6 +38,7 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 - **1, moved code**: stay in the games on purpose: camera shake, the RTS camera, crowd impostors.
 - **2, animation**: the editor's preview shows no IK or look; ragdoll profiles have no editor; one transition for a layer in a tick; no blend shapes.
 - **3, import**: no morph targets, Draco, meshopt, KTX2, WebP or BC4; no dragging into the view; terrain, maps and skinned models are not reloaded while a program runs. FBX, `.blend` and `.dae` need Blender (`CODEX_BLENDER`).
+- **4, materials**: need the device's texture table; see-through ones cast no shadow and take no decals; the stock frame has no gather system for skinned meshes (the game's pass calls `Wear`); baked scenery uses the mesh's own materials only; no thumbnails in the asset view; no layering, tessellation or refraction.
 - **5, input, physics, audio**: cloth is simulated but nothing draws it. GTA-Like keeps its own vehicle model.
 - **6, rendering**: the limits are listed in `Docs/Rendering.md`.
 - **7, play in editor**: `[NotAuthored]` components without `[Saved]` and state outside components are not carried over a reload; allocations of batch and job systems are not counted by system; the game's window is not inside the editor's; new component types need the editor opened again. No game calls `DevLinkServer` yet.
