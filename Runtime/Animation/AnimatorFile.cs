@@ -146,7 +146,7 @@ public sealed class AnimatorFile
         foreach (var p in type.Properties)
         {
             var usual = p.Get?.Invoke(fresh);
-            p.ShouldSerialize = (_, value) => value is ICollection list ? list.Count > 0 : !Equals(value, usual);
+            p.ShouldSerialize = (_, value) => value is ICollection list && usual != null ? list.Count > 0 : !Equals(value, usual);
         }
     }
 

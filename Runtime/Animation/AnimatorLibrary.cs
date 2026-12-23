@@ -34,11 +34,13 @@ public sealed class AnimatorLibrary
         if (Folder == null) throw new FileNotFoundException($"No animator {key}");
         return Put(key, Read(key));
     }
-    /// <summary>The same by a component's symbol, without making a string of it.</summary>
+    /// <summary>The same by a component's symbol, the key or the file, without making a string of it once known.</summary>
     public int Find(Entities.Symbol key)
     {
         if (bySymbol.TryGetValue(key, out int n)) return n;
-        return bySymbol[key] = Find(key.ToString());
+        // (a component names the file: from the folder, with its ending)
+        var name = key.ToString();
+        return bySymbol[key] = Find(name.EndsWith(AnimatorFile.Extension, StringComparison.OrdinalIgnoreCase) ? name[..^AnimatorFile.Extension.Length] : name);
     }
 
     public AnimatorProgram this[int number] => programs[number];

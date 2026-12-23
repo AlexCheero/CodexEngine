@@ -259,6 +259,8 @@ public sealed class StaticMeshRenderer : IDisposable
         internal byte[][] Mips;
         internal static readonly TextureData White = new() { Name = "" };
         internal static TextureData BuiltIn(string name) => new() { Name = name };
+        /// <summary>A texture read elsewhere than from this renderer's folder, by the name it is held under. Its levels are taken over.</summary>
+        public static TextureData Of(string name, PreparedTexture texture) => new() { Name = name, Width = texture.Width, Height = texture.Height, Format = texture.Format, Mips = texture.Levels };
     }
 
     // This stage touches only the baked file and can run on an asset worker.

@@ -137,6 +137,37 @@ static class AnimationClipTests
     }
 
     [Test]
+    public static void ClipNotesSayOnlyWhatDiffers()
+    {
+        var body = AnimationBody.Make();
+        AnimationSet Fresh()
+        {
+            var set = new AnimationSet(body);
+            set.Clips.Add(AnimationBody.Walk(body, "walk", 1.5f));
+            set.Clips.Add(AnimationBody.Walk(body, "run", 4));
+            set.Clips[1].SetEvents([new AnimationEvent { Name = "step", Time = .1f, Text = "" }]);
+            return set;
+        }
+        var edited = Fresh();
+        var own = ClipNotes.Of(Fresh());
+        Check.That(ClipNotes.Difference(edited, own).Clips.Count == 0, "nothing said of clips left alone");
+        edited.Clips[0].Loop = false;
+        edited.Clips[0].SetEvents([new AnimationEvent { Name = "stop", Time = .25f, Value = 2, Text = "heel" }]);
+        // (taking every event away is something said, not nothing)
+        edited.Clips[1].SetEvents([]);
+        var text = ClipNotes.Difference(edited, own).ToText();
+        var made = Fresh();
+        var notes = ClipNotes.Parse(text);
+        notes.Clips.Add(new ClipNote { Name = "gone", Loop = true });
+        var unknown = notes.Apply(made);
+        Check.That(unknown.Count == 1 && unknown[0] == "gone", "a note for a clip that is not there is named");
+        Check.That(!made.Clips[0].Loop && made.Clips[1].Loop, "loop flags");
+        Check.That(made.Clips[0].Events.Length == 1 && made.Clips[0].Events[0].Equals(edited.Clips[0].Events[0]), "the event comes back");
+        Check.That(made.Clips[1].Events.Length == 0, "the other's events are gone");
+        Check.That(ClipNotes.Difference(made, own).ToText() == text, "the same text again");
+    }
+
+    [Test]
     public static void AtlasKeysAgreeWithTheirFrames()
     {
         var body = AnimationBody.Make();

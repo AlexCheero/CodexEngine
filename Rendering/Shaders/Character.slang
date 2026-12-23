@@ -11,10 +11,13 @@ struct SkinInput
 #include "Character.vert.inc.slang"
 #include "Yard.frag.inc.slang"
 #include "Inspection.frag.inc.slang"
+#include "Preview.frag.inc.slang"
 //! technique AnimatedCharacter
 //!   pass P0 vertex=CharacterVertex fragment=YardFragment
 //! technique AnimatedFrame
 //!   pass P0 vertex=CharacterVertex fragment=FrameFragment
+//! technique AnimatedPreview
+//!   pass P0 vertex=CharacterVertex fragment=PreviewFragment
 ShadowVertex AnimatedCaster(SkinInput v) { return ProjectCaster(CharacterVertex(v)); }
 //! technique AnimatedShadow
 //!   pass P0 vertex=AnimatedCaster fragment=ShadowDepth
