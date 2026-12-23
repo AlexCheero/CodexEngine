@@ -108,11 +108,11 @@ namespace CodexECS
                 if (copyMethod != null)
                     Copy = (CopyDelegate)Delegate.CreateDelegate(typeof(CopyDelegate), copyMethod);
 
-                PoolFactory.FactoryMethods.Add(Id, CreateComponentsPool);
+                PoolFactory.Add(Id, CreateComponentsPool);
             }
             else
             {
-                PoolFactory.FactoryMethods.Add(Id, CreateTagsPool);
+                PoolFactory.Add(Id, CreateTagsPool);
             }
         }
 

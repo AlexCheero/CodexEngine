@@ -89,7 +89,14 @@ namespace CodexECS
                    MultipleStorageIds.TryGetValue(componentType, out storageId);
         }
         
+        // A component type is registered at its first use, and two jobs can each be the first to use one.
         public static void Add(Type type, int id)
+        {
+            lock (TypeToId)
+                AddLocked(type, id);
+        }
+
+        private static void AddLocked(Type type, int id)
         {
 #if DEBUG && !ECS_PERF_TEST
             if (TypeToId.ContainsKey(type))

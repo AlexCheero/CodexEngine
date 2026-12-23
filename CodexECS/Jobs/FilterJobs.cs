@@ -105,6 +105,9 @@ namespace CodexECS
         /// </summary>
         public JobHandle ScheduleParallel(Action<Batch> body, int pagesPerBatch = 8, JobHandle dependsOn = default)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.OwningThread(World, "calls ScheduleParallel: use world.Jobs.ScheduleRange over filter.BatchCount and BatchAt, and complete it");
+#endif
             var jobs = World.Jobs ?? throw new InvalidOperationException("The world has no job scheduler.");
             var handle = jobs.ScheduleEntities(this, body, pagesPerBatch, dependsOn);
             World.Dependencies.Track(handle);

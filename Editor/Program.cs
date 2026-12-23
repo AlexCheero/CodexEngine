@@ -9,6 +9,7 @@ public static class Program
         CodexEditor.exe [--project <folder or codex.project.json>] [--open Folder/prefab] [--select name] [--size 1600x900]
                         [--pipeline [name]] the game's pipelines in place of the prefabs, at the one named (Pipeline.Build);
                                             --select then names a system or a group's path (Frame/Shadows)
+                        [--profile f.json]  with --pipeline: what its systems took (EcsPipeline.ExportProfile), shown on the rows
                         [--scene [name,..]] the game's scenes in place of the prefabs, at the one named; --select then names an
                                             entity or gives its id
                         [--at x,y,z[,yaw,pitch]] with --scene: where the view stands, and how it is turned (degrees; pitch down)
@@ -52,7 +53,7 @@ public static class Program
         float[] place = scenes ? Arg("--at")?.Split(',').Select(float.Parse).ToArray() : null;
         float[] moments = scenes ? null : Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
         if (args.Contains("--particles") && Arg("--capture") != null) moments ??= [.5f];
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, args.Contains("--assets")));
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, Assets: args.Contains("--assets"), Profile: Value("--profile")));
         app.Run();
         return 0;
     }

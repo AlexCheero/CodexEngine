@@ -19,7 +19,7 @@ are named), *left out* (with the reason).
 | 5 | Input, physics, audio | built | `Docs/InputPhysicsAudio.md` |
 | 6 | Rendering leftovers | built | `Docs/Rendering.md` |
 | 7 | Play in editor | in work | `Docs/PlayInEditor.md` |
-| 8 | Parallel systems | in work | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
+| 8 | Parallel systems | built (P0 to P6; measuring and converting a game, P7 to P9, open by the order) | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
 | 9 | Game services | in work | `Docs/GameServices.md` |
 | 10 | Export and developer side | in work | `Docs/Export.md`, `Docs/GettingStarted.md` |
 | 11 | Shader graph | not started | |

@@ -22,6 +22,8 @@ namespace CodexECS
         public string Include { get; set; }
         public bool Active { get; set; } = true;
         public bool NonPausable { get; set; }
+        /// <summary>A group whose detached and job systems run on the calling thread (EcsPipeline.Node.Sequential). Written only when true.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Sequential { get; set; }
         /// <summary>A group's entries in tick order. Null for a system and for a group that includes.</summary>
         [JsonPropertyOrder(1)] public List<PipelineEntry> Children { get; set; }
     }
@@ -271,7 +273,7 @@ namespace CodexECS
                 var entry = entries[i];
                 if (entry.Group != null)
                 {
-                    pipeline.BeginGroup(category, entry.Group, entry.Active, entry.NonPausable);
+                    pipeline.BeginGroup(category, entry.Group, entry.Active, entry.NonPausable).Sequential = entry.Sequential;
                     Register(pipeline, category, entry.Children, PathOf(path, entry.Group));
                     pipeline.EndGroup(category);
                     continue;
@@ -280,7 +282,9 @@ namespace CodexECS
                 if (!SystemCatalog.Types.TryGetValue(entry.Name, out var type))
                     throw new InvalidOperationException(
                         $"Pipeline {place} names '{entry.Name}', which is not an EcsSystem in any loaded assembly.");
-                pipeline.Register(category, w => Create(type, w, place), entry.Active, entry.NonPausable);
+                var registration = pipeline.Register(category, w => Create(type, w, place), entry.Active, entry.NonPausable);
+                if (category == ESystemCategory.Draw && registration.Kind >= SystemKind.DetachedBatch)
+                    throw new InvalidOperationException($"Pipeline {place}: {PipelineOrder.NotInDraw(type)}");
             }
         }
 
@@ -305,7 +309,7 @@ namespace CodexECS
         private static List<PipelineEntry> Copy(List<PipelineEntry> entries) => entries?.ConvertAll(entry => new PipelineEntry
         {
             Name = entry.Name, Group = entry.Group, Include = entry.Include,
-            Active = entry.Active, NonPausable = entry.NonPausable, Children = Copy(entry.Children)
+            Active = entry.Active, NonPausable = entry.NonPausable, Sequential = entry.Sequential, Children = Copy(entry.Children)
         });
 
         private static bool IsGroupName(string name) => !string.IsNullOrWhiteSpace(name) && !name.Contains('/');
@@ -329,6 +333,8 @@ namespace CodexECS
                 {
                     if (string.IsNullOrWhiteSpace(entry.Name))
                         wrong = "has no system name and no group name";
+                    else if (entry.Sequential)
+                        wrong = $"is the system '{entry.Name}' and is Sequential: only a group can be";
                     else if (entry.Children != null || entry.Include != null)
                         wrong = $"is the system '{entry.Name}' and has entries: only a group has Children or Include";
                 }
@@ -395,7 +401,7 @@ namespace CodexECS
                     string inner = PathOf(path, entry.Group);
                     expanded.Add(new PipelineEntry
                     {
-                        Group = entry.Group, Active = entry.Active, NonPausable = entry.NonPausable,
+                        Group = entry.Group, Active = entry.Active, NonPausable = entry.NonPausable, Sequential = entry.Sequential,
                         Children = entry.Include == null
                             ? Expand(asset, entry.Children, category, inner)
                             : Included(asset, entry.Include, category, inner)

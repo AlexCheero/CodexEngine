@@ -23,6 +23,16 @@ public sealed class PipelineRow
     public int Batch, BatchSize;
     /// <summary>The parallel group whose bar goes through the row: a system's own, or for a group's row one that runs across it.</summary>
     public int Bar;
+    /// <summary>A system's stage in its category, from 1: the systems between the same two sync points.</summary>
+    public int Stage;
+    /// <summary>Why the pipeline synchronizes before it, or null when it does not.</summary>
+    public string Sync;
+    /// <summary>The systems of its stage it waits for, with the components, services and marks that cause it, and those it can overlap with.</summary>
+    public readonly List<(PipelineRow Row, string Causes)> WaitsFor = new();
+    public readonly List<PipelineRow> RunsBeside = new();
+    /// <summary>What it took, when a profile was given that has it, and whether it is part of its category's critical path.</summary>
+    public PipelineProfile.Cost? Took;
+    public bool Critical;
     /// <summary>Null for a group, and for a system that no loaded assembly has.</summary>
     public SystemFacts Facts;
     public readonly List<OrderProblem> Problems = new();
@@ -41,10 +51,14 @@ public sealed class PipelineRows
     public readonly List<PipelineRow> All = new();
     public readonly List<PipelineRow> Systems = new();
     public readonly int BatchGroups;
+    /// <summary>The categories with a detached batch system or a job system. In the others every system runs by itself, so their sync points say nothing.</summary>
+    public readonly HashSet<ESystemCategory> Staged = new();
+    /// <summary>With a profile: what each category took one system after another, and what it would take with unlimited threads.</summary>
+    public readonly Dictionary<ESystemCategory, (double Serial, double Least)> Times = new();
     readonly PipelineCatalog catalog;
     readonly List<PipelineRow[]> sequences = new();
 
-    public PipelineRows(PipelineAsset asset, PipelineCatalog catalog)
+    public PipelineRows(PipelineAsset asset, PipelineCatalog catalog, PipelineProfile profile = null)
     {
         this.catalog = catalog;
         foreach (var category in SystemCatalog.Categories)
@@ -58,9 +72,13 @@ public sealed class PipelineRows
         }
         Systems.AddRange(All.Where(r => !r.IsGroup));
         BatchGroups = FindBatches();
+        foreach (var category in Systems.GroupBy(r => r.Category)) FindStages(category.Key, category.ToArray(), profile);
+        foreach (var row in Systems)
+            if (row.Facts != null)
+                foreach (var (text, component) in row.Facts.Undeclared()) row.Problems.Add(new(false, $"{row.Name} ({row.Category}) {text}.", row.Facts.Type, null, component));
         foreach (var row in Systems.Where(r => r.Facts == null))
             row.Problems.Add(new(true, $"{row.Name} ({row.Category}): no loaded assembly has an EcsSystem by this name.", null, null, null));
-        foreach (var twice in Systems.GroupBy(r => (r.Category, r.Entry.Name)).Where(g => g.Count() > 1))
+        foreach (var twice in Systems.GroupBy(r => (r.Category, r.Entry.Name)).Where(g => g.Count() > 1 && g.Key.Name != typeof(SyncPointSystem).FullName))
             foreach (var row in twice.Skip(1)) row.Problems.Add(new(true, $"{row.Name} stands twice in {row.Category}.", row.Facts?.Type, null, null));
         foreach (var categories in PipelineOrder.Sequences)
         {
@@ -102,7 +120,7 @@ public sealed class PipelineRows
         }
     }
 
-    /// <summary>The batch systems next to each other, as EcsPipeline takes them: one that is off keeps its place, one that does not join starts another group. Groups of the tree do not cut them.</summary>
+    /// <summary>The batch systems next to each other, as EcsPipeline takes them: one that is off keeps its place, one that does not join starts another group, and a detached one and another never share one. Groups of the tree do not cut them.</summary>
     int FindBatches()
     {
         int group = 0;
@@ -110,7 +128,7 @@ public sealed class PipelineRows
         {
             if (Systems[i].Facts?.Batch != true) { i++; continue; }
             int end = i + 1;
-            while (end < Systems.Count && Systems[end].Category == Systems[i].Category && Systems[end].Facts is { Batch: true, JoinsGroup: true }) end++;
+            while (end < Systems.Count && Systems[end].Category == Systems[i].Category && Systems[end].Facts is { Batch: true, JoinsGroup: true } facts && facts.Detached == Systems[i].Facts.Detached) end++;
             group++;
             for (int size = end - i; i < end; i++) { Systems[i].Batch = Systems[i].Bar = group; Systems[i].BatchSize = size; }
         }
@@ -124,6 +142,55 @@ public sealed class PipelineRows
             if (last != 0 && next < All.Count && All[next].Batch == last) All[i].Bar = last;
         }
         return group;
+    }
+
+    /// <summary>Where a category synchronizes and what waits for what in it, by the same rules as the pipeline's own.</summary>
+    void FindStages(ESystemCategory category, PipelineRow[] systems, PipelineProfile profile)
+    {
+        if (systems.Any(r => r.Facts?.Kind is SystemKind.Job or SystemKind.DetachedBatch)) Staged.Add(category);
+        var stages = new PipelineStages(systems.Select(r => new StageFacts
+        {
+            Name = r.Name, Kind = r.Facts?.Kind ?? SystemKind.Exclusive, Access = r.Facts?.Access(), Joins = r.Facts?.JoinsGroup != false, SyncPoint = r.Facts?.Type == typeof(SyncPointSystem),
+        }).ToList());
+        for (int u = 0; u < stages.Units.Count; u++)
+        {
+            var unit = stages.Units[u];
+            if (unit.First > 0) systems[unit.First].Sync = unit.Sync;
+            for (int i = unit.First; i < unit.End; i++)
+            {
+                var row = systems[i];
+                row.Stage = unit.Stage;
+                foreach (var (other, causes) in unit.Waits)
+                    for (int k = stages.Units[other].First; k < stages.Units[other].End; k++) row.WaitsFor.Add((systems[k], string.Join(", ", causes.Select(SystemFacts.NameOf))));
+                for (int o = 0; o < stages.Units.Count; o++)
+                {
+                    var other = stages.Units[o];
+                    if (o == u || other.Stage != unit.Stage || !MayOverlap(unit, u, other, o)) continue;
+                    for (int k = other.First; k < other.End; k++) row.RunsBeside.Add(systems[k]);
+                }
+            }
+        }
+        if (profile == null) return;
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var row in systems)
+        {
+            var name = row.Entry.Name ?? "";
+            int which = seen.GetValueOrDefault(name);
+            seen[name] = which + 1;
+            row.Took = profile.Of(category, name, which);
+        }
+        if (Array.TrueForAll(systems, r => r.Took == null)) return;
+        var took = stages.Units.Select(u => systems[u.First..u.End].Sum(r => r.Took?.Took ?? 0)).ToList();
+        var path = new List<int>();
+        Times[category] = (took.Sum(), stages.CriticalPath(took, path));
+        if (Staged.Contains(category)) foreach (int unit in path) foreach (var row in systems[stages.Units[unit].First..stages.Units[unit].End]) row.Critical = true;
+    }
+
+    /// <summary>Of two units of a stage, neither waits for the other and the earlier can still be running when the calling thread is at the later.</summary>
+    static bool MayOverlap(StageUnit a, int atA, StageUnit b, int atB)
+    {
+        var (early, late, first) = atA < atB ? (a, b, atA) : (b, a, atB);
+        return early.Kind is SystemKind.Job or SystemKind.DetachedBatch && late.Kind is not (SystemKind.Exclusive or SystemKind.Batch) && !late.Waits.Exists(w => w.Unit == first);
     }
 
     /// <summary>An event is removed at the start of the next tick, so who looks for one before any system makes it never finds it.</summary>

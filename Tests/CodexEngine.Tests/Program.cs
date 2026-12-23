@@ -31,6 +31,8 @@ static class Program
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
             .Where(m => m.GetCustomAttribute<TestAttribute>() != null)
             .Where(m => filter == null || (m.DeclaringType!.Name + "." + m.Name).Contains(filter, StringComparison.OrdinalIgnoreCase))
+            // (the benchmarks take their time and prove nothing by passing: only a filter that names them runs them)
+            .Where(m => !m.Name.StartsWith("Bench") || filter != null && filter.Contains("Bench", StringComparison.OrdinalIgnoreCase))
             .OrderBy(m => m.DeclaringType!.Name, StringComparer.Ordinal).ThenBy(m => m.MetadataToken)
             .ToList();
         int failed = 0;
