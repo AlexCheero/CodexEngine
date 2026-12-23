@@ -70,6 +70,11 @@ public sealed record RenderQuality
     /// <summary>The most decals drawn in a frame that has them (<see cref="Frame.FrameExtras.Decals"/>): past it the least important go.</summary>
     public int DecalBudget { get; init; } = 1024;
 
+    /// <summary>Whether water mirrors what is on screen (<see cref="WaterRenderer.Reflections"/>); without it, only the sky.</summary>
+    public bool WaterReflections { get; init; } = true;
+    /// <summary>Points of the water's mesh round the eye (<see cref="WaterRenderer.Detail"/>).</summary>
+    public int WaterDetail { get; init; } = 160;
+
     // Measured at 1920×1080 on an RTX 3060 Laptop, as time added to a frame: temporal smoothing 0.2 to 0.3 ms,
     // which is why the tiers take it in place of multisampling (0.2 ms on an open level, 3.2 ms on one dense with
     // foliage, for an edge of about the same quality); shadows for four local lights about 1 ms where their tiles
@@ -97,7 +102,7 @@ public sealed record RenderQuality
     };
     public static readonly RenderQuality Low = new()
     {
-        Anisotropy = 4, TextureSize = 1024, DecalBudget = 256, ShadowResolution = 1536, ShadowCascades = 1, ShadowFilter = 2
+        Anisotropy = 4, TextureSize = 1024, DecalBudget = 256, WaterReflections = false, WaterDetail = 96, ShadowResolution = 1536, ShadowCascades = 1, ShadowFilter = 2
     };
 
     /// <summary>Tiers in menu order: 0 Ultra, 1 High, 2 Medium, anything else Low.</summary>

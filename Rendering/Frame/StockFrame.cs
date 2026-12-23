@@ -12,7 +12,9 @@ public enum FrameExtras
     Motion = 1,
     /// <summary><see cref="DecalGatherSystem"/> and <see cref="DecalPass"/>: pictures laid on the opaque surfaces.</summary>
     Decals = 2,
-    All = Motion | Decals
+    /// <summary><see cref="WaterPass"/> and <see cref="UnderwaterPass"/>.</summary>
+    Water = 4,
+    All = Motion | Decals | Water
 }
 
 /// <summary>
@@ -45,7 +47,9 @@ public static class StockFrame
         frame.Group("Shadows").Add<SunShadowPass>().Add<LocalShadowPass>();
         var scene = frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>();
         if (Has(FrameExtras.Decals)) scene.Add<DecalPass>();
+        if (Has(FrameExtras.Water)) scene.Add<WaterPass>();
         scene.Add<TransparentPass>();
+        if (Has(FrameExtras.Water)) scene.Add<UnderwaterPass>();
         frame.Group("Finish").Add<TemporalResolvePass>().Add<PostPass>();
         return asset;
         bool Has(FrameExtras one) => (extras & one) != 0;
@@ -61,6 +65,7 @@ public static class StockFrame
     {
         string Folder(string name) => content == null ? null : Path.Combine(content, name);
         if ((extras & FrameExtras.Decals) != 0) frame.Decals ??= new DecalRenderer(frame.Gpu, new DecalLibrary(frame.Gpu, Folder("Decals"), cache));
+        if ((extras & FrameExtras.Water) != 0) frame.Water ??= new WaterRenderer(frame.Gpu, frame.Effect("Water"));
         if ((extras & FrameExtras.Motion) != 0) frame.Motion ??= new ObjectMotion(frame.Gpu);
     }
 

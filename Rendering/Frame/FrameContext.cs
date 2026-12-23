@@ -115,6 +115,11 @@ public sealed class FrameContext : IDisposable
     /// <summary>Pools drawn beside the world's own <see cref="CodexEngine.Decals.DecalPool"/> service.</summary>
     public readonly List<CodexEngine.Decals.DecalPool> DecalPools = new();
 
+    /// <summary>Draws the world's water; null: none. Made by <see cref="StockFrame.Extend"/>.</summary>
+    public WaterRenderer Water;
+    /// <summary>The surfaces this frame draws, at its time.</summary>
+    public readonly CodexEngine.Waters.WaterField Waters = new();
+
     /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
     /// below 1) and, a second time, those of <see cref="Opaque"/> that have glass in them. Filled in LateUpdate and cleared
@@ -305,6 +310,7 @@ public sealed class FrameContext : IDisposable
         MoreTerrains.Clear();
         Motion?.Dispose(); Motion = null;
         Decals?.Library.Dispose(); Decals?.Dispose(); Decals = null; stockDecals?.Dispose(); stockDecals = null; decalSurface = null;
+        Water?.Dispose(); Water = null;
         Terrain?.Dispose(); Library?.Dispose(); Meshes?.Dispose(); Sky?.Dispose(); Post?.Dispose(); Temporal?.Dispose(); Occlusion?.Dispose();
         LocalShadows?.Dispose(); Lights?.Dispose(); SunShadows?.Dispose(); Scene?.Dispose(); picture?.Dispose(); copier?.Dispose();
         Terrain = null; Library = null; Meshes = null; Sky = null; Post = null; Temporal = null; Occlusion = null;
