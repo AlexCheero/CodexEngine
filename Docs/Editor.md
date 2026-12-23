@@ -59,6 +59,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Assemblies` | built assemblies with the game's components, systems and pipelines |
 | `Build` | the project that makes them, built by the launcher into `.codex/game` |
 | `Content`, `Prefabs`, `Particles`, `Scenes` | the folders (default `Content`, `Content/Prefabs`, `Content/Particles`, `Content/Scenes`) |
+| `Ui` | the Gum project (`UI/Game.gumx`) the layouts are edited in; without it the first `.gumx` under `Content` |
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
 | `Play` | the command `PLAY HERE` starts the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
@@ -216,6 +217,36 @@ The work is in `Editor/TerrainStroke.cs` (brushes), `TerrainStep.cs` (undo), `Te
 
 `PARTICLES` (O) shows the game's particle effects in place of the prefabs, to edit as they play; O again goes back. `--particles [Folder/effect]`
 starts there. `Docs/Particles.md` has the rest: the files, the fields, checking and picturing effects from the command line.
+
+### The timelines
+
+`TIMELINES` (L) shows the game's cutscenes (`*.timeline.json` anywhere under `Content`; `Docs/GameServices.md`) in place of the prefabs, in the scene that is open, from where the view stands there; L again goes back. `--timeline [Folder/name]` starts there, with `--scene` for the scene.
+
+- Left: the timelines, with `NEW` by the name in the box, which entity of the scene plays the open one (a `TimelinePlayer` that names its file; without one, names are looked for from the scene's root), and what is wrong with it.
+- Middle: the scene as it is at the playhead, through the timeline's own cameras (`SHOTS` off: through the view's), and under it the tracks. The scene is put back after every picture: nothing of it is changed or written. A track in red has a target the open scene lacks; the game may name it when it plays.
+- Right: the length and the note; the selected track (whose it is and which field it drives, both chosen from the scene), then the selected key or clip: its time, value, and how it goes on to the next, with the curve drawn.
+
+| | |
+|---|---|
+| `PLAY` (Space), `START` (Home), End, the arrows, dragging in the ruler | the time; the box `x` plays it slower or faster here |
+| `ADD A TRACK` | asks for the kind; its target is the entity last picked in the scene |
+| `KEY` (K) | a key at the playhead with the value there is then, the first with the value the scene has; on a track of clips a clip of a second |
+| `FROM SCENE`, `FROM VIEW` | keys of where the target stands in the scene, or, for a camera, of where the view stands and looks |
+| dragging a key, a clip or a clip's end | steps of .05 s, Shift: freely |
+| `COPY HERE` (Ctrl+D), `DELETE` (Del), Ctrl+Z, Ctrl+Y, Ctrl+S | copy to the playhead, delete, undo, redo, save |
+| the wheel over the ruler, or with Ctrl | nearer and further; `ALL` shows the whole length |
+
+A thing is not dragged about in the picture here: put it there in the scenes (N), take the key with `FROM SCENE`, and undo the move there. Sounds, signals, subtitles and animations are shown as clips and not played, and one key or clip is selected at a time. What is not saved when the editor closes waits in `.codex/unsaved-timelines`.
+
+### The layouts
+
+`LAYOUTS` (U) shows the screens and components of the game's Gum project in place of the prefabs, drawn by Gum itself as the game draws them; U again goes back. `--ui [Name]` starts there. The files stay the Gum tool's own: only what was changed is written, everything else in them stays as it was, and a file changed elsewhere since it was read is not written over unasked.
+
+- Left: the screens and components, then what is in the open one. Click to select, in the picture too.
+- Middle: the layout, with grips to move and size the selected element, in the units it is laid out in.
+- Right: its values, those it has from its base or the project's standards dimmed until they are set here; the states of the layout, each edited by itself; adding, deleting and ordering elements.
+
+Not here, and still done in the Gum tool: making, renaming or deleting screens, components and states, renaming an element, lists and references among the values (their number is shown and they are kept; a reference wins over a value set here), several elements at once, projects in the newer `.gumj` files, and baking fonts (it says when a size has none). What a game draws in classes of its own shows as what it is made from in the project. Unsaved changes wait in `.codex/unsaved-ui`.
 
 ### The pipelines
 
