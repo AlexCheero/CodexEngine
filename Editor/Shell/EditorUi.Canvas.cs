@@ -78,4 +78,22 @@ public sealed partial class EditorUi
 
     /// <summary>What the mouse has goes by another name from now on (a thing in a list that changed places).</summary>
     public void Hand(string from, string to) { if (held == from) held = to; }
+
+    /// <summary>A line that leaves to the right and arrives from the left, whichever way it goes.</summary>
+    public void Wire(Vector2 a, Vector2 b, Color color, float width = 2)
+    {
+        float lean = Math.Clamp(Math.Abs(b.X - a.X) * .5f + Math.Abs(b.Y - a.Y) * .1f, 12, 160);
+        Vector2 c = a + new Vector2(lean, 0), d = b - new Vector2(lean, 0), last = a;
+        const int pieces = 20;
+        for (int i = 1; i <= pieces; i++)
+        {
+            float t = (float)i / pieces, u = 1 - t;
+            var next = a * (u * u * u) + c * (3 * u * u * t) + d * (3 * u * t * t) + b * (t * t * t);
+            Stroke(last, next, color, width);
+            last = next;
+        }
+    }
+
+    /// <summary>Typing goes to a text box that is shown from now on.</summary>
+    public void TypeInto(string id) { focus = id; focusSeen = true; }
 }

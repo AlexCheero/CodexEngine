@@ -368,9 +368,12 @@ public sealed partial class EditorUi : IDisposable
     /// A number: dragged sideways by <paramref name="step"/> a pixel, or clicked and typed (Enter or a click elsewhere takes
     /// it, Escape leaves it as it was). True when it changed.
     /// </summary>
-    public bool Number(string id, string label, ref float value, float step, float min, float max, string format = "0.000", Color? ink = null, string help = null)
+    public bool Number(string id, string label, ref float value, float step, float min, float max, string format = "0.000", Color? ink = null, string help = null) =>
+        NumberIn(Next(), id, label, ref value, step, min, max, format, ink, help);
+
+    /// <summary>The same anywhere within the panel.</summary>
+    public bool NumberIn(Rectangle r, string id, string label, ref float value, float step, float min, float max, string format = "0.000", Color? ink = null, string help = null)
     {
-        var r = Next();
         bool over = IsOver(r), mine = focus == id, changed = false;
         if (over && help != null) tip = help;
         if (mine)

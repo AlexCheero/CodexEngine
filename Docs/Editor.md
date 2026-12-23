@@ -238,13 +238,26 @@ starts there. `Docs/Particles.md` has the rest: the files, the fields, checking 
 - A change shows at once. `SAVE` (Ctrl+S) writes the file, and the prefabs and scenes shown take it over. What is not saved when the window closes is taken up at the next start (`.codex/unsaved-materials`).
 - A material an import made says so: change a `CHILD` of it, the next import writes the file anew.
 
+### The shader graphs
+
+`GRAPHS` (G) shows the project's shader graphs in place of the prefabs; G again goes back. `--graph [Folder/name]` starts there, with `--capture f.png` for a picture. The nodes, the file and the build are in `Docs/ShaderGraph.md`.
+
+- Left: the search, `NEW`, `SUBGRAPH`, `COPY` and `DELETE` by the name in the box, the files; under them the open graph's parameters (`+` adds one). `DELETE` refuses while a graph or material uses it.
+- Middle: the nodes. `A`, or a link dropped on an empty place, opens the menu: type, Enter takes the first. Drag from pin to pin for a link; a link dropped on a node's title takes the first input that fits. Dragging a linked input takes the link off, a right click cuts it. Numbers are dragged and typed in the node.
+- The right or middle button moves the canvas, the wheel too (Shift: sideways). Ctrl+wheel or Z: half the size, titles only. F: all of it, or the one selected.
+- Drag over the ground to select, Ctrl or Shift for more. Ctrl+C, X, V, D, A, Del; what is copied can be pasted into another graph, its parameters come along. C puts a titled comment round what is selected; moved by its title it takes along what stands in it.
+- Right: the material on a shape (left button: the sun, K: a lamp), under it the fields of what is selected. A right click on an input's name puts it back.
+- The picture follows a moment after the last change: the effect is compiled by the editor started once more in the background. Until then it shows the last one that compiled. What is wrong, here or for the compiler, is listed under the nodes; a click shows the node. `SLANG` shows the source, a click on a line its node.
+- `SAVE` (Ctrl+S) writes the file and builds its effect; for a subgraph, those of the graphs that use it. `BUILD ALL` builds what is out of date (`--build-graphs` without a window). `MATERIAL` writes a material with the effect and its parameters by the name in the box and opens it; there the parameters have the graph's ranges and tooltips.
+- What is not saved when the window closes is taken up at the next start (`.codex/unsaved-graphs`). Deleted files go to `.codex/deleted/Graphs`.
+
 ### The assets
 
 `ASSETS` (B) shows the project's files in place of the prefabs; B again goes back. `--assets` starts there. How sources become content, and every setting, is in `Docs/AssetImport.md`.
 
 - On the left: the search, the kinds, the folders with what is below them counted, and what failed or was warned of in the imports (click it for the whole message). `SOURCES` shows the source art, in its own folders.
 - In the middle: a picture of each texture and mesh. A mesh's is drawn once, from its front, and kept in `.codex/pictures`. Models with bones, materials and sounds have a word in place of one.
-- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab, an effect or a material in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
+- Click a file for its facts on the right. Click it twice, or `OPEN`, for a prefab, an effect, a material or a shader graph in its own editor. `PLACE`, or two clicks on a mesh, puts it into the prefab or scene edited last: under the selected entity, or in a scene where the middle of the view looks.
 - `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
 - Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 
