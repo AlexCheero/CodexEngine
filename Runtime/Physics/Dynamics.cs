@@ -47,6 +47,7 @@ public sealed class BodyCollisionGroup : IDisposable
         for(uint a=0;a<Size;a++)for(uint b=a+1;b<Size;b++)if(!filter.IsCollisionEnabled(a,b))filter.EnableCollision(a,b);
     }
     public void DisablePair(int first,int second)=>filter.DisableCollision((uint)first,(uint)second);
+    public void EnablePair(int first,int second){if(!filter.IsCollisionEnabled((uint)first,(uint)second))filter.EnableCollision((uint)first,(uint)second);}
     internal void Apply(BodyInterface bodies,uint body,int member)
     {
         using var group=CollisionGroup.Create(filter,id,(uint)member);
@@ -99,6 +100,9 @@ public readonly struct RigidBody : IDisposable
     internal readonly uint Id;
     /// <summary>The body's collider, or null once the collider stands for a later body.</summary>
     public Collider Collider => collider != null && collider.Life == life ? collider : null;
+
+    /// <summary>The body is still in its world. <see cref="Collider"/> may answer for a moment longer, until it is used again.</summary>
+    public bool InWorld => Collider != null && World.Has(Id);
 
     internal RigidBody(CollisionWorld world, Collider collider) { World = world; this.collider = collider; life = collider.Life; Id = collider.Id; }
     public bool Cast(Vector3 startOffset,Vector3 direction,float distance,int layerMask,out RaycastHit hit)=>
@@ -177,7 +181,7 @@ public readonly struct RigidBody : IDisposable
 /// A joint between two bodies. It goes with either body; its object then serves a later joint (after the next step),
 /// so drop a reference once the joint is disposed or a body it connects is removed.
 /// </summary>
-public sealed class PhysicsConstraint : IDisposable
+public sealed partial class PhysicsConstraint : IDisposable
 {
     private readonly CollisionWorld world;
     internal TwoBodyConstraint Joint;
@@ -194,6 +198,7 @@ public sealed class PhysicsConstraint : IDisposable
     internal PhysicsConstraint Reuse(TwoBodyConstraint joint, uint firstBody, uint secondBody, bool isSwingTwist = false)
     {
         Joint = joint; first = firstBody; second = secondBody; disposed = false; driven = false; generation++;
+        ResetTuning();
         this.isSwingTwist = isSwingTwist;
         swingTwist = isSwingTwist ? ((Constraint)joint).AsSwingTwistConstraint() : default;
         return this;
@@ -455,10 +460,15 @@ public partial class CollisionWorld
         settings.SetPlaneHalfConeAngle(planeHalfCone * Mathf.Deg2Rad);
         var bodies = system.GetBodyLockInterfaceNoLock();
         var joint = settings.Create(bodies.TryGetBody(first.Id), bodies.TryGetBody(second.Id));
+        return Track(joint, first.Id, second.Id, true);
+    }
+
+    private PhysicsConstraint Track(TwoBodyConstraint joint, uint first, uint second, bool isSwingTwist = false)
+    {
         PhysicsConstraint result;
         if (spareJoints.Count > 0) { result = spareJoints[^1]; spareJoints.RemoveAt(spareJoints.Count - 1); }
         else result = new PhysicsConstraint(this);
-        result.Reuse(joint, first.Id, second.Id, true);
+        result.Reuse(joint, first, second, isSwingTwist);
         system.AddConstraint(joint);
         constraints.Add(result);
         return result;
@@ -467,6 +477,7 @@ public partial class CollisionWorld
     internal void RemoveConstraint(PhysicsConstraint constraint)
     {
         constraints.Remove(constraint);
+        Untrack(constraint);
         system.RemoveConstraint(constraint.Joint);
         constraint.Joint.Dispose();
         constraint.Joint = default;
@@ -533,7 +544,11 @@ public partial class CollisionWorld
         ArgumentOutOfRangeException.ThrowIfLessThan(subdivisions,1);
         RecycleReleased();
         float interval=dt/subdivisions;
-        for(int i=0;i<subdivisions;i++)system.Update(interval,1,temporaryMemory,solverJobs);
+        for(int i=0;i<subdivisions;i++)
+        {
+            system.Update(interval,1,temporaryMemory,solverJobs);
+            if(breakable>0)BreakOverloaded(interval);
+        }
         Steps++;
     }
     private void ReleaseDynamics()
