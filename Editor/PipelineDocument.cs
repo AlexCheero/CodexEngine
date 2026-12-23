@@ -161,7 +161,7 @@ public sealed class PipelineDocument
             leaves.Clear(); seen.Clear();
             try { Asset.Flatten(category, leaves); }
             catch (InvalidOperationException e) { return e.Message; }
-            foreach (var leaf in leaves) if (!seen.Add(leaf.Entry.Name)) return $"{leaf.Entry.Name} would stand twice in {category}";
+            foreach (var leaf in leaves) if (!seen.Add(leaf.Entry.Name) && leaf.Entry.Name != typeof(SyncPointSystem).FullName) return $"{leaf.Entry.Name} would stand twice in {category}";
         }
         return null;
     }
@@ -295,6 +295,8 @@ public sealed class PipelineDocument
     });
 
     public string SetActive(bool on) => Change(() => { foreach (var entry in selection) entry.Active = on; return null; });
+    /// <summary>Of the selected groups: what could run on other threads runs on the calling one (PipelineEntry.Sequential).</summary>
+    public string SetSequential(bool on) => Change(() => { foreach (var entry in selection) if (entry.Group != null) entry.Sequential = on; return null; });
     public string SetNonPausable(bool on) => Change(() => { foreach (var entry in selection) entry.NonPausable = on; return null; });
 
     // ---------------------------------------------------------------- undo and the file

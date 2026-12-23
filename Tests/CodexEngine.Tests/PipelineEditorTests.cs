@@ -22,6 +22,31 @@ sealed class BangSweeper(EcsWorld world) : EcsSystem
 }
 sealed class Stater : EcsSystem { public Stater(EcsWorld world) => Order().Needs<GridBuilt>().Needs<PathsFound>(optional: true).Makes<TreeMark>().Ends<Bang>().After<GridSystem>().Before<GridReader>(); }
 
+struct Shown : IComponent { public int Value; }
+struct Hidden : IComponent { public int Value; }
+sealed class ShownService { }
+
+[System(ESystemCategory.FixedUpdate)]
+public sealed class EditorJob : EcsJobSystem
+{
+    readonly ComponentsPool<Shown> shown;
+    public EditorJob(EcsWorld world) { shown = Write<Shown>(world); ReadService<ShownService>(world); }
+    protected override void Run(EntityCommandBuffer commands) { if (shown.Has(1)) shown[1].Value++; commands.Set(1, new Hidden { Value = 3 }); }
+}
+
+[System(ESystemCategory.FixedUpdate)]
+public sealed class EditorDetached : EcsBatchSystem
+{
+    readonly ComponentsPool<Hidden> hidden;
+    public override EcsFilter Entities { get; }
+    // (the planted fault: it reads Shown, as it says, and sets Hidden, which it does not)
+    public EditorDetached(EcsWorld world) { Declare().Read<Shown>().Detached(); hidden = world.GetComponentsPool<Hidden>(); Entities = world.Filter().With<Hidden>().Build(); }
+    public override void Run(EcsFilter.Batch batch, EntityCommandBuffer commands) { foreach (int id in batch) hidden[id].Value = 2; }
+}
+
+[System(ESystemCategory.FixedUpdate)]
+public sealed class EditorInTurn : EcsSystem { public EditorInTurn(EcsWorld world) => WriteService<ShownService>(world); }
+
 /// <summary>What the native editor does with pipelines, without its window: the document of a file, and its rows.</summary>
 static class PipelineEditorTests
 {
@@ -116,6 +141,25 @@ static class PipelineEditorTests
         Done(d.AddGroup(Fixed, "Empty"), d, "T00 T05 Empty()", "an empty group after the selected one");
         Pick(d, "T05");
         Refused(d.AddGroup(Fixed, "Empty"), d, "T00 T05 Empty()", "a second group of the name in one list");
+    });
+
+    [Test] public static void RowsShowStages() => In((content, project) =>
+    {
+        var asset = new PipelineAsset().Add<EditorJob>(Fixed).Add<EditorDetached>(Fixed).Add<EditorInTurn>(Fixed).Add<SyncPointSystem>(Fixed).Add<T00>(Fixed).Add<SyncPointSystem>(Fixed);
+        static string Line(Type system, int took) => $"{{\"Name\":\"{system.FullName}\",\"Runs\":10,\"Microseconds\":{took}}}";
+        var profile = PipelineProfile.Parse("{\"FixedUpdate\":{\"Ticks\":10,\"Systems\":[" + string.Join(',', Line(typeof(EditorJob), 5), Line(typeof(EditorDetached), 7), Line(typeof(EditorInTurn), 2)) + "]}}");
+        var rows = new PipelineRows(asset, new PipelineCatalog(project), profile);
+        PipelineRow job = rows.Systems[0], detached = rows.Systems[1], turn = rows.Systems[2], sync = rows.Systems[3];
+        Check.That(rows.Staged.Contains(Fixed), "a job system makes stages");
+        Check.That(job.Facts.Kind == SystemKind.Job && detached.Facts.Kind == SystemKind.DetachedBatch && turn.Facts.Kind == SystemKind.InTurn && sync.Facts.Kind == SystemKind.Exclusive, "the kinds");
+        Check.That(detached.WaitsFor.Count == 1 && detached.WaitsFor[0].Row == job && detached.WaitsFor[0].Causes == nameof(Shown), "the batches wait for the job's Shown");
+        Check.That(turn.WaitsFor.Count == 1 && turn.WaitsFor[0].Causes == nameof(ShownService), "the system in turn for its service");
+        Check.That(turn.RunsBeside.Count == 1 && turn.RunsBeside[0] == detached && detached.RunsBeside.Contains(turn) && job.RunsBeside.Count == 0, "and it runs beside the batches");
+        Check.That(job.Stage == 1 && turn.Stage == 1 && turn.Sync == null && sync.Sync != null && sync.Stage == 2, "a sync point ends the stage");
+        Check.That(!rows.Systems.Exists(r => r.Wrong), "two sync points are no error");
+        Check.That(detached.Problems.Exists(p => !p.Error && p.Mark == typeof(Hidden) && p.Text.Contains("Write<Hidden>")), "the undeclared write is a warning");
+        Check.That(!job.Problems.Exists(p => p.Mark == typeof(Hidden)), "a value made for a command is not");
+        Check.That(job.Critical && detached.Critical && !turn.Critical && rows.Times[Fixed] == (14, 12), $"the critical path: {rows.Times[Fixed]}");
     });
 
     [Test] public static void DocumentMovesEntries() => In((content, project) =>

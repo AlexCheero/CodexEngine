@@ -98,8 +98,7 @@ public enum ComponentUse { Uses = 1, Sets = 2, Adds = 4, Removes = 8, With = 16,
 public sealed record FilterFacts(List<Type> With, List<Type> Without, bool? Gates, List<string> Through);
 
 /// <summary>
-/// What can be told of a system without running it, from its compiled code: whether it is a batch system or declares its
-/// access, its filters, and the components and services it names. Only its own methods are read: what the functions it
+/// What can be told of a system without running it, from its compiled code: how it runs and what access it declares, its filters, and the components and services it names. Only its own methods are read: what the functions it
 /// calls do with components is not in here.
 /// </summary>
 public sealed class SystemFacts
@@ -107,9 +106,15 @@ public sealed class SystemFacts
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
     public readonly Type Type;
-    public readonly bool Batch, JoinsGroup = true;
+    public readonly bool Batch, Job, JoinsGroup = true;
     /// <summary>It says what it reads and writes, so it may tick beside running jobs.</summary>
     public bool Declares { get; private set; }
+    /// <summary>It says Detached: its batches run beside the systems after it.</summary>
+    public bool Detached { get; private set; }
+    /// <summary>What it declares by component and by service, mark or other resource. A type only known as it runs, such as a helper's type parameter, is not in here.</summary>
+    public readonly HashSet<Type> DeclaredReads = new(), DeclaredWrites = new(), ResourceReads = new(), ResourceWrites = new();
+    /// <summary>The components it records in a command buffer, and those it adds or removes in the world itself.</summary>
+    public readonly HashSet<Type> Recorded = new(), Restructured = new();
     public readonly List<FilterFacts> Filters = new();
     public readonly Dictionary<Type, ComponentUse> Components = new();
     public readonly SortedSet<string> Services = new(StringComparer.Ordinal);
@@ -121,8 +126,38 @@ public sealed class SystemFacts
 
     public OrderFacts OrderOf(string path, ESystemCategory category, bool active) => new()
     {
-        System = Type, Path = path, Category = category, Active = active, Needs = Needs, Makes = Makes, Ends = Ends, After = After, Before = Before,
+        System = Type, Path = path, Category = category, Active = active, OffThread = Job || Detached, Needs = Needs, Makes = Makes, Ends = Ends, After = After, Before = Before,
     };
+
+    public SystemKind Kind => Job ? SystemKind.Job : Batch ? Detached ? SystemKind.DetachedBatch : SystemKind.Batch : Declares ? SystemKind.InTurn : SystemKind.Exclusive;
+
+    /// <summary>What the pipeline takes its access to be: its declaration with what follows from its order. Null when it declares nothing.</summary>
+    public ComponentAccess Access()
+    {
+        if (!Declares && !Job) return null;
+        // (components as resources too: giving them their ids would run the game's code, and the two kinds never share a type)
+        var access = new ComponentAccess();
+        foreach (var type in DeclaredReads.Concat(ResourceReads)) access.ReadResource(type);
+        foreach (var type in DeclaredWrites.Concat(ResourceWrites)) access.WriteResource(type);
+        access.IncludeOrder(OrderOf(null, 0, true));
+        return access;
+    }
+
+    /// <summary>What a declaring system seems to do beyond its declaration. Told from its code alone, so it can be wrong either way: a checked build knows.</summary>
+    public IEnumerable<(string Text, Type Component)> Undeclared()
+    {
+        const string how = "(found in compiled code; helper methods are not followed)";
+        if (Job && !Declares) yield return ($"is a job system and declares nothing that was found: it is refused if it does not {how}", null);
+        if (!Declares) yield break;
+        foreach (var (component, use) in Components)
+        {
+            // (a value made to be recorded is set as well)
+            if ((use & ComponentUse.Sets) != 0 && !DeclaredWrites.Contains(component) && !Recorded.Contains(component))
+                yield return ($"sets {NameOf(component)}, declares no Write<{NameOf(component)}> {how}", component);
+            if (Restructured.Contains(component))
+                yield return ($"adds or removes {NameOf(component)} in the world itself and declares its access: that belongs in a command buffer {how}", component);
+        }
+    }
 
     /// <summary>
     /// A component that lives one tick: it carries a ReplicatedAttribute whose flags have Event. Told by names, as the
@@ -148,8 +183,9 @@ public sealed class SystemFacts
     {
         Type = type;
         Batch = typeof(EcsBatchSystem).IsAssignableFrom(type);
+        Job = typeof(EcsJobSystem).IsAssignableFrom(type);
         if (Batch && type.GetProperty(nameof(EcsBatchSystem.JoinsGroup)).DeclaringType != typeof(EcsBatchSystem)) JoinsGroup = AskJoins(type);
-        for (var at = type; at != null && at != typeof(EcsSystem) && at != typeof(EcsBatchSystem); at = at.BaseType) Read(at);
+        for (var at = type; at != null && at != typeof(EcsSystem) && at != typeof(EcsBatchSystem) && at != typeof(EcsJobSystem); at = at.BaseType) Read(at);
     }
 
     /// <summary>The property of a system that was never constructed: it is a constant as a rule, and true is the default.</summary>
@@ -225,8 +261,13 @@ public sealed class SystemFacts
             else if (called.Name == "Without") { filter.Without.Add(given); Note(given, ComponentUse.Without); }
             else if (called.Name == "Build") { Filters.Add(filter with { Gates = last }); filter = null; }
         }
-        else if (owner == typeof(ComponentAccess)) Note(given, called.Name == "Write" ? ComponentUse.Writes : ComponentUse.Reads);
-        else if (owner == typeof(EcsSystem)) Declares |= called.Name == "Declare";
+        else if (owner == typeof(ComponentAccess) && called.Name == "Detached") Detached = true;
+        else if (owner == typeof(ComponentAccess)) Declare(called.Name, given);
+        else if (owner == typeof(EcsSystem))
+        {
+            Declares |= called.Name is "Declare" or "Read" or "Write" or "ReadService" or "WriteService";
+            if (called.Name != "Declare") Declare(called.Name, given);
+        }
         else if (owner == typeof(SystemOrder))
         {
             // (what a generic helper states is not known here)
@@ -239,6 +280,10 @@ public sealed class SystemFacts
             if (given is { IsGenericParameter: false }) Services.Add(NameOf(given));
         }
         else if (owner == typeof(EcsWorld) || owner == typeof(EntityCommandBuffer))
+        {
+            if (given is { IsGenericParameter: false } && called.Name != "Reserve" && called.Name != "ReserveCommands")
+                if (owner == typeof(EntityCommandBuffer)) Recorded.Add(given);
+                else if (called.Name is "Add" or "TryAdd" or "AddMultiple" or "GetOrAddComponent" or "Remove" or "TryRemove" or "RemoveAll" or "RemoveMultiple" or "RemoveAllMultiple") Restructured.Add(given);
             Note(given, called.Name switch
             {
                 "Add" or "TryAdd" or "AddMultiple" or "GetOrAddComponent" => ComponentUse.Adds,
@@ -246,6 +291,21 @@ public sealed class SystemFacts
                 "Set" or "Replace" or "CopyComponent" => ComponentUse.Sets,
                 _ => ComponentUse.Uses,
             });
+        }
+    }
+
+    /// <summary>A call that declares: of the access itself, or of the system's helpers that declare and give at once.</summary>
+    void Declare(string call, Type given)
+    {
+        if (given is not { IsGenericParameter: false }) return;
+        switch (call)
+        {
+            case "Read": DeclaredReads.Add(given); Note(given, ComponentUse.Reads); break;
+            case "Write": DeclaredWrites.Add(given); Note(given, ComponentUse.Writes); break;
+            case "ReadService": case "ReadResource": ResourceReads.Add(given); break;
+            case "WriteService": case "WriteResource": ResourceWrites.Add(given); break;
+        }
+        if (call is "ReadService" or "WriteService") Services.Add(NameOf(given));
     }
 
     void Note(Type component, ComponentUse use)

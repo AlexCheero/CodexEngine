@@ -26,6 +26,11 @@ namespace CodexECS
         public bool IsCompleted => Job == null || Volatile.Read(ref Job.State) == JobScheduler.Done ||
                                    Volatile.Read(ref Job.Version) != Version;
 
+        // Complete, with no failure that nobody was told of yet. The error is written before the state that reads Done, and
+        // a failed job's object is not reused.
+        internal bool IsSettled => IsCompleted &&
+                                   (Job == null || Volatile.Read(ref Job.Version) != Version || Job.Error == null);
+
         /// <summary>Runs or waits for the job and everything it depends on, then rethrows its failure.</summary>
         public void Complete()
         {
@@ -74,6 +79,10 @@ namespace CodexECS
             // at the thread's last touch.
             internal int Users;
             internal ExceptionDispatchInfo Error;
+#if CODEX_ACCESS_CHECKS
+            // What the code that scheduled it may touch, which is what the job may.
+            internal AccessScope Scope;
+#endif
 
             internal void Execute(int batch)
             {
@@ -316,6 +325,9 @@ namespace CodexECS
                 _free.Add(job);
                 throw new ObjectDisposedException(nameof(JobScheduler));
             }
+#if CODEX_ACCESS_CHECKS
+            job.Scope = AccessCheck.ForJob();
+#endif
             var handle = new JobHandle(job, job.Version);
             _outstanding++;
             Depend(job, dependsOn);
@@ -384,6 +396,9 @@ namespace CodexECS
                 job.Filter = null;
                 job.Count = job.Batches = job.PagesPerBatch = 0;
                 job.Background = false;
+#if CODEX_ACCESS_CHECKS
+                job.Scope = default;
+#endif
                 job.NextBatch = job.Finished = job.Pending = 0;
                 job.Dependents.Clear();
                 Volatile.Write(ref job.Version, job.Version + 1);
@@ -447,6 +462,10 @@ namespace CodexECS
         // The gate is held. Without background the jobs of ScheduleBackground stay in the queue for a worker.
         private Job TakeLocked(bool background = true)
         {
+#if CODEX_ACCESS_CHECKS
+            if (_fuzz != 0)
+                return TakeAnyLocked(background);
+#endif
             for (int i = 0; i < _ready.Count; i++)
             {
                 var job = _ready[i];
@@ -462,6 +481,53 @@ namespace CodexECS
             return null;
         }
 
+#if CODEX_ACCESS_CHECKS
+        private uint _fuzz;
+        [ThreadStatic] private static uint _yields;
+
+        /// <summary>
+        /// Not 0, in a checked build: the job a thread takes is a random one of those that are ready, not the first, and
+        /// threads now and then give way before they claim a batch. What the declarations allow to overlap then does so in
+        /// more ways. Unlike EcsPipeline.ShuffleSeed it does not repeat: it is for long runs. Set it while no job runs.
+        /// </summary>
+        public uint FuzzSeed
+        {
+            get => _fuzz;
+            set => _fuzz = value;
+        }
+
+        // The gate is held. (The seed itself moves on; it cannot become 0.)
+        private Job TakeAnyLocked(bool background)
+        {
+            Job chosen = null;
+            uint seen = 0;
+            for (int i = 0; i < _ready.Count; i++)
+            {
+                var job = _ready[i];
+                if (Volatile.Read(ref job.NextBatch) >= job.Batches)
+                    _ready.RemoveAt(i--);
+                else if ((background || !job.Background) && StageEntry.Next(ref _fuzz) % ++seen == 0)
+                    chosen = job;
+            }
+            if (chosen != null)
+                Interlocked.Increment(ref chosen.Users);
+            return chosen;
+        }
+
+        private void GiveWay()
+        {
+            if (_fuzz == 0)
+                return;
+            if (_yields == 0)
+                _yields = (uint)(_threadIndex + 1) * 0x9E3779B9u;
+            uint next = StageEntry.Next(ref _yields) % 16;
+            if (next == 0)
+                Thread.Sleep(0);
+            else if (next < 4)
+                Thread.SpinWait((int)next * 200);
+        }
+#endif
+
         // The calling thread is counted in job.Users; it touches the job no more once this returns.
         private void RunBatches(Job job)
         {
@@ -469,9 +535,16 @@ namespace CodexECS
             {
                 if (Volatile.Read(ref job.NextBatch) >= job.Batches)
                     break;
+#if CODEX_ACCESS_CHECKS
+                GiveWay();
+#endif
                 int batch = Interlocked.Increment(ref job.NextBatch) - 1;
                 if (batch >= job.Batches)
                     break;
+#if CODEX_ACCESS_CHECKS
+                // (put back whatever was there: a thread that waits runs this in the middle of a system)
+                var scope = AccessCheck.Enter(in job.Scope);
+#endif
                 try
                 {
                     job.Execute(batch);
@@ -480,6 +553,9 @@ namespace CodexECS
                 {
                     Interlocked.CompareExchange(ref job.Error, ExceptionDispatchInfo.Capture(e), null);
                 }
+#if CODEX_ACCESS_CHECKS
+                AccessCheck.Leave(in scope);
+#endif
                 if (Interlocked.Increment(ref job.Finished) == job.Batches)
                 {
                     Finish(job, true);

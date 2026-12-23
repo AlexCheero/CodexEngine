@@ -93,7 +93,7 @@ the storage, and game code is written against them:
 | G5 | A page is 64 slots: `filter.Chunks()`, `pool.Page(c)`, `ChunkMath` kernels | page loops (GTA-Like 2 files; MassFrontier's `PageMath`) |
 | G6 | A system whose constructor-built filters are all empty is not ticked | playbook 5.7: idle features cost nothing |
 | G7 | Iterating a filter defers `Delete` to the loop's end | playbook 5.6 |
-| G8 | Sync points, declared access, batch groups; command buffers play back by sort key whatever the thread count | playbook 8, the `threads` gate |
+| G8 | Sync points, declared access, batch groups, detached groups and job systems (playbook 8.1); command buffers play back by sort key whatever the thread count; read-only access (`ComponentsReader<T>`) and, in the checked build, the trap's hooks in the pools, the world and the scheduler (`AccessCheck`) | playbook 8, the `threads` gate |
 | G9 | Conventions found by reflection: a static `Default`, a static `Cleanup(ref T)` | prefabs, handles in components |
 | G10 | `Hierarchy`: `SetParent`, `ChildrenOf`, `DescendantsOf`; deleting deletes what is below | prefabs, the editor, scenes |
 | G11 | State capture: `CaptureState` (whole or scoped), `RestoreState`, `RestoreValues`, a hash equal bit for bit to a capture's | `CodexNetworking/History`, the `rollback` and `loopback` gates |

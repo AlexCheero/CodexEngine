@@ -18,6 +18,6 @@
   </ItemGroup>
   <!-- The editor's documents without its window: these files need only the runtime. -->
   <ItemGroup>
-    <Compile Include="../../Editor/EditorProject.cs;../../Editor/ProjectCommand.cs;../../Editor/BakeTools.cs;../../Editor/PipelineCatalog.cs;../../Editor/PipelineDocument.cs;../../Editor/PipelineRows.cs;../../Editor/EntityDocument.cs;../../Editor/PrefabDocument.cs;../../Editor/SceneDocument.cs;../../Editor/SceneLoading.cs;../../Editor/ScenePlacing.cs;../../Editor/SceneFinder.cs;../../Editor/PrefabFiles.cs;../../Editor/Symmetry.cs;../../Editor/TerrainDocument.cs;../../Editor/TerrainStep.cs;../../Editor/TerrainStroke.cs" LinkBase="Editor" />
+    <Compile Include="../../Editor/EditorProject.cs;../../Editor/ProjectCommand.cs;../../Editor/BakeTools.cs;../../Editor/PipelineCatalog.cs;../../Editor/PipelineDocument.cs;../../Editor/PipelineProfile.cs;../../Editor/PipelineRows.cs;../../Editor/EntityDocument.cs;../../Editor/PrefabDocument.cs;../../Editor/SceneDocument.cs;../../Editor/SceneLoading.cs;../../Editor/ScenePlacing.cs;../../Editor/SceneFinder.cs;../../Editor/PrefabFiles.cs;../../Editor/Symmetry.cs;../../Editor/TerrainDocument.cs;../../Editor/TerrainStep.cs;../../Editor/TerrainStroke.cs" LinkBase="Editor" />
   </ItemGroup>
 </Project>

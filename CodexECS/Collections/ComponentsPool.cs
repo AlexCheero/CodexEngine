@@ -253,6 +253,9 @@ namespace CodexECS
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+#if CODEX_ACCESS_CHECKS
+                AccessCheck.Write(World, TypeId, id);
+#endif
 #if DEBUG && !ECS_PERF_TEST
                 if (!Has(id))
                     throw new EcsException($"entity {id} has no {typeof(T).Name}");
@@ -264,12 +267,46 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref T Get(int id) => ref this[id];
 
+        /// <summary>The same element to read only.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref readonly T Peek(int id)
+        {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Read(World, TypeId, id);
+#endif
+#if DEBUG && !ECS_PERF_TEST
+            if (!Has(id))
+                throw new EcsException($"entity {id} has no {typeof(T).Name}");
+#endif
+            return ref Segments[id >> Layout.SegmentShift][id & Layout.SegmentMask];
+        }
+
+        // An element of the storage behind a component given to an entity several times, whose access is checked by that component.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref T Raw(int id)
+        {
+#if DEBUG && !ECS_PERF_TEST
+            if (!Has(id))
+                throw new EcsException($"entity {id} has no {typeof(T).Name}");
+#endif
+            return ref Segments[id >> Layout.SegmentShift][id & Layout.SegmentMask];
+        }
+
+        /// <summary>The pool to read only. A system gets one, with the declaration that goes with it, from EcsSystem.Read.</summary>
+        public ComponentsReader<T> AsReader() => new ComponentsReader<T>(this);
+
         /// <summary>
         /// Borrows membership and payload directories for a synchronous phase.
         /// Workers may write disjoint owned slots only. The caller must complete
         /// every worker before resuming world mutation or publishing commands.
         /// </summary>
-        public ComponentPayloadPages<T> CapturePayloadPages() => new ComponentPayloadPages<T>(Words, NonEmpty, Segments);
+        public ComponentPayloadPages<T> CapturePayloadPages()
+        {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.WriteAny(World, TypeId);
+#endif
+            return new ComponentPayloadPages<T>(Words, NonEmpty, Segments);
+        }
 
         // The bit must be clear.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -354,7 +391,7 @@ namespace CodexECS
             _debugStringBuilder.Append(typeof(T).Name);
             if (printFields)
             {
-                var value = this[id];
+                var value = Peek(id);
                 var fields = value?.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) ??
                              Array.Empty<FieldInfo>();
                 _debugStringBuilder.Append(fields.Length > 0 ? ":" : " {}");

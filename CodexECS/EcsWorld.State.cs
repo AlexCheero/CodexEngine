@@ -130,6 +130,9 @@ namespace CodexECS
                 return new ReadOnlySpan<T>(StorageState<T>.EmptyPage);
             if (!(storage is ComponentsPool<T> pool))
                 throw new EcsException($"component {componentId} is not a data component of type {typeof(T).Name}");
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Read(this, componentId, page << Layout.PageShift);
+#endif
             int segmentIndex = page >> (Layout.SegmentShift - Layout.PageShift);
             T[] segment = (uint)segmentIndex < (uint)pool.Segments.Length ? pool.Segments[segmentIndex] : null;
             if (segment == null)
@@ -149,6 +152,9 @@ namespace CodexECS
         /// </summary>
         public void RestoreValues(WorldState state)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.RestoreValues");
+#endif
             if (state == null)
                 throw new ArgumentNullException(nameof(state));
             if (!state.Captured)
@@ -195,6 +201,9 @@ namespace CodexECS
         /// </summary>
         public void RestoreState(WorldState state)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.RestoreState");
+#endif
             if (state == null)
                 throw new ArgumentNullException(nameof(state));
             if (!state.Captured)

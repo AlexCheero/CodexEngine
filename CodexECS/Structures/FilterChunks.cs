@@ -37,9 +37,24 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Span<T> Page<T>(this ComponentsPool<T> pool, in FilterChunk chunk)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Write(pool.World, pool.TypeId, chunk.Base);
+#endif
             int page = chunk.Page;
             T[] segment = pool.Segments[page >> (Layout.SegmentShift - Layout.PageShift)];
             return new Span<T>(segment, (page << Layout.PageShift) & Layout.SegmentMask, 1 << Layout.PageShift);
+        }
+
+        /// <summary>The same 64 components to read only.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ReadOnlySpan<T> Page<T>(this ComponentsReader<T> reader, in FilterChunk chunk)
+        {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Read(reader.Pool.World, reader.Pool.TypeId, chunk.Base);
+#endif
+            int page = chunk.Page;
+            T[] segment = reader.Pool.Segments[page >> (Layout.SegmentShift - Layout.PageShift)];
+            return new ReadOnlySpan<T>(segment, (page << Layout.PageShift) & Layout.SegmentMask, 1 << Layout.PageShift);
         }
     }
 
