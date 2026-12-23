@@ -7,6 +7,7 @@
 //! sampler FocusTexture filter=LinearMipPoint address=Clamp
 //! sampler LuminanceTexture filter=Point address=Clamp
 //! sampler ExposureTexture filter=Point address=Clamp
+//! sampler ObjectIds filter=Point address=Clamp
 // Camera post-processing: bloom, chromatic aberration, vignette, HDR colour grading and tonemapping.
 // The scene texture holds sRGB-encoded HDR radiance; passes decode it and the final pass re-encodes.
 #include "Lighting.inc.slang"
@@ -48,6 +49,8 @@ float OutsideScale;
 #define LuminanceSampler LuminanceTexture
 [[vk::binding(23, 0)]] Sampler2D ExposureTexture;
 #define ExposureSampler ExposureTexture
+[[vk::binding(24, 0)]] Sampler2D ObjectIds;   // the moving object each pixel shows (ObjectMotion), 0 for none
+#include "ObjectMotion.inc.slang"
 float4x4 Reproject;                        // (ndc·depth, depth, 1) of this frame to the last frame's clip space
 float4 MotionParams;                       // shutter share of the frame, longest streak (share of the height), width/height
 float4 FocusParams;                        // near blur whole up to x and gone at y, far blur from z and whole at w
@@ -118,20 +121,33 @@ float Luma(float3 c) { return dot(c,float3(.2126729,.7151522,.0721750)); }
 float3 SceneEncoded(float3 c) { return lerp(LinearToSrgb(c),c,SceneIsLinear); }
 float Outside(float alpha) { return saturate(alpha*OutsideScale); }
 
-// Motion blur: every pixel streaked along the path the camera's movement took it by while the shutter was open.
+// Motion blur: every pixel streaked along the path the camera's movement, or its object's own, took it by while the
+// shutter was open. What the camera follows stays sharp in front of a streaked background.
 // A surface outside the stack is fixed to the screen: it is not blurred and is not gathered into the blur.
 float4 MotionSmear(ScreenVertex v): SV_Target0 {
     float2 uv = v.UV;
     float4 centre = tex2Dlod(Source,float4(uv,0,0));
     float depth = tex2Dlod(DepthSampler,float4(uv,0,0)).a;
-    float4 before = mul(float4((uv*float2(2,-2)+float2(-1,1))*depth,depth,1),Reproject);
+    float4 place = float4((uv*float2(2,-2)+float2(-1,1))*depth,depth,1);
+    float4 before = mul(place,Reproject);
+    bool objects = ObjectMotionCount>0;
+    float number = 0;
+    if (objects) {
+        number = tex2Dlod(ObjectIds,float4(uv,0,0)).r;
+        if (Moves(number)) before = MovedFrom(place,number);
+    }
     float2 path = (uv-(before.xy/max(before.w,1e-4)*float2(.5,-.5)+.5))*MotionParams.x;
     float reach = length(path*float2(MotionParams.z,1));
+    // Less than half a pixel shows nothing.
+    if (reach*SourceSize.w<.5) return centre;
     path *= min(1,MotionParams.y/max(reach,1e-6));
     float3 sum = 0; float total = 0;
     [unroll] for (int i=0; i<8; i++) {
-        float4 c = tex2Dlod(Source,float4(uv+path*((i+.5)/8-.5),0,0));
+        float2 at = uv+path*((i+.5)/8-.5);
+        float4 c = tex2Dlod(Source,float4(at,0,0));
         float weight = 1-Outside(c.a);
+        // Another object in front of this surface moves its own way: it leaves no ghost in this one's streak.
+        if (objects && abs(tex2Dlod(ObjectIds,float4(at,0,0)).r-number)>.5 && tex2Dlod(DepthSampler,float4(at,0,0)).a<depth) weight = 0;
         sum += lerp(SrgbToLinear(c.rgb),c.rgb,SceneIsLinear)*weight; total += weight;
     }
     float3 lit = lerp(SrgbToLinear(centre.rgb),centre.rgb,SceneIsLinear);

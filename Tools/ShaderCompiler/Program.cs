@@ -70,6 +70,9 @@ static class EffectCompiler
         "Linear", "Point", "Anisotropic", "LinearMipPoint", "PointMipLinear", "MinLinearMagPointMipLinear",
         "MinLinearMagPointMipPoint", "MinPointMagLinearMipLinear", "MinPointMagLinearMipPoint",
     ];
+    /// <summary>Text as Slang takes it: a C string. Without the zero at its end it reads on into whatever memory follows.</summary>
+    static byte[] Terminated(string text) => Encoding.UTF8.GetBytes(text + "\0");
+
     static readonly string[] Addresses = ["Wrap", "Clamp", "Mirror"];
 
     public static unsafe byte[] Compile(IGlobalSession global, string path, List<string> includes)
@@ -116,7 +119,7 @@ static class EffectCompiler
         using var request = global.CreateCompileRequest();
         request.SetMatrixLayoutMode(MatrixLayoutMode.ColumnMajor);
         foreach (var dir in includes.Append(Path.GetDirectoryName(path)!))
-            request.AddSearchPath(Encoding.UTF8.GetBytes(Path.GetFullPath(dir)));
+            request.AddSearchPath(Terminated(Path.GetFullPath(dir)));
         var options = new[] { "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-fvk-bind-globals", "0", "0", "-O2", "-g0" };
         var argv = options.Select(o => Encoding.UTF8.GetBytes(o + "\0")).ToArray();
         var pinned = argv.Select(a => System.Runtime.InteropServices.GCHandle.Alloc(a, System.Runtime.InteropServices.GCHandleType.Pinned)).ToArray();
@@ -129,11 +132,11 @@ static class EffectCompiler
         }
         finally { foreach (var p in pinned) p.Free(); }
 
-        var unit = request.AddTranslationUnit(SourceLanguage.Slang, Encoding.UTF8.GetBytes(Path.GetFileNameWithoutExtension(path)));
-        request.AddTranslationUnitSourceString(unit, Encoding.UTF8.GetBytes(path), Encoding.UTF8.GetBytes(source));
+        var unit = request.AddTranslationUnit(SourceLanguage.Slang, Terminated(Path.GetFileNameWithoutExtension(path)));
+        request.AddTranslationUnitSourceString(unit, Terminated(path), Terminated(source));
         var entryHandles = new int[entries.Count];
         for (int i = 0; i < entries.Count; i++)
-            entryHandles[i] = request.AddEntryPoint(unit, Encoding.UTF8.GetBytes(entries[i].Name), entries[i].Stage);
+            entryHandles[i] = request.AddEntryPoint(unit, Terminated(entries[i].Name), entries[i].Stage);
         var result = request.Compile();
         var diagnostics = request.GetDiagnosticOutput();
         if (result.IsFailure) throw new InvalidOperationException("compile failed:\n" + diagnostics);
@@ -283,7 +286,7 @@ static class EffectCompiler
         using var request = global.CreateCompileRequest();
         request.SetMatrixLayoutMode(MatrixLayoutMode.ColumnMajor);
         foreach (var dir in includes.Append(Path.GetDirectoryName(path)!))
-            request.AddSearchPath(Encoding.UTF8.GetBytes(Path.GetFullPath(dir)));
+            request.AddSearchPath(Terminated(Path.GetFullPath(dir)));
         var argv = options.Select(o => Encoding.UTF8.GetBytes(o + "\0")).ToArray();
         var pinned = argv.Select(a => System.Runtime.InteropServices.GCHandle.Alloc(a, System.Runtime.InteropServices.GCHandleType.Pinned)).ToArray();
         try
@@ -293,9 +296,9 @@ static class EffectCompiler
             request.ProcessCommandLineArguments(pointers, argv.Length).ThrowIfFailure();
         }
         finally { foreach (var p in pinned) p.Free(); }
-        var unit = request.AddTranslationUnit(SourceLanguage.Slang, Encoding.UTF8.GetBytes(Path.GetFileNameWithoutExtension(path)));
-        request.AddTranslationUnitSourceString(unit, Encoding.UTF8.GetBytes(path), Encoding.UTF8.GetBytes(source));
-        int handle = request.AddEntryPoint(unit, Encoding.UTF8.GetBytes(entry), stage);
+        var unit = request.AddTranslationUnit(SourceLanguage.Slang, Terminated(Path.GetFileNameWithoutExtension(path)));
+        request.AddTranslationUnitSourceString(unit, Terminated(path), Terminated(source));
+        int handle = request.AddEntryPoint(unit, Terminated(entry), stage);
         if (request.Compile().IsFailure) throw new InvalidOperationException($"{entry}: compile failed:\n" + request.GetDiagnosticOutput());
         request.GetProgramWithEntryPoints(out var program).ThrowIfFailure();
         var code = program.GetEntryPointCode(handle, 0, out _);

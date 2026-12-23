@@ -123,6 +123,14 @@ public sealed class PostProcessing : IDisposable
     /// </summary>
     public Texture2D Depth { get; set; }
 
+    /// <summary>
+    /// The moving objects and the target with their numbers (<see cref="ScreenSpaceAmbientOcclusion.Ids"/>), for the
+    /// motion blur to streak each by its own movement; with either null it follows the camera alone.
+    /// </summary>
+    public ObjectMotion Objects { get; set; }
+    /// <inheritdoc cref="Objects"/>
+    public Texture2D ObjectIds { get; set; }
+
     /// <summary>Seconds since the frame before, which adaptive exposure moves by.</summary>
     public float FrameSeconds { get; set; } = 1f / 60;
 
@@ -294,10 +302,12 @@ public sealed class PostProcessing : IDisposable
         var p = effect.Parameters;
         // (set without blur too: every pass binds it, and the last one's depth may be gone since, its scene resized)
         p["DepthTexture"].SetValue(Depth);
+        p["ObjectIds"].SetValue(ObjectIds);
         if (!blur) return source;
         Fit(ref moved, source.Width, source.Height);
         p["Reproject"].SetValue(reproject);
         p["MotionParams"].SetValue(new Vector4(s.MotionBlur[0], s.MotionBlur[1], (float)source.Width / source.Height, 0));
+        ObjectMotion.Bind(Objects, effect, ObjectIds != null);
         Pass(source, moved, "MotionBlur");
         return moved;
     }

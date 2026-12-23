@@ -24,7 +24,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     readonly EffectParameter surface, mask, camera, settings, maskTexel;
     readonly EffectTechnique estimate, composite;
     readonly VertexBuffer quad;
-    readonly RenderTargetBinding[] targets = new RenderTargetBinding[2];
+    readonly RenderTargetBinding[] targets = new RenderTargetBinding[2], targetsWithIds = new RenderTargetBinding[3];
     readonly BlendState subtractAmbient = new()
     {
         ColorBlendFunction = BlendFunction.ReverseSubtract,
@@ -32,7 +32,8 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
         ColorDestinationBlend = Blend.One,
         ColorWriteChannels = ColorWriteChannels.Red | ColorWriteChannels.Green | ColorWriteChannels.Blue
     };
-    RenderTarget2D ambientDepth, occlusion;
+    RenderTarget2D ambientDepth, occlusion, ids;
+    bool withIds;
 
     /// <summary>
     /// The surface target of the frame being drawn: ambient RGB, and in alpha the eye depth along the view axis in
@@ -41,6 +42,16 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// scene each texel is the average of its samples. Null before the first frame.
     /// </summary>
     public Texture2D Surfaces => ambientDepth;
+
+    /// <summary>
+    /// Whether the opaque pass also writes which moving object each pixel shows, as <see cref="ObjectMotion"/> numbers
+    /// them: every opaque shader then returns that number in SV_Target2, 0 for what stands still. Left out on a
+    /// multisampled scene, whose resolve would average the numbers. Set before the pass begins.
+    /// </summary>
+    public bool ObjectIds { get; set; }
+
+    /// <summary>The objects' numbers of the frame being drawn, or null when they are not written. Read it when <see cref="Surfaces"/> can be read.</summary>
+    public Texture2D Ids => withIds ? ids : null;
 
     public ScreenSpaceAmbientOcclusion(GraphicsDevice gpu, string effectPath)
     {
@@ -67,7 +78,8 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     public static readonly BlendState SceneOnly = new()
     {
         Name = "CodexEngine.SceneOnly", ColorSourceBlend = Blend.One, ColorDestinationBlend = Blend.Zero,
-        AlphaSourceBlend = Blend.One, AlphaDestinationBlend = Blend.Zero, ColorWriteChannels1 = ColorWriteChannels.None
+        AlphaSourceBlend = Blend.One, AlphaDestinationBlend = Blend.Zero, ColorWriteChannels1 = ColorWriteChannels.None,
+        ColorWriteChannels2 = ColorWriteChannels.None
     };
 
     /// <summary>
@@ -80,8 +92,8 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     {
         calls.Took(Begun);
         Prepare(scene);
-        targets[0] = new RenderTargetBinding(scene);
-        gpu.SetRenderTargets(targets);
+        Bind(scene);
+        // (the numbers' one channel takes the first of these: 0)
         gpu.Clear(ClearOptions.Target | ClearOptions.DepthBuffer | ClearOptions.Stencil, NoSurface, 1, 0);
     }
 
@@ -92,8 +104,18 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
         Prepare(scene);
         gpu.SetRenderTarget(ambientDepth);
         gpu.Clear(ClearOptions.Target,NoSurface,1,0);
-        targets[0] = new RenderTargetBinding(scene);
-        gpu.SetRenderTargets(targets);
+        if (withIds)
+        {
+            gpu.SetRenderTarget(ids);
+            gpu.Clear(ClearOptions.Target,Vector4.Zero,1,0);
+        }
+        Bind(scene);
+    }
+
+    void Bind(RenderTarget2D scene)
+    {
+        targets[0] = targetsWithIds[0] = new RenderTargetBinding(scene);
+        gpu.SetRenderTargets(withIds ? targetsWithIds : targets);
     }
 
     /// <summary>
@@ -126,8 +148,16 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
             occlusion?.Dispose();
             ambientDepth = nextDepth;
             occlusion = nextMask;
-            targets[1] = new RenderTargetBinding(ambientDepth);
+            targets[1] = targetsWithIds[1] = new RenderTargetBinding(ambientDepth);
             maskTexel.SetValue(new Vector2(1f/occlusion.Width,1f/occlusion.Height));
+        }
+        withIds = ObjectIds && scene.MultiSampleCount <= 1;
+        if (withIds && (ids == null || ids.Width != scene.Width || ids.Height != scene.Height))
+        {
+            ids?.Dispose();
+            ids = new RenderTarget2D(gpu,scene.Width,scene.Height,false,SurfaceFormat.HalfSingle,
+                DepthFormat.None,0,RenderTargetUsage.PreserveContents);
+            targetsWithIds[2] = new RenderTargetBinding(ids);
         }
     }
 
@@ -170,6 +200,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     {
         ambientDepth?.Dispose();
         occlusion?.Dispose();
+        ids?.Dispose();
         quad.Dispose();
         subtractAmbient.Dispose();
         effect.Dispose();

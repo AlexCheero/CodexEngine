@@ -59,6 +59,12 @@ public sealed class DirectionalShadowMap : IDisposable
         inward[2] = new Vector4(y, basis.M42 - o.Y + held);
         inward[3] = new Vector4(-y, o.Y - basis.M42 + held);
     }
+    /// <summary>
+    /// How much a shadow's edge widens with the distance to what casts it, in metres a metre: about .005 for the real sun,
+    /// .008 for one behind a little haze. 0 (the start value) keeps every edge as sharp as the filter. The soft edges are
+    /// scattered reads, so use it with temporal smoothing. Given to a material by the next <see cref="BindReceiver"/>.
+    /// </summary>
+    public float Softness { get; set; }
     /// <summary>How wide a texel of the cascade being drawn is, in metres.</summary>
     public float Texel => 2 * radius[current] / resolution;
 
@@ -232,7 +238,7 @@ public sealed class DirectionalShadowMap : IDisposable
         p["ShadowCascades"].SetValue(cascadeData);
         p["ShadowTexture"].SetValue(enabled ? depth : null);
         p["ShadowMetrics"].SetValue(new Vector4(1f / resolution, 1 / (2 * casterDepth), radius.Length, enabled ? 1 : 0));
-        p["ShadowFilter"].SetValue(new Vector4(filter, limit, Band, 0));
+        p["ShadowFilter"].SetValue(new Vector4(filter, limit, Band, enabled ? Softness : 0));
     }
 
     public void Dispose() => depth.Dispose();

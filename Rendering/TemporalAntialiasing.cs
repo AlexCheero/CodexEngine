@@ -15,7 +15,7 @@ public sealed class TemporalAntialiasing : IDisposable
 {
     readonly GraphicsDevice gpu;
     readonly Effect effect;
-    readonly EffectParameter scene, history, surfaces, sourceSize, reproject, settings;
+    readonly EffectParameter scene, history, surfaces, objectIds, sourceSize, reproject, settings;
     readonly VertexPositionTexture[] triangle =
         [new(new(-1, 1, 0), new(0, 0)), new(new(3, 1, 0), new(2, 0)), new(new(-1, -3, 0), new(0, 2))];
     RenderTarget2D previous, next;
@@ -48,7 +48,7 @@ public sealed class TemporalAntialiasing : IDisposable
         this.gpu = gpu;
         effect = new Effect(gpu, File.ReadAllBytes(effectPath));
         var p = effect.Parameters;
-        scene = p["Scene"]; history = p["History"]; surfaces = p["Surfaces"];
+        scene = p["Scene"]; history = p["History"]; surfaces = p["Surfaces"]; objectIds = p["ObjectIds"];
         sourceSize = p["SourceSize"]; reproject = p["Reproject"]; settings = p["Settings"];
     }
 
@@ -87,7 +87,9 @@ public sealed class TemporalAntialiasing : IDisposable
     /// place. <paramref name="depth"/> holds eye depth along the view axis in alpha, as the surface target does.
     /// <paramref name="view"/> and <paramref name="projection"/> are the frame's own, without the jitter.
     /// </summary>
-    public Texture2D Resolve(Texture2D source, Texture2D depth, Matrix view, Matrix projection)
+    /// <param name="ids">The moving objects' numbers (<see cref="ScreenSpaceAmbientOcclusion.Ids"/>), or null to follow the camera alone.</param>
+    /// <param name="motion">The objects those numbers name, its <see cref="ObjectMotion.Finish"/> done.</param>
+    public Texture2D Resolve(Texture2D source, Texture2D depth, Matrix view, Matrix projection, Texture2D ids = null, ObjectMotion motion = null)
     {
         calls.After(Jittered, "TemporalAntialiasing.Resolve", "Jitter since the last Resolve");
         calls.Took(0, forgets: Jittered);
@@ -110,6 +112,8 @@ public sealed class TemporalAntialiasing : IDisposable
         gpu.SetVertexBuffer(null);
         gpu.SetRenderTarget(next);
         scene.SetValue(source); history.SetValue(previous); surfaces.SetValue(depth);
+        objectIds.SetValue(ids);
+        ObjectMotion.Bind(motion, effect, ids != null);
         sourceSize.SetValue(new Vector4(1f / source.Width, 1f / source.Height, source.Width, source.Height));
         settings.SetValue(new Vector4(hasHistory ? Weight : 1, Tolerance, ScreenFixedAlpha != 0 ? 1 / ScreenFixedAlpha : 0, MathF.Max(Burst, 1.01f)));
         effect.CurrentTechnique.Passes[0].Apply();

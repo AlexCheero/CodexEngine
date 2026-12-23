@@ -2,6 +2,7 @@
 //! sampler Scene filter=Point address=Clamp
 //! sampler History filter=LinearMipPoint address=Clamp
 //! sampler Surfaces filter=Point address=Clamp
+//! sampler ObjectIds filter=Point address=Clamp
 // Temporal anti-aliasing (CodexEngine.Rendering.TemporalAntialiasing). Every frame is drawn a fraction of a pixel
 // aside; this pass blends it into the frames before it, each pixel fetched from where its surface was a frame ago.
 // The scene holds linear HDR radiance, and in alpha whatever the game keeps there, which is blended alike.
@@ -11,6 +12,8 @@
 #define Before History
 [[vk::binding(18, 0)]] Sampler2D Surfaces;
 #define Depth Surfaces
+[[vk::binding(19, 0)]] Sampler2D ObjectIds;   // the moving object each pixel shows (ObjectMotion), 0 for none
+#include "ObjectMotion.inc.slang"
 float4 SourceSize;     // texel size, dimensions
 float4x4 Reproject;    // (ndc·depth, depth, 1) of this frame to the last frame's clip space
 float4 Settings;       // share of the new frame, tolerance in deviations, 1/alpha of screen-fixed surfaces or 0,
@@ -55,20 +58,27 @@ float4 Blend(ScreenVertex v): SV_Target0 {
     c = Now(uv+float2(t.x,t.y)); sum += c; squares += c*c;
     float4 mean = sum/9, spread = sqrt(max(squares/9-mean*mean,0))*Settings.y;
     // The nearest surface among the pixel and its four neighbours: an edge then moves with what is in front.
-    float depth = tex2Dlod(Depth,float4(uv,0,0)).a;
-    depth = min(depth,tex2Dlod(Depth,float4(uv+float2(-t.x,0),0,0)).a);
-    depth = min(depth,tex2Dlod(Depth,float4(uv+float2(t.x,0),0,0)).a);
-    depth = min(depth,tex2Dlod(Depth,float4(uv+float2(0,-t.y),0,0)).a);
-    depth = min(depth,tex2Dlod(Depth,float4(uv+float2(0,t.y),0,0)).a);
-    float4 before = mul(float4((uv*float2(2,-2)+float2(-1,1))*depth,depth,1),Reproject);
+    float depth = tex2Dlod(Depth,float4(uv,0,0)).a, d;
+    float2 nearest = uv;
+    d = tex2Dlod(Depth,float4(uv+float2(-t.x,0),0,0)).a; if (d<depth) { depth = d; nearest = uv+float2(-t.x,0); }
+    d = tex2Dlod(Depth,float4(uv+float2(t.x,0),0,0)).a; if (d<depth) { depth = d; nearest = uv+float2(t.x,0); }
+    d = tex2Dlod(Depth,float4(uv+float2(0,-t.y),0,0)).a; if (d<depth) { depth = d; nearest = uv+float2(0,-t.y); }
+    d = tex2Dlod(Depth,float4(uv+float2(0,t.y),0,0)).a; if (d<depth) { depth = d; nearest = uv+float2(0,t.y); }
+    float4 place = float4((uv*float2(2,-2)+float2(-1,1))*depth,depth,1);
+    float4 before = mul(place,Reproject);
+    // What moves on its own is followed by its own way back rather than the camera's.
+    if (ObjectMotionCount>0) {
+        float number = tex2Dlod(ObjectIds,float4(nearest,0,0)).r;
+        if (Moves(number)) before = MovedFrom(place,number);
+    }
     float2 old = before.xy/max(before.w,1e-4)*float2(.5,-.5)+.5;
     // A surface fixed to the screen was at the same pixel.
     old = lerp(old,uv,step(.5,centre.a*Settings.z));
     float weight = Settings.x;
     if (before.w <= 0 || any(old < 0) || any(old > 1)) weight = 1;
     float4 history = clamp(Past(old),mean-spread,mean+spread);
-    // Something that moves on its own has no motion to follow here, and where it glows its history holds what was
-    // behind it a frame ago: blended in, a moving glint or a glowing rim would lose most of its light. A pixel
+    // Something that moves on its own and has no number (an effect, a swinging arm) is not followed, and where it glows
+    // its history holds what was behind it a frame ago: blended in, a moving glint or a glowing rim would lose most of its light. A pixel
     // several times brighter than its history takes the new frame instead. Still surfaces stay well below that,
     // as their history already holds their own average.
     float now = max(centre.r,max(centre.g,centre.b)), then = max(history.r,max(history.g,history.b));
