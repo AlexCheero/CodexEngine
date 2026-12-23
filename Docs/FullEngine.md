@@ -33,6 +33,15 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 - New parts are opt-in: a game that sets nothing up pays nothing and draws the same picture.
 - Tests go in `Tests/CodexEngine.Tests`, one file a feature.
 
+## Leftovers of the built packages
+
+- **1, moved code**: stay in the games on purpose: camera shake, the RTS camera, crowd impostors.
+- **2, animation**: the editor's preview shows no IK or look; ragdoll profiles have no editor; one transition for a layer in a tick; no blend shapes.
+- **3, import**: no morph targets, Draco, meshopt, KTX2, WebP or BC4; no dragging into the view; terrain, maps and skinned models are not reloaded while a program runs. FBX, `.blend` and `.dae` need Blender (`CODEX_BLENDER`).
+- **5, input, physics, audio**: cloth is simulated but nothing draws it. GTA-Like keeps its own vehicle model.
+- **6, rendering**: the limits are listed in `Docs/Rendering.md`.
+- **8, parallel systems**: P7 to P9 and every measurement. In `-c Checked`, Griefborn's `Verification/JobVerification.cs` traps until it declares `Read<Counter>(world)`.
+
 ## The games on this engine
 
 Eight, all under `AlexCheero/` on GitHub (2026-12-23). Each is adapted on a branch `full-engine` of its own, then brought to the
