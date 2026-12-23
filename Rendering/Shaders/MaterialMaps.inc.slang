@@ -60,8 +60,8 @@ float3 BendNormal(MaterialFrame f, float2 slope, float strength)
 
 // Parallax occlusion: where the ray from the eye meets the height field under the surface. Returns the uv's shift.
 // toEye: unit vector to the eye; depth: metres between height 1 and 0, faded to 0 by the caller with distance (the steps
-// fall with it, so the fade saves their cost as well). The heights are read at one level taken from the gradients.
-float2 ParallaxShift(Sampler2D heights, float2 uv, MaterialFrame f, float3 toEye, float depth, float texels)
+// fall with it, so the fade saves their cost as well). The heights are read at one level taken from the gradients, in alpha or in red.
+float2 ParallaxShift(Sampler2D heights, float2 uv, MaterialFrame f, float3 toEye, float depth, float texels, bool inRed = false)
 {
     float facing = max(dot(toEye, f.normal), .18);     // (at grazing angles the shift is held, or it smears)
     // The way over the surface, in uv, a ray covers while it sinks through the whole depth.
@@ -73,7 +73,8 @@ float2 ParallaxShift(Sampler2D heights, float2 uv, MaterialFrame f, float3 toEye
     float2 at = uv;
     [loop] for (int i = 0; i <= steps; i++)
     {
-        float ground = 1 - heights.SampleLevel(at, level).a;
+        float4 texel = heights.SampleLevel(at, level);
+        float ground = 1 - (inRed ? texel.r : texel.a);
         if (below >= ground)
         {
             // Between the last step over the field and this one under it: where the two lines cross.

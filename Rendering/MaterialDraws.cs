@@ -139,7 +139,12 @@ public sealed class MaterialDraws : IDisposable
             while (run < end && Together(in one, in surfaces[order[run]])) run++;
             var effect = one.Material.Effect ?? library.Stock;
             library.Light(effect, frame, in viewProjection, pass != MaterialPass.Shadow, turn);
-            if (one.Material.Effect != null) MaterialEffect.Set(one.Material.Values, library);
+            if (one.Material.Effect != null)
+            {
+                MaterialEffect.Set(one.Material.Values, library);
+                // (what is drawn over the scene may fade out where it cuts into it; without perspective there is no depth to go by)
+                effect.SeeDepth(pass == MaterialPass.Glass && frame.Perspective ? frame.Occlusion?.Surfaces : null);
+            }
             if (one.Refuses != refuses) { refuses = one.Refuses; gpu.DepthStencilState = DecalReceivers.Refusing(refuses); }
             effect.InstanceBase.SetValue((float)at);
             var technique = pass switch { MaterialPass.Shadow => effect.Shadow, MaterialPass.Glass => effect.Glass, _ => frame.NumbersObjects ? effect.Moving : effect.Opaque };
@@ -148,6 +153,7 @@ public sealed class MaterialDraws : IDisposable
             technique.Passes[0].Apply();
             var span = one.Mesh.Spans[one.Span];
             gpu.DrawInstancedPrimitives(PrimitiveType.TriangleList, 0, 0, one.Mesh.Vertices.VertexCount, span.Start, span.Primitives, run - at);
+            if (one.Material.Effect != null) effect.SeeDepth(null);
             Draws++;
             at = run;
         }
