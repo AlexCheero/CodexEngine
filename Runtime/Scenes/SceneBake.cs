@@ -141,7 +141,7 @@ public static class SceneBake
     /// <summary>A far cell being filled.</summary>
     sealed class Distant
     {
-        public readonly List<(SceneryItem Item, SceneryKind Kind, (int X, int Z) Home)> Scenery = new();
+        public readonly List<(SceneryItem Item, SceneryKind Kind, (int X, int Z) Home, string File)> Scenery = new();
     }
 
     sealed class Baking(SceneSource source, string output, SceneBakeOptions options)
@@ -347,7 +347,7 @@ public static class SceneBake
                 var home = KeyAt(center);
                 for (int level = 1; level <= far.Smallest.Length; level++)
                     if (radius >= far.Smallest[level - 1] && far.Shown?.Invoke(world, id, level, radius) != false)
-                        FarCellAt(level, home).Scenery.Add((cell.Scenery[^1], cell.Kinds[^1] with { Shape = null }, home));
+                        FarCellAt(level, home).Scenery.Add((cell.Scenery[^1], cell.Kinds[^1] with { Shape = null }, home, source.FileOf(id)));
             }
             if (!collides) return;
             shapes[solid.Name] = solid.File;
@@ -416,14 +416,25 @@ public static class SceneBake
             // (a far cell for each with ground too)
             if (options.Far != null && ground != null)
                 foreach (var (at, cell) in cells) if (cell.Tiles.Count > 0) for (int level = 1; level <= options.Far.Smallest.Length; level++) FarCellAt(level, at);
+            var stamps = distant.Count > 0 ? new SourceStamps(source.Folder, source.Prefabs, groundFiles?.Folder) : null;
+            stamps?.Refresh();
             foreach (var (at, cell) in distant)
             {
                 var key = new CellKey(at.X, at.Z, at.Level);
                 var sorted = cell.Scenery.OrderBy(s => (s.Home.Z, s.Home.X)).ToArray();
+                double side = options.CellSize * Math.Pow(options.Far.Factor, at.Level);
+                var from = stamps.Under(source.CellSizeOfFiles, (float)(at.X * side), (float)(at.Z * side), (float)((at.X + 1) * side), (float)((at.Z + 1) * side));
+                // (and those of its things that are of no cell, or of one beside it)
+                var places = new Dictionary<string, int>(StringComparer.Ordinal);
+                var named = new List<(string, ulong)>(from.Files);
+                for (int i = 0; i < named.Count; i++) places[named[i].Item1] = i;
+                from.FileOf = Array.ConvertAll(sorted, s => { if (!places.TryGetValue(s.File, out int place)) { places[s.File] = place = named.Count; named.Add((s.File, 0)); } return place; });
+                from.Files = named.ToArray();
                 writer.Cell(key, new()
                 {
                     Scenery = Array.ConvertAll(sorted, s => s.Item), Homes = SceneWriter.Homes(sorted.Select(s => s.Home)),
                     Ground = ground == null ? [] : writer.TilesUnder(key).Select(t => ground.Tile(t.X, t.Z)).Where(t => t != null).Select(t => FarGround.Tile(ground, writer.FarGroundSettings(at.Level), t)).ToArray(),
+                    Blocks = { [FarSources.Block] = from.ToBytes() },
                 }, Array.ConvertAll(sorted, s => s.Kind));
             }
             report.FarCells = distant.Count;

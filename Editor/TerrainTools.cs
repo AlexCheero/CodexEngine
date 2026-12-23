@@ -60,7 +60,7 @@ public sealed class TerrainTools
         this.project = project; this.ui = ui; this.view = view; this.input = input; this.say = say;
     }
 
-    public void Show(SceneDocument shown) { End(); document = shown; rampFrom = null; }
+    public void Show(SceneDocument shown) { End(); document = shown; rampFrom = null; chosen = null; folding = false; overlapsFrom = 0; }
     public void Switch() { End(); On = !On; rampFrom = null; }
 
     void Try(Action what)
@@ -89,16 +89,17 @@ public sealed class TerrainTools
             if (input.Pressed(Keys.Escape)) rampFrom = null;
         }
         var (from, way) = view.Ray(input.Mouse.X, input.Mouse.Y);
-        bool hit = (inView || Busy) && terrain.TryRaycast(from, way, 8000, out var found, holes: false);
-        var at = hit ? Flat(found = Place(terrain, from, way)) : default;
+        N.Vector3 found = default;
+        bool hit = (inView || Busy) && document.TryGround(from, way, 8000, out found, holes: false);
+        var at = hit ? Flat(found) : default;
         if (inView && input.LeftPressed && hit)
         {
             if (brush.Kind == BrushKind.Ramp)
             {
                 if (rampFrom is not { } begun) rampFrom = at;
-                else { stroke = new TerrainStroke(terrain, Ready(), symmetry, begun); stroke.Press(at, 0); rampFrom = null; End(); }
+                else { stroke = new TerrainStroke(terrain, Ready(), symmetry, begun, document.Terrain.Need); stroke.Press(at, 0); rampFrom = null; End(); }
             }
-            else stroke = new TerrainStroke(terrain, Ready(), symmetry, at);
+            else stroke = new TerrainStroke(terrain, Ready(), symmetry, at, document.Terrain.Need);
         }
         if (stroke != null && hit) stroke.Press(at, Math.Min(dt, .1f));
         if (stroke != null && !input.LeftDown) End();
@@ -106,7 +107,6 @@ public sealed class TerrainTools
         if (rampFrom != null) view.Corner("the ramp's other end   Esc: no ramp");
     }
 
-    static N.Vector3 Place(Terrain terrain, N.Vector3 from, N.Vector3 way) { terrain.TryRaycast(from, way, 8000, out var at, holes: false); return at; }
     static N.Vector2 Flat(N.Vector3 at) => new(at.X, at.Z);
     void Resize(float by) => brush = brush with { Radius = Math.Clamp(brush.Radius * MathF.Exp(by * 1.6f), .25f, 500) };
 
@@ -205,6 +205,80 @@ public sealed class TerrainTools
         Materials(terrain);
         Layers(terrain);
         Picture(terrain);
+        Hand(terrain);
+    }
+
+    bool folding;
+    int overlapsFrom;
+
+    /// <summary>Hand edits kept apart from generated ground, and what becomes of those that lie over ground that is another now.</summary>
+    void Hand(TerrainDocument terrain)
+    {
+        if (!ui.Section("HAND EDITS", help: "For ground that a generator makes: what is changed here is kept apart from it, in the terrain's folder hand/")) return;
+        if (!terrain.HasHand)
+        {
+            ui.Paragraph("Kept in the ground itself: a generator would write over them.");
+            if (ui.Button("KEEP THEM APART", help: "Begins the hand layer. The ground as it is in its files counts as generated; from here on every SAVE writes what differs from it"))
+                Try(() => { terrain.StartHand(); say("hand edits are kept apart from the ground from now on", false); });
+            return;
+        }
+        ui.Label($"{terrain.TilesByHand} tiles with hand edits");
+        Try(() =>
+        {
+            if (terrain.Overlaps is not { } open) { ui.Label("looking for overlaps ..."); return; }
+            if (open.Count == 0) ui.Label("none over ground generated anew");
+            else
+            {
+                ui.Paragraph($"{open.Count} lie over ground that was generated anew. They stand as they were made until you say.", EditorUi.Amber);
+                const int Page = 8;
+                overlapsFrom = Math.Clamp(overlapsFrom, 0, (open.Count - 1) / Page * Page);
+                for (int i = overlapsFrom; i < Math.Min(open.Count, overlapsFrom + Page); i++)
+                {
+                    var one = open[i];
+                    if (ui.Item($"{one.TileX}_{one.TileZ}  {one.Count} {(one.Part == HandPart.Layer ? one.Layer : one.Part.ToString().ToLowerInvariant())}", chosen == one, help: one + ". Click: go there")) { chosen = one; Go(terrain, one); }
+                }
+                if (open.Count > Page)
+                {
+                    ui.Columns(2);
+                    if (ui.Button("BEFORE", enabled: overlapsFrom > 0)) overlapsFrom -= Page;
+                    if (ui.Button("NEXT", enabled: overlapsFrom + Page < open.Count)) overlapsFrom += Page;
+                }
+                (int X, int Z)[] tile = chosen is { } c && open.Contains(c) ? [(c.TileX, c.TileZ)] : null;
+                Answers(tile != null ? $"tile {tile[0].X}_{tile[0].Z}" : "choose one above for its tile", tile, tile != null);
+                Answers("all of them", null, true);
+            }
+            if (ui.Button(folding ? "FOLD: SURE?" : "FOLD INTO THE GROUND", folding, "For ground that is generated no more: the edits become the ground itself and the hand layer ends. Not undone", enabled: open.Count == 0))
+            {
+                if (!folding) { folding = true; return; }
+                folding = false;
+                say($"{terrain.Fold()} tiles with hand edits are the ground itself now", false);
+            }
+        });
+
+        void Answers(string of, (int, int)[] tiles, bool enabled)
+        {
+            ui.Label(of);
+            ui.Columns(3);
+            if (ui.Button("KEEP", help: "The ground as it was made by hand, over the new ground", enabled: enabled)) Say(HandAnswer.Keep);
+            if (ui.Button("CARRY", help: "Heights go up and down with the ground below them; everything else as with KEEP", enabled: enabled)) Say(HandAnswer.Carry);
+            if (ui.Button("DROP", help: "The ground as it is generated now: these edits go", enabled: enabled)) Say(HandAnswer.Drop);
+
+            void Say(HandAnswer answer)
+            {
+                folding = false;
+                var step = terrain.Answer(answer, tiles);
+                if (step != null) document.Changed(step);
+                chosen = null;
+                say($"{of}: {answer.ToString().ToLowerInvariant()}{(step == null ? ", nothing changed" : "")}", false);
+            }
+        }
+    }
+    HandOverlap? chosen;
+
+    void Go(TerrainDocument terrain, in HandOverlap to)
+    {
+        float x = (to.X0 + to.X1) / 2, z = (to.Z0 + to.Z1) / 2;
+        view.Frame((new(x, terrain.Has(x, z) && terrain.Terrain.TryHeight(x, z, out float height) ? height : 0, z), Math.Max(10, Math.Max(to.X1 - to.X0, to.Z1 - to.Z0))));
     }
 
     void Levels(TerrainDocument terrain)
@@ -246,10 +320,12 @@ public sealed class TerrainTools
         if (terrain.Settings.Layers.Any(l => l.Shape == TerrainLayerSettings.Diagonals && !l.Derived)
             && ui.Button("FIT DIAGONALS", help: "Cuts every cell of the terrain along the diagonal that follows its ridges and valleys best"))
         {
-            var record = new TerrainRecord(terrain.Terrain);
-            record.KeepAll();
-            int changed = GroundDetail.FitDiagonals(terrain.Terrain), seated = document.Stroke(record.End());
-            say($"{changed} cells cut the other way" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
+            Try(() =>
+            {
+                var (changed, step) = terrain.FitDiagonals();
+                int seated = document.Stroke(step);
+                say($"{changed} cells cut the other way" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
+            });
         }
         foreach (var declared in terrain.Settings.Layers)
         {
@@ -281,10 +357,13 @@ public sealed class TerrainTools
         return colours;
     }
 
+    (Terrain, int) extentOf;
+    (int, int, int, int)? extent;
+
     void Picture(TerrainDocument terrain)
     {
-        var extent = TerrainImage.Extent(terrain.Terrain);
         if (!ui.Section("PICTURE", help: "The heights as a 16-bit grey PNG")) return;
+        if (extentOf != (terrain.Terrain, terrain.AllTiles.Count)) (extentOf, extent) = ((terrain.Terrain, terrain.AllTiles.Count), TerrainImage.Extent(terrain.Settings, terrain.AllTiles));
         if (extent is var (_, _, width, height)) ui.Label($"the whole: {width} x {height} samples");
         ui.Text("terrain file", ref picture, "file.png, from the project's folder");
         ui.Columns(3);
@@ -300,7 +379,7 @@ public sealed class TerrainTools
             if (export)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-                File.WriteAllBytes(path, TerrainImage.Export(terrain.Terrain).Encode());
+                File.WriteAllBytes(path, terrain.Export().Encode());
                 say("wrote " + path, false);
                 return;
             }
@@ -312,10 +391,7 @@ public sealed class TerrainTools
                 Use(BrushKind.Stamp);
                 return;
             }
-            var record = new TerrainRecord(terrain.Terrain);
-            record.KeepAll();
-            TerrainImage.Import(terrain.Terrain, image);
-            int seated = document.Stroke(record.End());
+            int seated = document.Stroke(terrain.Import(image));
             say($"heights of {Path.GetFileName(path)}" + (seated > 0 ? $"; {seated} entities put back on the ground" : ""), false);
         });
     }

@@ -52,6 +52,7 @@ public sealed class TerrainStroke
     readonly TerrainBrush brush;
     readonly Symmetry symmetry;
     readonly TerrainRecord record;
+    readonly Action<int, int, int, int> need;
     readonly Dictionary<(int, int), Page> pages = new();
     readonly Dictionary<(int, int), Paint> paints = new();
     readonly List<(int X, int Z, float Height)> made = new();
@@ -68,15 +69,19 @@ public sealed class TerrainStroke
     public string Refused { get; private set; }
 
     /// <param name="at">The place (x, z) first clicked: FLATTEN takes its height from there, a RAMP begins there.</param>
-    public TerrainStroke(Terrain terrain, TerrainBrush brush, Symmetry symmetry, Vector2 at)
+    /// <param name="need">Where not all tiles are loaded: loads those with a sample in a rectangle, first and last x and z (<see cref="TerrainDocument.Need"/>). The stroke calls it for all it reaches, its images too.</param>
+    public TerrainStroke(Terrain terrain, TerrainBrush brush, Symmetry symmetry, Vector2 at, Action<int, int, int, int> need = null)
     {
         this.terrain = terrain; this.brush = brush; this.symmetry = symmetry; first = last = at;
-        record = new TerrainRecord(terrain);
+        this.need = need;
+        record = new TerrainRecord(terrain, need);
         spacing = step = terrain.Settings.SpacingMillimetres / 1000f;
         bool fine = brush.Kind == BrushKind.Plain || brush.Fine && brush.Kind is not (BrushKind.Material or BrushKind.Layer);
         if (fine && terrain.Settings.Detail > 0) { split = terrain.Settings.Detail; step = spacing / split; }
+        string missing = null;
+        if (brush.Kind == BrushKind.Flatten) missing = Trying(() => NeedAt(at));
         target = brush.Kind == BrushKind.Flatten && terrain.TryHeight(at.X, at.Y, out float under) ? under : brush.Height;
-        Refused = brush.Kind switch
+        Refused = missing ?? brush.Kind switch
         {
             _ when fine && split == 1 => "the ground is nowhere finer: terrain.json says no Detail",
             _ when fine && brush.Radius > MostFine * step => $"the brush is too big for the finer ground: {MostFine * step:0.##} m at most",
@@ -121,7 +126,23 @@ public sealed class TerrainStroke
         return true;
     }
 
+    void NeedAt(Vector2 at) { int x = (int)MathF.Floor(at.X / spacing), z = (int)MathF.Floor(at.Y / spacing); need?.Invoke(x, z, x + 1, z + 1); }
+
+    /// <summary>What is wrong with a tile that has to be loaded, or null.</summary>
+    static string Trying(Action what)
+    {
+        try { what(); return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return e.Message; }
+    }
+
     void Dab(Vector2 at, float seconds)
+    {
+        if (need == null) { Work(at, seconds); return; }
+        // (a tile that cannot be read ends the stroke: what is done until then stays and is said)
+        if (Trying(() => Work(at, seconds)) is { } wrong) Refused = wrong;
+    }
+
+    void Work(Vector2 at, float seconds)
     {
         switch (brush.Kind)
         {
@@ -194,6 +215,7 @@ public sealed class TerrainStroke
     Page PageOf(int px, int pz)
     {
         if (pages.TryGetValue((px, pz), out var page)) return page;
+        need?.Invoke(px * PageSide / split - 1, pz * PageSide / split - 1, (px + 1) * PageSide / split + 1, (pz + 1) * PageSide / split + 1);
         pages[(px, pz)] = page = new Page();
         if (split > 1)
         {
@@ -219,6 +241,7 @@ public sealed class TerrainStroke
     void Shape(Vector2 at, float seconds)
     {
         float from = 0, to = 0;
+        if (brush.Kind == BrushKind.Ramp) { NeedAt(first); NeedAt(at); }
         if (brush.Kind == BrushKind.Ramp && !(terrain.TryHeight(first.X, first.Y, out from) && terrain.TryHeight(at.X, at.Y, out to))) { Refused = "a ramp begins and ends on the ground"; return; }
         made.Clear();
         Span<(int X0, int Z0, int X1, int Z1)> areas = symmetry.Count <= 16 ? stackalloc (int, int, int, int)[symmetry.Count] : new (int, int, int, int)[symmetry.Count];
@@ -366,6 +389,11 @@ public sealed class TerrainStroke
     void PaintMaterial(Vector2 at, float seconds)
     {
         int cells = terrain.Settings.TileSamples - 1, n = cells + 1;
+        for (int k = 0; k < symmetry.Count && need != null; k++)
+        {
+            var (least, most) = Reach(k, at);
+            need((int)MathF.Ceiling(least.X / spacing), (int)MathF.Ceiling(least.Y / spacing), (int)MathF.Floor(most.X / spacing), (int)MathF.Floor(most.Y / spacing));
+        }
         // (the list of tiles does not change, the tiles do)
         foreach (var tile in terrain.Tiles)
         {

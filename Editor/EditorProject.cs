@@ -33,6 +33,8 @@ public sealed class EditorProject
         public string Ui { get; set; }
         /// <summary>The command that bakes a scene, run in the project's folder with {scene} and {at} filled in. None: the stock bake.</summary>
         public string Bake { get; set; }
+        /// <summary>The far levels the stock bake makes when its command line names none (--far): the smallest radius in each, in metres.</summary>
+        public float[] Far { get; set; }
         /// <summary>The command that starts the game in a scene at a place, the same way.</summary>
         public string Play { get; set; }
         /// <summary>The command that builds what Play starts, for a restart with the state kept (Docs/PlayInEditor.md): with -p:CodexDevLink=true.</summary>
@@ -52,6 +54,8 @@ public sealed class EditorProject
     readonly string ImportTextures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
     public readonly string Bake, Play, Rebuild, Watch;
+    /// <summary>The stock bake's far levels, or null: none (<see cref="Runtime.Scenes.SceneFar.Smallest"/>).</summary>
+    public readonly float[] Far;
     public readonly ComponentCatalog Components;
     /// <summary>The game's own assemblies, as the file lists them.</summary>
     public readonly Assembly[] Assemblies;
@@ -72,6 +76,7 @@ public sealed class EditorProject
         Particles = Path.Combine(Root, file.Particles);
         Scenes = Path.Combine(Root, file.Scenes);
         ImportTextures = Path.Combine(Content, file.ImportTextures);
+        Far = file.Far is { Length: > 0 } ? file.Far : null;
         Bake = file.Bake; Play = file.Play; Rebuild = file.Rebuild; Watch = file.Watch;
         Layouts = file.Ui != null ? Path.Combine(Root, file.Ui) : Assets(".gumx").FirstOrDefault() is { } gum ? Path.Combine(Content, gum) : null;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();

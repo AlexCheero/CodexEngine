@@ -168,12 +168,14 @@ public sealed class SceneView
         shown.Clear();
         shown.Add(d);
         Work(d);
-        if (d.Streams && d.AllCells.Count > 0 && d.Terrain == null)
+        if (d.Streams && d.AllCells.Count > 0 && d.Terrain is null or { Streams: true })
         {
             // (one of many cells: the one nearest to the middle of them)
             var middle = new N.Vector2((float)d.AllCells.Average(c => c.X), (float)d.AllCells.Average(c => c.Z));
             var (x, z) = d.AllCells.MinBy(c => N.Vector2.DistanceSquared(new(c.X, c.Z), middle));
-            view.Frame((new N.Vector3((x + .5f) * d.CellSize, 0, (z + .5f) * d.CellSize), d.CellSize * .6f));
+            var at = new N.Vector3((x + .5f) * d.CellSize, 0, (z + .5f) * d.CellSize);
+            if (d.Terrain?.Has(at.X, at.Z) == true && d.Terrain.Terrain.TryHeight(at.X, at.Z, out float height)) at.Y = height;
+            view.Frame((at, d.CellSize * .6f));
         }
         else if (d.World.ChildCount(d.Root) > 0 || d.Terrain != null) view.Frame(entities.Bounds());
         else { view.Target = default; view.Distance = 20; }
@@ -218,6 +220,7 @@ public sealed class SceneView
         if (camera == 0 || !document.World.Have<Camera>(camera)) through = null;
         view.Through = through == null ? null : (document.World.Get<Camera>(camera), document.World.Get<WorldTransform>(camera));
         if (through == null) Fly(inView && !entities.Dragging, dt); else moving = 0;
+        See();
         view.Begin(area);
         if (document == null) return;
         document.Symmetry = ground.Symmetry;
@@ -229,7 +232,7 @@ public sealed class SceneView
         else entities.Edit(inView && !entities.Dragging && moving == 0);
         // (a drag may have moved the camera looked through: that shows next frame)
         if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
-        foreach (var d in shown) if (d.CellSize > 0) Cells(d);
+        foreach (var d in shown) { FarCells(d); if (d.CellSize > 0) Cells(d); GroundTrouble(d); }
         if (panels.Baked && document.CellSize > 0) BakedCells();
         entities.Lines(handles: !ground.On && !Placing);
         if (moving == 1) view.Corner($"{Speeds[speed]:0.#} m/s{(input.Shift ? " x4" : "")}   wheel: speed");
@@ -255,6 +258,7 @@ public sealed class SceneView
         {
             view.Through = before(document);
             if (view.Through == null) Fly(inView, dt); else moving = 0;
+            See();
             view.Begin(area);
             if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
             if (Loading) view.Corner("loading cells");
@@ -263,41 +267,118 @@ public sealed class SceneView
         finally { after(document); view.Through = null; }
     }
 
+    /// <summary>A scene's cells and how each stands, found anew only when something of that changed: there may be thousands.</summary>
+    sealed class CellLooks
+    {
+        public (int, int, int, int) Of = (-1, 0, 0, 0);
+        public readonly List<(int X, int Z, bool Unsaved, bool Bad, bool Loaded)> All = new();
+        public string Said;
+        public (int X, int Z)? Trouble;
+    }
+    readonly Dictionary<SceneDocument, CellLooks> cellLooks = new();
+
+    CellLooks LooksOf(SceneDocument document)
+    {
+        if (!cellLooks.TryGetValue(document, out var looks)) cellLooks[document] = looks = new();
+        var now = (document.Revision, document.UnsavedChanges, document.Problems, document.AllCells.Count);
+        if (looks.Of == now) return looks;
+        looks.Of = now;
+        cells.Clear(); looks.All.Clear();
+        foreach (var cell in document.AllCells) cells.Add(cell);
+        foreach (string file in document.Files().Keys)
+            if (file.StartsWith("cells/", StringComparison.Ordinal) && file["cells/".Length..^SceneSource.Extension.Length].Split('_') is var at) cells.Add((int.Parse(at[0]), int.Parse(at[1])));
+        int wrong = 0, amber = 0;
+        looks.Trouble = null;
+        foreach (var (x, z) in cells)
+        {
+            bool unsaved = document.IsUnsaved(x, z), bad = document.ProblemOf(x, z) != null;
+            if (unsaved) amber++;
+            if (bad) { wrong++; looks.Trouble ??= (x, z); }
+            looks.All.Add((x, z, unsaved, bad, document.IsLoaded(x, z) || document.AllCells.Count == 0));
+        }
+        looks.Said = amber + wrong == 0 ? null : $"{(amber > 0 ? $"{amber} cells not saved" : "")}{(wrong > 0 ? $"   {wrong} cells could not be read" : "")}";
+        return looks;
+    }
+
     /// <summary>The cells' borders: blue loaded, grey not, amber with changes not saved, red when it could not be read. Those of scenes beside the open one are darker.</summary>
     void Cells(SceneDocument document)
     {
         bool beside = document != this.document;
         float size = document.CellSize;
-        int wrong = 0, amber = 0;
-        cells.Clear();
-        foreach (var cell in document.AllCells) cells.Add(cell);
-        foreach (string file in document.Files().Keys)
-            if (file.StartsWith("cells/", StringComparison.Ordinal) && file["cells/".Length..^SceneSource.Extension.Length].Split('_') is var at) cells.Add((int.Parse(at[0]), int.Parse(at[1])));
+        var looks = LooksOf(document);
+        if (looks.Trouble is var (tx, tz) && told != (document, tx, tz)) { told = (document, tx, tz); say(document.ProblemOf(tx, tz), true); }
         // (a few centimetres a cell is no reason to draw a million lines)
-        if (cells.Count > 20000) return;
-        foreach (var (x, z) in cells)
+        if (looks.All.Count > 20000) return;
+        foreach (var (x, z, unsaved, bad, loaded) in looks.All)
         {
-            bool unsaved = document.IsUnsaved(x, z), bad = document.ProblemOf(x, z) != null;
-            if (unsaved) amber++;
-            if (bad) { wrong++; if (wrong == 1 && told != (document, x, z)) { told = (document, x, z); say(document.ProblemOf(x, z), true); } }
-            var ink = bad ? EditorUi.Red : unsaved ? EditorUi.Amber : document.IsLoaded(x, z) || document.AllCells.Count == 0 ? new Color(92, 140, 214) : new Color(96, 100, 110);
+            var ink = bad ? EditorUi.Red : unsaved ? EditorUi.Amber : loaded ? new Color(92, 140, 214) : new Color(96, 100, 110);
             // (just inside its border, or neighbours would hide each other's)
             float inset = Math.Min(size * .01f, .5f), x0 = x * size + inset, z0 = z * size + inset, x1 = (x + 1) * size - inset, z1 = (z + 1) * size - inset;
             if (beside) ink = Color.Lerp(ink, EditorView.Ground, .5f);
             Square(document, x0, z0, x1, z1, ink);
         }
-        if (amber + wrong > 0) view.Corner($"{(beside ? document.Key + ": " : "")}{(amber > 0 ? $"{amber} cells not saved" : "")}{(wrong > 0 ? $"   {wrong} cells could not be read" : "")}");
+        if (looks.Said != null) view.Corner(beside ? document.Key + ": " + looks.Said : looks.Said);
     }
 
-    /// <summary>A border drawn on the ground.</summary>
+    /// <summary>As far as there is something to see.</summary>
+    void See()
+    {
+        view.Far = 4000;
+        foreach (var d in shown) if (d.Far is { } far) view.Far = Math.Max(view.Far, far.Extent + 2000);
+    }
+
+    /// <summary>The borders of far cells that are out of date, on the far ground, and in the corner how many are and of how many it is not known.</summary>
+    void FarCells(SceneDocument document)
+    {
+        if (document.FarProblem != null && toldGround.Add(document.FarProblem)) say(document.FarProblem, true);
+        if (document.Far is not { } far) return;
+        if (far.Problem != null && toldGround.Add(far.Problem)) say(far.Problem, true);
+        foreach (var cell in far.Cells)
+        {
+            if (cell.Age != FarAge.Old) continue;
+            float inset = Math.Min(cell.Side * .01f, 2), x0 = cell.X0 + inset, z0 = cell.Z0 + inset, x1 = cell.X0 + cell.Side - inset, z1 = cell.Z0 + cell.Side - inset;
+            var ink = Color.Lerp(EditorUi.Amber, EditorView.Ground, document == this.document ? .1f : .5f);
+            Side(x0, z0, x1, z0); Side(x1, z0, x1, z1); Side(x1, z1, x0, z1); Side(x0, z1, x0, z0);
+
+            void Side(float ax, float az, float bx, float bz)
+            {
+                var last = On(ax, az);
+                for (int i = 1; i <= 8; i++) { var next = On(ax + (bx - ax) * i / 8, az + (bz - az) * i / 8); view.Line(last, next, ink, onTop: true); last = next; }
+            }
+        }
+        var aged = far.Aged;
+        if (!farSaid.TryGetValue(document, out var said) || said.Aged != aged)
+            farSaid[document] = said = (aged, aged is (0, 0) ? null : $"far view: {(aged.Old > 0 ? $"{aged.Old} of {far.Cells.Count} cells out of date (amber): BAKE" : "")}{(aged.Unknown > 0 ? $"  {aged.Unknown} of unknown age" : "")}");
+        if (said.Line != null) view.Corner(said.Line);
+
+        N.Vector3 On(float x, float z)
+        {
+            foreach (var ground in far.Grounds) if (ground.TryHeight(x, z, out float height)) return new(x, height + 1, z);
+            return new(x, 1, z);
+        }
+    }
+    readonly Dictionary<SceneDocument, ((int Old, int Unknown) Aged, string Line)> farSaid = new();
+
+    /// <summary>What is wrong with tiles of the ground, said once each.</summary>
+    void GroundTrouble(SceneDocument document)
+    {
+        if (document.Terrain is not { Problems.Count: > 0 } ground) return;
+        foreach (string wrong in ground.Problems.Values) if (toldGround.Add(wrong)) say(wrong, true);
+        view.Corner("tiles of the ground could not be read");
+    }
+    readonly HashSet<string> toldGround = new();
+
+    /// <summary>A border drawn on the ground. Far from the view, or where no ground is loaded, in one piece a side: a city has a thousand.</summary>
     void Square(SceneDocument document, float x0, float z0, float x1, float z1, Color ink)
     {
         var terrain = document.Terrain?.Terrain;
+        float dx = Math.Max(0, Math.Max(x0 - view.Eye.X, view.Eye.X - x1)), dz = Math.Max(0, Math.Max(z0 - view.Eye.Z, view.Eye.Z - z1));
+        bool near = terrain != null && MathF.Max(dx, dz) < Math.Max(600, 2 * (x1 - x0)) && terrain.Covers((x0 + x1) / 2, (z0 + z1) / 2);
         Side(x0, z0, x1, z0); Side(x1, z0, x1, z1); Side(x1, z1, x0, z1); Side(x0, z1, x0, z0);
 
         void Side(float ax, float az, float bx, float bz)
         {
-            int pieces = terrain == null ? 1 : 16;
+            int pieces = near ? 16 : 1;
             N.Vector3 last = On(ax, az);
             for (int i = 1; i <= pieces; i++)
             {

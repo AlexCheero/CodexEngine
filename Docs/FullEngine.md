@@ -28,10 +28,10 @@ are named), *left out* (with the reason).
 Package 12, for a level of a thousand cells and over a hundred thousand props:
 
 - 12a. **Built.** The general streaming code (a cell's life cycle, coarse cells only where the fine ones are not active, ground and skirts) from GTA-Like to the engine.
-- 12b. The baked far cells in the editor beyond the loaded ones, read only, marked where they are out of date.
-- 12c. The editor's terrain loaded by view.
+- 12b. **Built.** The baked far cells in the editor beyond the loaded ones, read only, marked where they are out of date.
+- 12c. **Built.** The editor's terrain loaded by view.
 - 12d. GTA-Like's walk costs, direction fields and navigation baked for a changed area.
-- 12e. Hand edits to the ground in a layer of their own, apart from generated ground.
+- 12e. **Built.** Hand edits to the ground in a layer of their own, apart from generated ground.
 - 12f. Prefabs for all of the city's models, and a palette that stays usable with thousands.
 - 12g. The whole city exported as one scene cut into cells. `Content/City` stays what the game loads until the user decides otherwise.
 
@@ -59,6 +59,7 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 - **9, game services**: no nested timelines and no recording into keys; Indic scripts, `.otf` outlines and colour emoji are not drawn; no system voice; the layout editor changes screens but does not make new ones; films are MPEG-1 only. `Docs/GameServices.md` has the whole list.
 - **10, export and developer side**: Windows x64 only; no signing, single file, trimming or ahead-of-time compilation. **The engine has no licence file**: the owner has to choose one before a package is given away. OpenAL Soft is LGPL and stays a DLL of its own in exports. The games keep their own release scripts. The workflow runs for `main`, pull requests and by hand, and publishes nothing.
 - **11, shader graph**: material surfaces only; no refraction (the stock frame has no copy of the picture for materials); `Offset` changes neither normals nor culling bounds; at most 8 textures; two zoom steps on the canvas.
+- **12, huge levels**: importing, exporting and very large brushes pause the editor; after answering an overlap `GroundSnap` entities are not put back on the ground; folding hand edits in cannot be undone.
 
 ## The games on this engine
 

@@ -45,26 +45,32 @@ public static class GroundDetail
     /// </summary>
     public static int FitDiagonals(Terrain terrain)
     {
+        // (it changes no height: one tile does not depend on what was done to another)
+        int changed = 0;
+        foreach (var (x, z) in terrain.Tiles.Select(t => (t.X, t.Z)).ToArray()) changed += FitDiagonals(terrain, x, z);
+        return changed;
+    }
+
+    /// <summary>The same for one loaded tile. Those beside it must be loaded too: where one is not, the ground is taken to go on as steep.</summary>
+    public static int FitDiagonals(Terrain terrain, int tileX, int tileZ)
+    {
         var settings = terrain.Settings;
         var declared = Array.Find(settings.Layers, l => l.Shape == TerrainLayerSettings.Diagonals && !l.Derived) ?? throw new InvalidOperationException($"the terrain has no layer with \"Shape\": \"{TerrainLayerSettings.Diagonals}\" to paint");
         var layer = terrain.Layer(declared.Name);
         int cells = settings.TileSamples - 1, changed = 0;
-        // (worked out first: a layer that changes is a tile that changes)
-        var tiles = terrain.Tiles.Select(t => (t.X, t.Z)).ToArray();
-        foreach (var (tx, tz) in tiles)
-            for (int z = tz * cells; z < (tz + 1) * cells; z++)
-                for (int x = tx * cells; x < (tx + 1) * cells; x++)
-                {
-                    // A cubic through four samples is, in its middle, 9/16 of the inner two less 1/16 of the outer two.
-                    double middle = 0;
-                    for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) middle += (i is 0 or 1 ? 9 : -1) * (j is 0 or 1 ? 9 : -1) * Sample(x, z, i, j) / 256.0;
-                    double plain = Math.Abs((Sample(x, z, 0, 0) + Sample(x, z, 1, 1)) / 2.0 - middle), turned = Math.Abs((Sample(x, z, 1, 0) + Sample(x, z, 0, 1)) / 2.0 - middle);
-                    bool other = settings.Turned ? plain < turned - .25 : turned < plain - .25;
-                    layer.TryCell(x, z, out byte was);
-                    if (was != 0 == other) continue;
-                    layer.SetCell(x, z, other ? (byte)1 : (byte)0);
-                    changed++;
-                }
+        for (int z = tileZ * cells; z < (tileZ + 1) * cells; z++)
+            for (int x = tileX * cells; x < (tileX + 1) * cells; x++)
+            {
+                // A cubic through four samples is, in its middle, 9/16 of the inner two less 1/16 of the outer two.
+                double middle = 0;
+                for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) middle += (i is 0 or 1 ? 9 : -1) * (j is 0 or 1 ? 9 : -1) * Sample(x, z, i, j) / 256.0;
+                double plain = Math.Abs((Sample(x, z, 0, 0) + Sample(x, z, 1, 1)) / 2.0 - middle), turned = Math.Abs((Sample(x, z, 1, 0) + Sample(x, z, 0, 1)) / 2.0 - middle);
+                bool other = settings.Turned ? plain < turned - .25 : turned < plain - .25;
+                layer.TryCell(x, z, out byte was);
+                if (was != 0 == other) continue;
+                layer.SetCell(x, z, other ? (byte)1 : (byte)0);
+                changed++;
+            }
         return changed;
 
         // (beyond the ground's end it goes on as steep)

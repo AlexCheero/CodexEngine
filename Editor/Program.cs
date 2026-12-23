@@ -28,10 +28,13 @@ public static class Program
         CodexEditor.exe --check-pipelines [name begins] [--project ...]  prints what is wrong with the order of the pipelines' systems; 1 when one could not be built (no window)
         CodexEditor.exe --bake [scene] [--out folder] [--cell metres] [--far metres,...] [--project ...]  the stock bake of one scene, or of all: cells for SceneCells,
                         written under Baked/Scenes in the content folder; the cells are the scene's own unless --cell says;
-                        --far 8,30 adds two levels of coarser cells with what is at least 8 and 30 m in radius
+                        --far 8,30 adds two levels of coarser cells with what is at least 8 and 30 m in radius; without it as the project's Far says
                         how large (0: one); 1 when something is wrong with a scene (no window)
                         [--tools] exporting and what extensions bring, in place of the prefabs
         CodexEditor.exe --export [--project ...] [--out folder] [--version x.y.z] [--zip] ...  packs the game for players, as codex-export does (Docs/Export.md; no window)
+        CodexEditor.exe --hand <scene> [--answer start|keep|drop|carry|fold] [--tiles x_z,...] [--all] [--project ...]  the hand edits of a scene's ground: lists
+                        those over ground that was generated anew, after the answer; --all: drop takes every edit in the tiles;
+                        2 when some still wait for an answer, 1 when something is wrong (no window)
         Without --project: the first codex.project.json in the current folder or above it, then in the editor's own or above that.
         """;
 
@@ -58,6 +61,7 @@ public static class Program
         if (args.Contains("--check-particles")) return ParticleTools.Check(project.Particles, Value("--check-particles"));
         if (args.Contains("--build-graphs")) return CodexEngine.Tools.GraphBuilder.Build(project.Content, Value("--build-graphs") is { } graph ? [graph] : [], project.GraphSources, ShaderFolders, args.Contains("--anew")) == 0 ? 0 : 1;
         if (args.Contains("--check-pipelines")) return PipelineTools.Check(new PipelineCatalog(project), Value("--check-pipelines"));
+        if (args.Contains("--hand")) return HandTools.Run(project, Value("--hand"), Value("--answer"), Value("--tiles"), args.Contains("--all"));
         if (args.Contains("--bake")) return BakeTools.Bake(project, Value("--bake"), Value("--out"), Value("--cell") is { } metres ? float.Parse(metres) : null, Value("--far")?.Split(',').Select(float.Parse).ToArray());
         var size = (Arg("--size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
         string pipeline = Arg("--pipeline") is { } name && !name.StartsWith("--") ? name : null;

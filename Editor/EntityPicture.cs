@@ -41,6 +41,14 @@ public sealed class EntityPicture : IDisposable
     /// <summary>The grounds, the open scene's first.</summary>
     readonly List<(Runtime.Terrains.Terrain Of, TerrainRenderer Drawn)> grounds = new();
     readonly List<Runtime.Terrains.Terrain> wantedGrounds = new();
+    /// <summary>Those of far cells, which come last: the scene's own ground, whose they are and which level's.</summary>
+    readonly List<(Runtime.Terrains.Terrain Own, FarView Far, int Level)> farGrounds = new();
+    readonly List<Runtime.Terrains.Terrain> under = new();
+    readonly LooseScenery distant = new();
+    readonly Dictionary<FarView.Cell, LooseScenery.Cell> distantCells = new();
+    readonly List<FarView.Cell> gonePast = new();
+    readonly Dictionary<FarView, int> seenFar = new();
+    readonly List<FarView> fars = new();
     readonly HashSet<string> groundKeys = new(StringComparer.OrdinalIgnoreCase);
     readonly int sun;
     float shadowReach;
@@ -68,6 +76,7 @@ public sealed class EntityPicture : IDisposable
         frame.Materials = materials = new MaterialLibrary(frame, content);
         world.SetService(frame);
         world.SetService(view);
+        world.SetService(distant);
         frame.LightWorlds.Add(world);
         // (without the folder: the project's decal looks are read when a document first has a decal)
         StockFrame.Extend(frame, Extras);
@@ -99,6 +108,7 @@ public sealed class EntityPicture : IDisposable
         shown.Add(document);
         if (together != null) foreach (var other in together) if (other != document) shown.Add(other);
         Grounds(layer);
+        Distant();
         Copy();
         Shine();
         Reach();
@@ -129,6 +139,12 @@ public sealed class EntityPicture : IDisposable
         // (two scenes on one terrain: the first one's is drawn)
         foreach (var d in shown)
             if ((d as SceneDocument)?.Terrain is { } ground && groundKeys.Add(ground.Key)) wantedGrounds.Add(ground.Terrain);
+        farGrounds.Clear();
+        int own0 = wantedGrounds.Count;
+        // (the coarser grounds of what is only seen from afar, after all others)
+        foreach (var d in shown)
+            if (d is SceneDocument { Far: { } far, Terrain: { } over } && wantedGrounds.IndexOf(over.Terrain) is >= 0 and var place && place < own0)
+                for (int i = 0; i < far.Grounds.Count; i++) { wantedGrounds.Add(far.Grounds[i]); farGrounds.Add((over.Terrain, far, i)); }
         bool same = grounds.Count == wantedGrounds.Count;
         for (int i = 0; same && i < grounds.Count; i++) same = grounds[i].Of == wantedGrounds[i];
         if (!same)
@@ -149,6 +165,15 @@ public sealed class EntityPicture : IDisposable
             frame.Terrain = grounds.Count > 0 ? grounds[0].Drawn : null;
             frame.MoreTerrains.Clear();
             for (int i = 1; i < grounds.Count; i++) frame.MoreTerrains.Add(grounds[i].Drawn);
+            for (int i = 0; i < farGrounds.Count; i++)
+            {
+                var (over, far, level) = farGrounds[i];
+                under.Clear(); under.Add(over);
+                for (int l = 0; l < level; l++) under.Add(far.Grounds[l]);
+                grounds[own0 + i].Drawn.Under = under.ToArray();
+                // (its edge need not be as high as that of the finer one beside it)
+                grounds[own0 + i].Drawn.DeeperSkirt = 5 * (level + 1);
+            }
             if (had != grounds.Count > 0) StockFrame.Apply(host, Tier);
         }
         // (of the open scene only: another's ground has no colours)
@@ -158,6 +183,37 @@ public sealed class EntityPicture : IDisposable
         int index = wanted == null ? -1 : own.Settings.LayerIndex(wanted);
         if (index < 0) frame.Terrain.ShowLayer(null);
         else frame.Terrain.ShowLayer(own.Layer(wanted), TerrainTools.Palette(own.Settings.Layers[index]));
+    }
+
+    /// <summary>What is out of date is as if seen through amber glass.</summary>
+    static readonly Vector3 OldTint = new(1.15f, .72f, .34f);
+
+    /// <summary>The far cells of the scenes shown, for the system that draws scenery.</summary>
+    void Distant()
+    {
+        fars.Clear();
+        foreach (var d in shown) if ((d as SceneDocument)?.Far is { } far) fars.Add(far);
+        bool same = fars.Count == seenFar.Count;
+        foreach (var far in fars) same &= seenFar.TryGetValue(far, out int was) && was == far.Revision;
+        if (!same)
+        {
+            seenFar.Clear(); gonePast.Clear();
+            foreach (var cell in distantCells.Keys)
+            {
+                bool there = false;
+                foreach (var far in fars) there |= far.Contains(cell);
+                if (!there) gonePast.Add(cell);
+            }
+            foreach (var cell in gonePast) { distant.Cells.Remove(distantCells[cell]); distantCells.Remove(cell); }
+            foreach (var far in fars)
+            {
+                seenFar[far] = far.Revision;
+                foreach (var cell in far.Cells)
+                    if (!distantCells.ContainsKey(cell)) distant.Cells.Add(distantCells[cell] = new LooseScenery.Cell(cell.Baked) { Hidden = cell.Hidden });
+            }
+            distant.Revision++;
+        }
+        foreach (var (cell, drawn) in distantCells) drawn.Tint = cell.Age == FarAge.Old ? OldTint : Vector3.One;
     }
 
     /// <summary>Brings the copies in step with what is shown: only those of documents that changed are gone through.</summary>

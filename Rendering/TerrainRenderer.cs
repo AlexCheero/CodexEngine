@@ -161,7 +161,7 @@ public sealed class TerrainRenderer : IDisposable
         seen = Terrain.Changes;
         touched.Clear(); gone.Clear();
         foreach (var (at, _) in tiles) if (Terrain.Tile(at.X, at.Z) == null) gone.Add(at);
-        foreach (var at in gone) { tiles[at].Dispose(); tiles.Remove(at); Touch(at.X, at.Z, 0, 0, cellsAcross, cellsAcross); }
+        foreach (var at in gone) { Spare(tiles[at]); tiles.Remove(at); Touch(at.X, at.Z, 0, 0, cellsAcross, cellsAcross); }
         foreach (var source in Terrain.Tiles)
         {
             var at = (source.X, source.Z);
@@ -245,8 +245,22 @@ public sealed class TerrainRenderer : IDisposable
         return -1;
     }
 
+    /// <summary>What was made for tiles that are gone, for the next that come: ground that streams makes no new buffers for ever.</summary>
+    readonly Stack<Tile> spare = new();
+    const int MostSpare = 16;
+
+    void Spare(Tile tile)
+    {
+        if (spare.Count == MostSpare) { tile.Dispose(); return; }
+        tile.Source = null; tile.Covered = false;
+        tile.Revision = tile.MaterialRevision = tile.OverlayRevision = -1;
+        spare.Push(tile);
+    }
+
     Tile Make()
     {
+        // (all its patches are filled again: the whole tile was touched)
+        if (spare.TryPop(out var kept)) return kept;
         int samples = Terrain.Settings.TileSamples * Terrain.Settings.TileSamples;
         return new Tile
         {
@@ -495,7 +509,8 @@ public sealed class TerrainRenderer : IDisposable
     public void Dispose()
     {
         foreach (var tile in tiles.Values) tile.Dispose();
-        tiles.Clear();
+        foreach (var tile in spare) tile.Dispose();
+        tiles.Clear(); spare.Clear();
         foreach (var texture in textures.Values) texture?.Dispose();
         foreach (var texture in plain) texture.Dispose();
         foreach (var level in levels) level.Dispose();
