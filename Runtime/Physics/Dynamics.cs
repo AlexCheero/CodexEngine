@@ -92,7 +92,7 @@ public readonly struct CollisionShape
 /// A moving body. Its collider and node are reused for a later body once it is removed, so a copy kept past that
 /// is stale: its Collider reads null, and what it does to the body (Dispose included) goes nowhere, as for a removed body.
 /// </summary>
-public readonly struct RigidBody : IDisposable
+public readonly partial struct RigidBody : IDisposable
 {
     internal readonly CollisionWorld World;
     private readonly Collider collider;
@@ -411,7 +411,11 @@ public partial class CollisionWorld
 
     private RigidBody TrackMovingBody(BodyCreationSettings settings,Vector3 position,Quaternion rotation,ushort layer,BodyCollisionGroup group)
     {
-        uint id=Bodies.CreateAndAddBody(settings,Activation.Activate);
+        return TrackMovingBody(Bodies.CreateAndAddBody(settings,Activation.Activate),position,rotation,layer,group);
+    }
+
+    private RigidBody TrackMovingBody(uint id,Vector3 position,Quaternion rotation,ushort layer,BodyCollisionGroup group)
+    {
         Collider collider;
         if(spareBodies.Count>0)
         {
