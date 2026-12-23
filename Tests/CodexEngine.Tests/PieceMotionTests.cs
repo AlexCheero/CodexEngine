@@ -51,7 +51,8 @@ static class PieceMotionTests
         {
             motion.Begin();
             for (int i = 0; i < many.Length; i++) motion.Track(ref many[i], System.Numerics.Matrix4x4.CreateTranslation(i, frame * .1f, 0));
-            Check.That(motion.TrackRow(crowd, Pose(frame), Stood) == 0, "no room for all of it: none");
+            // (in the first frame the others are new and take no room)
+            Check.That(motion.TrackRow(crowd, Pose(frame), Stood) == (frame == 0 ? 1 : 0), frame == 0 ? "there is room" : "no room for all of it: none");
         }
     }
 

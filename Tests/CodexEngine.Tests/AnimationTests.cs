@@ -61,7 +61,8 @@ static class AnimationClipTests
         var pose = new Pose(body.Count);
         clip.Sample(.25f, pose, body.Rest);
         AnimationBody.Same(pose.Rotations[4], Quaternion.CreateFromAxisAngle(Vector3.UnitX, .6f), 1e-4f, "the thigh a quarter through");
-        AnimationBody.Same(pose.Positions[1], body.Rest[1].Position, 1e-4f, "the hips stay: the way went to the root track");
+        // (the root goes back by as much as the hips went, so what hangs under it is left as it was)
+        AnimationBody.Same(pose.Positions[0] + pose.Positions[1], body.Rest[1].Position, 1e-4f, "the hips stay: the way went to the root track");
         AnimationBody.Same(pose.Positions[8], body.Rest[8].Position, 0, "a bone the clip does not move is at rest");
         clip.Sample(1.25f, pose, body.Rest);
         AnimationBody.Same(pose.Rotations[4], Quaternion.CreateFromAxisAngle(Vector3.UnitX, .6f), 1e-4f, "a loop goes round");
@@ -531,7 +532,16 @@ static class AnimationRetargetTests
         AnimationBody.Walk(body, "walk", 1).Sample(.3f, from, body.Rest);
         from.Positions[1] += new Vector3(0, -.1f, .2f);
         retarget.Apply(from, to);
-        for (int i = 0; i < body.Count; i++) { AnimationBody.Same(to.Rotations[i], from.Rotations[i], 1e-5f, body.Names[i]); AnimationBody.Same(to.Positions[i], from.Positions[i], 1e-4f, body.Names[i]); }
+        for (int i = 0; i < body.Count; i++) AnimationBody.Same(to.Rotations[i], from.Rotations[i], 1e-5f, body.Names[i]);
+        // (where they stand: the way the clip's root went back is in the hips now, and the root is at rest)
+        for (int i = 1; i < body.Count; i++) AnimationBody.Same(Stands(to, i), Stands(from, i), 1e-4f, body.Names[i]);
+
+        Vector3 Stands(Pose pose, int bone)
+        {
+            var m = Matrix4x4.Identity;
+            for (int i = bone; i >= 0; i = body.Parents[i]) m *= pose[i].ToMatrix();
+            return m.Translation;
+        }
     }
 
     [Test]

@@ -269,7 +269,8 @@ static class AssetImportTests
         Check.That(set.Clips.Count == 1 && set.Clips[0].Name == "bend" && set.Clips[0].Loop, "its name without the rig's, and it goes round");
         Check.Near(set.Clips[0].Duration, .75f, 1e-5f, "as long as its last key");
         var pose = new Pose(2);
-        set.Clips[0].Sample(.75f, pose, set.Skeleton.Rest);
+        // (its last frame: asked for its end by time, a clip that goes round is at its start)
+        set.Clips[0].SampleFrame(set.Clips[0].Frames - 1, pose, set.Skeleton.Rest);
         // A quarter turn about the file's +Z is one about the engine's -Z.
         // (a clip's turns are packed into 16 bits a part)
         Check.That(Vector3.Distance(Vector3.Transform(Vector3.UnitY, pose[1].Rotation), Vector3.UnitX) < 1e-3f, "the turn, in the engine's axes");

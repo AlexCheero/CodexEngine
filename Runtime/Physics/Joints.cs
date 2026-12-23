@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Brutal.JoltApi;
+using Brutal.Numerics;
 using Axis = Brutal.JoltApi.SixDOFConstraintSettings.Axis;
 
 namespace CodexEngine.Runtime;
@@ -87,7 +88,7 @@ public sealed partial class PhysicsConstraint
                 break;
             case ConstraintSubType.Distance:
                 var distance = any.AsDistanceConstraint();
-                distance.SetDistance(Math.Max(0, min), Math.Max(min, max));
+                CollisionWorld.SetReach(distance, min, max);
                 distance.SetLimitsSpringSettings(motorSpring);
                 break;
             default: return;
@@ -122,7 +123,7 @@ public sealed partial class PhysicsConstraint
     /// <summary>
     /// A hinge's or a slider's motor. <paramref name="target"/> is a speed (degrees/s, m/s) or a place (degrees, metres from
     /// where the joint was made), <paramref name="maxForce"/> its most torque or force; a place is pulled to by a spring of
-    /// <paramref name="frequency"/> Hz with <paramref name="damping"/>. Wakes both bodies when something changed. A swing-twist
+    /// <paramref name="frequency"/> Hz with <paramref name="damping"/> (a hinge's for the bodies' masses as they are when it is set). Wakes both bodies when something changed. A swing-twist
     /// joint's motors are <see cref="Drive"/>'s, a six-axis one's in its <see cref="JointAxes"/>.
     /// </summary>
     public void SetMotor(JointDrive drive, float target, float maxForce, float frequency = 2, float damping = 1)
@@ -135,7 +136,7 @@ public sealed partial class PhysicsConstraint
         {
             case ConstraintSubType.Hinge:
                 var hinge = any.AsHingeConstraint();
-                Set(hinge.GetMotorSettings(), frequency, damping, maxForce);
+                Set(hinge.GetMotorSettings(), frequency, damping, maxForce, TurningInertia(hinge));
                 if (drive == JointDrive.Velocity) hinge.SetTargetAngularVelocity(target * Mathf.Deg2Rad);
                 else if (drive == JointDrive.Position) hinge.SetTargetAngle(target * Mathf.Deg2Rad);
                 hinge.SetMotorState(state);
@@ -153,6 +154,58 @@ public sealed partial class PhysicsConstraint
         }
         this.drive = drive; driveTarget = target; driveForce = maxForce; driveFrequency = frequency; driveDamping = damping;
         Wake();
+    }
+
+    /// <summary>
+    /// A hinge's motor. The solver's own spring in Hz knows only what the bodies resist to turning about their centres, so one that hangs
+    /// beside the hinge would sag; this one is as stiff as the bodies are heavy to turn about the hinge itself.
+    /// </summary>
+    private static void Set(MotorSettings motor, float frequency, float damping, float maxTorque, float inertia)
+    {
+        if (!turningSpringMade) { turningSpring = SpringSettings.Create(SpringMode.StiffnessAndDamping, 0, 0); turningSpringMade = true; }
+        float pace = 2 * MathF.PI * Math.Max(0, frequency);
+        turningSpring.SetStiffness(inertia * pace * pace);
+        turningSpring.SetDamping(2 * inertia * damping * pace);
+        motor.SetSpringSettings(turningSpring);
+        motor.SetTorqueLimit(maxTorque);
+    }
+    [ThreadStatic] private static SpringSettings turningSpring;
+    [ThreadStatic] private static bool turningSpringMade;
+
+    /// <summary>What the two bodies resist to turning against each other about a hinge that holds them together, in kg·m²; 0 when neither can.</summary>
+    private float TurningInertia(HingeConstraint hinge)
+    {
+        var (turnA, massA, armA) = Of(first, hinge.GetLocalSpacePoint1(), hinge.GetLocalSpaceHingeAxis1());
+        var (turnB, massB, armB) = Of(second, hinge.GetLocalSpacePoint2(), hinge.GetLocalSpaceHingeAxis2());
+        // A torque between them turns each about its own centre; the hinge's force then takes back what would part them at the hinge.
+        // (in the plane across the axis; both arms are given in one frame, turned a quarter, which changes no length and no product)
+        var parts = armA * turnA + armB * turnB;
+        float xx = massA + massB + armA.X * armA.X * turnA + armB.X * armB.X * turnB;
+        float yy = massA + massB + armA.Y * armA.Y * turnA + armB.Y * armB.Y * turnB;
+        float zz = massA + massB + armA.Z * armA.Z * turnA + armB.Z * armB.Z * turnB;
+        float xy = armA.X * armA.Y * turnA + armB.X * armB.Y * turnB;
+        float xz = armA.X * armA.Z * turnA + armB.X * armB.Z * turnB;
+        float yz = armA.Y * armA.Z * turnA + armB.Y * armB.Z * turnB;
+        float ease = turnA + turnB;
+        var hold = new System.Numerics.Matrix4x4(xx, xy, xz, 0, xy, yy, yz, 0, xz, yz, zz, 0, 0, 0, 0, 1);
+        if (System.Numerics.Matrix4x4.Invert(hold, out var give)) ease -= System.Numerics.Vector3.Dot(parts, System.Numerics.Vector3.Transform(parts, give));
+        return ease > 1e-12f ? 1 / ease : 0;
+
+        // How easily a body turns about its centre and moves (the inverses of its inertia and mass), and the way from its centre to the hinge.
+        (float Turn, float Mass, System.Numerics.Vector3 Arm) Of(uint id, float3 point, float3 axis)
+        {
+            if (id == CollisionWorld.NoBody) return default;
+            var body = world.BodyOf(id);
+            if (!body.IsDynamic()) return default;
+            var motion = body.GetMotionPropertiesUnchecked();
+            var turned = body.GetRotation();
+            var about = Turned(axis, turned);
+            var arm = Turned(point, turned);
+            arm -= about * System.Numerics.Vector3.Dot(arm, about);
+            var eased = motion.MultiplyWorldSpaceInverseInertiaByVector(turned, new float3(about.X, about.Y, about.Z));
+            return (System.Numerics.Vector3.Dot(new(eased.X, eased.Y, eased.Z), about), motion.GetInverseMass(), arm);
+        }
+        static System.Numerics.Vector3 Turned(float3 v, floatQuat q) => System.Numerics.Vector3.Transform(new System.Numerics.Vector3(v.X, v.Y, v.Z), new System.Numerics.Quaternion(q.X, q.Y, q.Z, q.W));
     }
 
     /// <summary>How far the joint has gone from where it was made: degrees of a hinge, metres of a slider. 0 for another kind.</summary>
@@ -223,11 +276,7 @@ public sealed partial class PhysicsConstraint
         motorSpring.SetDamping(damping);
     }
 
-    private void Wake()
-    {
-        if (first != CollisionWorld.NoBody) world.Bodies.ActivateBody(first);
-        if (second != CollisionWorld.NoBody) world.Bodies.ActivateBody(second);
-    }
+    private void Wake() { world.WakeBody(first); world.WakeBody(second); }
 
     /// <summary>Whether the last step held the joint with more than it bears. One whose bodies sleep is held by what it was before.</summary>
     internal bool Overloaded(float dt)
@@ -241,7 +290,7 @@ public sealed partial class PhysicsConstraint
         return true;
     }
 
-    internal void BreakNow() { Wake(); Dispose(); }
+    internal void BreakNow() => Dispose();
 
     /// <summary>The impulses of the last step that held the joint together; what its motors gave does not count.</summary>
     private void Load(out float force, out float torque)
@@ -420,7 +469,25 @@ public partial class CollisionWorld
         settings.SetSpace(ConstraintSpace.WorldSpace);
         settings.SetPoint1(Native(firstPoint)); settings.SetPoint2(Native(secondPoint));
         settings.SetMinDistance(Math.Max(0, min)); settings.SetMaxDistance(Math.Max(Math.Max(0, min), max));
-        return Track(settings.Create(a, b), IdOf(first), IdOf(second));
+        var joint = settings.Create(a, b);
+        SetReach(((Constraint)joint).AsDistanceConstraint(), min, max);
+        return Track(joint, IdOf(first), IdOf(second));
+    }
+
+    /// <summary>
+    /// How near and how far a distance joint's ends may be. A least of 0 is none at all, which the solver has to be told: to it ends at one
+    /// point would be too near, and it would hold them there.
+    /// </summary>
+    internal static void SetReach(DistanceConstraint joint, float min, float max)
+    {
+        min = Math.Max(0, min); max = Math.Max(min, max);
+        joint.SetDistance(min == 0 && max > 0 ? -1 : min, max);
+    }
+
+    /// <summary>Wakes a body that is in the world; nothing for the world itself or one that is just going.</summary>
+    internal void WakeBody(uint id)
+    {
+        if (id != NoBody && !disposed && Has(id) && Bodies.IsAdded(id)) Bodies.ActivateBody(id);
     }
 
     /// <summary>A limb's socket with the same reach all round: a swing-twist joint of one cone.</summary>

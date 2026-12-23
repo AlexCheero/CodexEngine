@@ -83,7 +83,8 @@ static class FarViewTests
     public static void FarCellsAreHiddenWhereFineOnesAreLoaded()
     {
         using var land = new Land();
-        var d = land.Place.Open();
+        // (three fine cells each way: one and a half of the nearer far level's)
+        var d = land.Place.Open(22);
         Look(d, 0, 0);
         Check.That(d.Far != null && d.FarProblem == null, d.FarProblem ?? "no far view");
         int loaded = d.AllCells.Count(c => d.IsLoaded(c.X, c.Z));
@@ -159,7 +160,7 @@ static class FarViewTests
         var d = land.Place.Open();
         Look(d, 0, 0, () => d.Far?.Cells.Count > 0 && d.Far.Cells.All(c => c.Age != FarAge.Looking));
         Check.That(d.Far.Cells.Any(c => c.Age == FarAge.Old) && d.Far.Cells.All(c => (c.Age == FarAge.Old) == (c.X0 + c.Side > 80 && c.Z0 + c.Side > 80)), "the far cells over the tile are out of date");
-        Check.That(d.Far.Grounds.Count == 2 && d.Far.Grounds[0].TryHeight(70, 70, out float height) && MathF.Abs(height + 1) < .1f, "there is ground far away");
+        Check.That(d.Far.Grounds.Count == 2 && d.Far.Grounds[1].TryHeight(70, 70, out float height) && MathF.Abs(height + 1) < .1f, "there is ground far away");
         Check.That(d.Terrain.Terrain.Tile(4, 4) == null && d.TryGround(new(90, 50, 90), new(0, -1, 0), 100, out var at) && MathF.Abs(at.Y + 1) < .2f, "a ray finds it where none is loaded");
         d.StopStreaming();
     }

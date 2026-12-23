@@ -112,8 +112,9 @@ static class DevLinkTests
         var game = new DevLinkServer("test", Token);
         var (server, client) = Connected();
         var served = game.Serve(server);
-        // (in one write: the game may close the pipe as soon as it has read the first)
-        client.Write([.. DevLinkWire.Pack(Hello("wrong")), .. DevLinkWire.Pack(new JsonObject { ["do"] = "quit", ["id"] = 1 })]);
+        // (the game may close the pipe as soon as it has read the first, in the middle of this)
+        try { client.Write([.. DevLinkWire.Pack(Hello("wrong")), .. DevLinkWire.Pack(new JsonObject { ["do"] = "quit", ["id"] = 1 })]); }
+        catch (IOException) { }
         Check.That(served.Wait(5000) && !served.Result, "it was not served");
         game.Pump();
         Check.That(!game.Connected && !game.Play.Quit, "what it asked for was not read");

@@ -270,6 +270,8 @@ public sealed partial class PhysicsConstraint : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        // (what it held up or kept apart may move now, asleep or not)
+        Wake();
         disposed = true;
         world.RemoveConstraint(this);
     }

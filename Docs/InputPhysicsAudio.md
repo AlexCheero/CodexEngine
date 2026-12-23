@@ -54,6 +54,8 @@ body is the nearest at or above its entity, so a body with several joints has a 
 - Angles are degrees, places and angles count from where the bodies stand when the joint is made.
 - Limits, friction, springs, motors and breaking follow the component as it changes. Other ends or axes need the joint made
   again: remove `JointHandle`.
+- A hinge motor's `Frequency` is the pace of the bodies as they hang on the hinge, with their masses when the motor was last set or changed.
+- Bodies wake when their joint goes.
 - A joint that waits for a body is made when the body comes. It goes with its component, its entity or either body.
 - Breaking puts `JointBroken` (force, torque) on the entity; removing that mends it. Forces are those of one solver step, without the motor's.
 - Unless `Collide` is set the two bodies stop colliding. Bodies in a `BodyCollisionGroup` of the game's own keep that group's rules.

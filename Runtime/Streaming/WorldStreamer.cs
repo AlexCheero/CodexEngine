@@ -354,9 +354,10 @@ public sealed class WorldStreamer<T> : IDisposable
             for (int level = 0; level < settings.Levels.Length; level++)
             {
                 ref readonly var ring = ref settings.Levels[level];
-                float load = f.Radii(in ring).Load;
-                var lo = CellAt(Vector3.Min(f.Position, ahead) - new Vector3(load), level);
-                var hi = CellAt(Vector3.Max(f.Position, ahead) + new Vector3(load), level);
+                // (the cells Update looks at: those within the load radius alone would leave out one that just touches it)
+                var (load, reach) = f.Radii(in ring);
+                var lo = CellAt(Vector3.Min(f.Position, ahead) - new Vector3(reach), level);
+                var hi = CellAt(Vector3.Max(f.Position, ahead) + new Vector3(reach), level);
                 for (int z = lo.Z; z <= hi.Z; z++)
                     for (int x = lo.X; x <= hi.X; x++)
                     {
