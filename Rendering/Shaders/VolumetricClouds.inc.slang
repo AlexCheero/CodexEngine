@@ -125,4 +125,32 @@ float SunThroughClouds(float3 p, float3 toSun)
     float column = big.r * .5 + big.g * .2 + fine.r * .55 + fine.b * .1 - (1 - CloudCover.z) * .62 - .46;
     return lerp(1 + .4 * CloudShade.x * saturate(CloudCover.z * 2), 1 - CloudShade.x, smoothstep(-.04, .16, column));
 }
+// The same for the air itself, where it is asked at every step of a ray (ILitAir.LightAt of VolumetricLight.inc.slang): one read, softer patches.
+float SunThroughCloudsInAir(float3 p, float3 toSun)
+{
+    [branch] if (CloudShade.x <= 0) return 1;
+    float2 at = p.xz + toSun.xz * ((CloudShade.y - p.y) / max(toSun.y, .15));
+    float4 big = CloudMap.SampleLevel((at + CloudCover.xy) / CloudShape.x, 1);
+    // (the fine noise's share is its mean)
+    float column = big.r * .5 + big.g * .2 + .325 - (1 - CloudCover.z) * .62 - .46;
+    return lerp(1 + .4 * CloudShade.x * saturate(CloudCover.z * 2), 1 - CloudShade.x, smoothstep(-.1, .2, column));
+}
+// The clouds a mirror shows, looked at once in the middle of the slab instead of marched through: for the sky of a reflected ray, of a reflection cube or
+// of water. `dir` a unit vector from `from`, under the slab; linear radiance times the cover, and the cover: sky * (1 - c.a) + c.rgb.
+float4 CloudsMirrored(CloudLight light, float3 from, float3 dir)
+{
+    float middle = CloudSlab.x + CloudSlab.y * .35;
+    [branch] if (CloudSlab.y <= 0 || dir.y <= .01 || from.y >= middle) return 0;
+    float t = (middle - from.y) / dir.y;
+    float3 p = from + dir * t;
+    float d = CloudDensity(p, clamp(log2(t * .004 / (CloudShape.x / 256)), 1, 6));
+    float mu = dot(dir, light.toSun), g = .55, sigma = CloudShape.z;
+    float phase = (.7 * (1 - g * g) / pow(max(1 + g * g - 2 * g * mu, 1e-3), 1.5) + .3) / 12.566371;
+    float cover = 1 - exp(-sigma * d * CloudSlab.y * .5 / max(dir.y, .2));
+    float through = max(exp(-sigma * d * 260), .45 * exp(-sigma * d * 65));
+    float3 lit = light.sun * (through * phase * 12) + lerp(light.under, light.over, .35) + light.flash;
+    // (what is far goes into the sky, as the march's does)
+    cover *= 1 - smoothstep(6000, 18000, t);
+    return float4(lit * cover, cover);
+}
 #endif
