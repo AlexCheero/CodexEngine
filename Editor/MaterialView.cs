@@ -23,6 +23,7 @@ public sealed class MaterialView : IDisposable
     readonly MaterialPicture picture;
     readonly Action<string, bool> say;
     readonly Action<string> openPrefab, saved;
+    readonly Func<string, string> sourceOf;
     readonly Dictionary<string, MaterialDocument> open = new(StringComparer.OrdinalIgnoreCase);
     MaterialDocument document;
     string search = "", freshName = "", mesh = "#sphere", meshSearch = "", parentSearch = "", asked, shown;
@@ -38,10 +39,11 @@ public sealed class MaterialView : IDisposable
     /// <summary>Textures are still being read.</summary>
     public bool Loading => picture.Materials.Waiting > 0;
 
+    /// <param name="sourceOf">The source a file was imported from, or null.</param>
     /// <param name="saved">Told of a file written or taken away, from the content folder.</param>
-    public MaterialView(GraphicsDevice gpu, EditorProject project, EditorUi ui, EditorView view, MeshCache meshes, AssetPictures pictures, Action<string, bool> say, Action<string> openPrefab, Action<string> saved, string first)
+    public MaterialView(GraphicsDevice gpu, EditorProject project, EditorUi ui, EditorView view, MeshCache meshes, AssetPictures pictures, Action<string, bool> say, Action<string> openPrefab, Action<string> saved, Func<string, string> sourceOf, string first)
     {
-        this.project = project; this.ui = ui; this.view = view; this.meshes = meshes; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.saved = saved;
+        this.project = project; this.ui = ui; this.view = view; this.meshes = meshes; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.saved = saved; this.sourceOf = sourceOf;
         picture = new MaterialPicture(gpu, view, meshes, project.Content);
         if (!picture.Materials.Supported) say("this graphics device cannot draw by materials: they can be edited, not seen", true);
         int taken = 0;
@@ -345,6 +347,7 @@ public sealed class MaterialView : IDisposable
         string name = f.Name;
         if (ui.Text(document.Name + " name", ref name, "its name", clears: false)) { f.Name = name; changed = true; }
         ui.Label(f.Parent.Length > 0 ? "amber: changed here; right click: as the parent has it" : "amber: set here; right click: as in a new one");
+        if (sourceOf(document.Name) is { } source) ui.Paragraph($"Imported from {source}: a new import writes the file anew. To keep changes make a CHILD of it and give that to the mesh.", EditorUi.Amber);
         ParentOf(f);
 
         if (ui.Section("SHADING"))

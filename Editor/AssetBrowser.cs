@@ -160,6 +160,9 @@ public sealed class AssetBrowser : IDisposable
         }) { IsBackground = true, Name = "asset list" }.Start();
     }
 
+    /// <summary>The source an import made a file of the content folder from, or null.</summary>
+    public string SourceOf(string path) => sourceOf.GetValueOrDefault(path);
+
     /// <summary>Lists the files anew: something wrote or took away one.</summary>
     public void LookAgain() { project.ForgetAssets(); List(); }
 

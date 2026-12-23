@@ -173,7 +173,7 @@ public sealed class EditorApp : Game
             case EditorMode.Materials:
                 view.Orthographic = false;
                 materials ??= new MaterialView(GraphicsDevice, project, ui, view, meshes, assetPictures, (line, bad) => Say(line, bad),
-                    key => { if (mode != EditorMode.Prefabs) Switch(EditorMode.Prefabs); Open(key); }, MaterialsChanged, options.Material);
+                    key => { if (mode != EditorMode.Prefabs) Switch(EditorMode.Prefabs); Open(key); }, MaterialsChanged, assets.SourceOf, options.Material);
                 break;
         }
     }
