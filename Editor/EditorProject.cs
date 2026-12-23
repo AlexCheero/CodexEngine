@@ -123,6 +123,9 @@ public sealed class EditorProject
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
 
+    /// <summary>Where timelines not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedTimelines => Path.Combine(Root, ".codex", "unsaved-timelines");
+
     /// <summary>Where screens not saved when the editor closed wait for its next start.</summary>
     public string UnsavedLayouts => Path.Combine(Root, ".codex", "unsaved-ui");
 
@@ -140,4 +143,6 @@ public sealed class EditorProject
         return assets[extension] = found;
     }
     readonly Dictionary<string, string[]> assets = new();
+    /// <summary>A file of that ending was made or deleted: they are looked for again.</summary>
+    public void AssetsChanged(string extension) => assets.Remove(extension);
 }

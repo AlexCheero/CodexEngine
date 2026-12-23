@@ -91,14 +91,15 @@ public sealed class EditorUi : IDisposable
     }
 
     // ---------------------------------------------------------------- panels
-    public void BeginPanel(string id, Rectangle at, Color? back = null)
+    /// <param name="wheel">The mouse wheel scrolls it; false: the caller has another use for the wheel.</param>
+    public void BeginPanel(string id, Rectangle at, Color? back = null, bool wheel = true)
     {
         panel = at; panelId = id; rowCells = 0;
         gpu.ScissorRectangle = Rectangle.Intersect(at, gpu.Viewport.Bounds);
         batch.Begin(SpriteSortMode.Deferred, BlendState.NonPremultiplied, SamplerState.PointClamp, DepthStencilState.None, Clipped);
         Fill(at, back ?? Back);
         int scroll = scrolls.GetValueOrDefault(id), most = Math.Max(0, heights.GetValueOrDefault(id) - at.Height);
-        if (at.Contains(mouse.X, mouse.Y)) scroll -= (mouse.ScrollWheelValue - lastMouse.ScrollWheelValue) * Row * 3 / 120;
+        if (wheel && at.Contains(mouse.X, mouse.Y)) scroll -= (mouse.ScrollWheelValue - lastMouse.ScrollWheelValue) * Row * 3 / 120;
         scrolls[id] = scroll = Math.Clamp(scroll, 0, most);
         x = at.X + Pad; y = at.Y + Pad - scroll; top = y;
     }

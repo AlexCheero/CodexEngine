@@ -20,8 +20,10 @@ public sealed class TimelineRun
     {
         public FieldValue Value;
         public LocalTransform Place;
+        /// <summary>Where it stood, for one without a <see cref="LocalTransform"/> that did.</summary>
+        public WorldTransform World;
         public float FieldOfView;
-        public bool Had;
+        public bool Had, Stood;
         public object Component;
     }
 
@@ -84,7 +86,11 @@ public sealed class TimelineRun
                 to.Had = world.Have<LocalTransform>(id);
                 if (to.Had) to.Place = world.Get<LocalTransform>(id);
                 // (one placed in the world only: the channels it has no keys for leave it there)
-                else if (world.Have<WorldTransform>(id)) to.Place = Transforms.Relative(world, world.ParentOf(id), in world.Get<WorldTransform>(id));
+                else if (to.Stood = world.Have<WorldTransform>(id))
+                {
+                    to.World = world.Get<WorldTransform>(id);
+                    to.Place = Transforms.Relative(world, world.ParentOf(id), in to.World);
+                }
                 else to.Place = new LocalTransform { Rotation = Quaternion.Identity, Scale = 1 };
                 if (world.Have<Camera>(id)) to.FieldOfView = world.Get<Camera>(id).FieldOfView;
                 break;
@@ -272,6 +278,20 @@ public sealed class TimelineRun
         return false;
     }
 
+    /// <summary>The same as one camera, for a tool that draws the moment itself. An end that is the game's own camera is left out: the other is seen alone.</summary>
+    public bool TryView(double time, out Camera camera, out WorldTransform at)
+    {
+        camera = default; at = default;
+        if (!TryShot(time, out var from, out var to, out float blend, out _)) return false;
+        if (to.IsNull()) { to = from; blend = 1; }
+        if (to.IsNull()) return false;
+        int id = to.GetId();
+        if (blend < 1 && !from.IsNull())
+            Timeline.Blend(in world.Get<Camera>(from.GetId()), in world.Get<WorldTransform>(from.GetId()), in world.Get<Camera>(id), in world.Get<WorldTransform>(id), blend, out camera, out at);
+        else (camera, at) = (world.Get<Camera>(id), world.Get<WorldTransform>(id));
+        return true;
+    }
+
     bool ShotOf(TimelineTrack track, double time, out Entity from, out Entity to, out float blend)
     {
         from = to = default; blend = 1;
@@ -336,12 +356,12 @@ public sealed class TimelineRun
             case TimelineTrackKind.Transform:
                 if (track.Moves && world.Have<LocalTransform>(id))
                 {
-                    Put(id, in was.Place);
-                    if (!was.Had)
+                    if (was.Had) Put(id, in was.Place);
+                    else
                     {
-                        // (it had a place in the world only: that is put back now, there is nothing left to work it out from)
-                        Transforms.Update(world, id);
+                        // (it stood in the world only: there again, to the bit)
                         world.Remove<LocalTransform>(id);
+                        if (was.Stood) { world.Get<WorldTransform>(id) = was.World; Transforms.Touch(world, id); Transforms.UpdateBelow(world, id); }
                     }
                 }
                 if (track.FieldOfView.Count > 0 && world.Have<Camera>(id)) world.Get<Camera>(id).FieldOfView = was.FieldOfView;

@@ -247,7 +247,7 @@ public sealed class Inspector
     static ulong Bits(Enum value) => Convert.GetTypeCode(value) is TypeCode.UInt64 ? Convert.ToUInt64(value) : unchecked((ulong)Convert.ToInt64(value));
 
     /// <summary>Pitch, yaw and roll (degrees) that make a rotation.</summary>
-    static N.Vector3 Angles(N.Quaternion q)
+    internal static N.Vector3 Angles(N.Quaternion q)
     {
         float sine = 2 * (q.W * q.X - q.Y * q.Z);
         float pitch = MathF.Asin(Math.Clamp(sine, -1, 1)), yaw, roll;
