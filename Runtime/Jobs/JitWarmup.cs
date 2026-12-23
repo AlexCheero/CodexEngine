@@ -13,11 +13,24 @@ public static class JitWarmup
     private static int started;
 
     /// <summary>Starts preparing the given assemblies once per process on a low-priority background thread.</summary>
-    public static void Start(params Assembly[] assemblies)
+    public static void Start(params Assembly[] assemblies)=>Start(assemblies,null);
+
+    /// <summary>The same; <paramref name="done"/> is told on that thread how many methods were prepared and how long it took.</summary>
+    public static void Start(Assembly[] assemblies,Action<int,TimeSpan>? done)
     {
         if(Interlocked.Exchange(ref started,1)!=0)return;
-        var thread=new Thread(()=>Prepare(assemblies)){IsBackground=true,Priority=ThreadPriority.BelowNormal,Name="JIT warm-up"};
+        var thread=new Thread(()=>{var clock=System.Diagnostics.Stopwatch.StartNew();int n=Prepare(assemblies);done?.Invoke(n,clock.Elapsed);}){IsBackground=true,Priority=ThreadPriority.BelowNormal,Name="JIT warm-up"};
         thread.Start();
+    }
+
+    /// <summary>An assembly and those it refers to whose names begin with one of the prefixes (a game's own and the engine's).</summary>
+    public static Assembly[] WithReferences(Assembly own,params string[] prefixes)
+    {
+        var list=new List<Assembly>{own};
+        foreach(var name in own.GetReferencedAssemblies())
+            foreach(var prefix in prefixes)
+                if(name.Name!.StartsWith(prefix,StringComparison.Ordinal)){try{list.Add(Assembly.Load(name));}catch(Exception e) when(e is IOException or BadImageFormatException){}break;}
+        return list.ToArray();
     }
 
     /// <summary>Prepares every concrete, non-generic method and constructor. Returns how many were prepared.</summary>
@@ -32,10 +45,10 @@ public static class JitWarmup
             catch(ReflectionTypeLoadException partial){types=partial.Types.Where(t=>t!=null).ToArray()!;}
             foreach(var type in types)
             {
-                if(type.ContainsGenericParameters)continue;
+                if(type.ContainsGenericParameters || type.IsInterface)continue;
                 foreach(var method in type.GetMethods(all).Cast<MethodBase>().Concat(type.GetConstructors(all)))
                 {
-                    if(method.IsAbstract || method.ContainsGenericParameters || (method.MethodImplementationFlags&MethodImplAttributes.InternalCall)!=0)continue;
+                    if(method.IsAbstract || method.ContainsGenericParameters || (method.MethodImplementationFlags&MethodImplAttributes.InternalCall)!=0 || (method.Attributes&MethodAttributes.PinvokeImpl)!=0)continue;
                     try{RuntimeHelpers.PrepareMethod(method.MethodHandle);prepared++;}
                     catch(Exception error) when(error is ArgumentException or NotSupportedException or BadImageFormatException or TypeLoadException or InvalidOperationException){}
                 }

@@ -26,6 +26,7 @@
     <EmbeddedResource Include="$(ShaderOutputDir)/ScatteredSky.cfx" LogicalName="CodexEngine.Rendering.ScatteredSky.cfx" />
     <EmbeddedResource Include="$(ShaderOutputDir)/WaterWaves.cfx" LogicalName="CodexEngine.Rendering.WaterWaves.cfx" />
     <EmbeddedResource Include="$(ShaderOutputDir)/BouncedLight.cfx" LogicalName="CodexEngine.Rendering.BouncedLight.cfx" />
+    <EmbeddedResource Include="Fonts/grid.png" LogicalName="CodexEngine.Rendering.GridFont.png" />
     <EmbeddedResource Include="$(ShaderOutputDir)/Particles.cfx" LogicalName="CodexEngine.Rendering.Particles.cfx" />
   </ItemGroup>
   <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
