@@ -27,7 +27,7 @@ are named), *left out* (with the reason).
 
 Package 12, for a level of a thousand cells and over a hundred thousand props:
 
-- 12a. The general streaming code (a cell's life cycle, coarse cells only where the fine ones are not active, ground and skirts) from GTA-Like to the engine.
+- 12a. **Built.** The general streaming code (a cell's life cycle, coarse cells only where the fine ones are not active, ground and skirts) from GTA-Like to the engine.
 - 12b. The baked far cells in the editor beyond the loaded ones, read only, marked where they are out of date.
 - 12c. The editor's terrain loaded by view.
 - 12d. GTA-Like's walk costs, direction fields and navigation baked for a changed area.
