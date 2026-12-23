@@ -21,7 +21,7 @@ are named), *left out* (with the reason).
 | 7 | Play in editor | built | `Docs/PlayInEditor.md` |
 | 8 | Parallel systems | built (P0 to P6; measuring and converting a game, P7 to P9, open by the order) | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
 | 9 | Game services | built | `Docs/GameServices.md` |
-| 10 | Export and developer side | in work | `Docs/Export.md`, `Docs/GettingStarted.md` |
+| 10 | Export and developer side | built | `Docs/Export.md`, `Docs/GettingStarted.md` |
 | 11 | Shader graph | in work | |
 | 12 | Editing a huge level (added 2026-12-23) | in work | see below |
 
@@ -57,6 +57,7 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 - **7, play in editor**: `[NotAuthored]` components without `[Saved]` and state outside components are not carried over a reload; allocations of batch and job systems are not counted by system; the game's window is not inside the editor's; new component types need the editor opened again. No game calls `DevLinkServer` yet.
 - **8, parallel systems**: P7 to P9 and every measurement. In `-c Checked`, Griefborn's `Verification/JobVerification.cs` traps until it declares `Read<Counter>(world)`.
 - **9, game services**: no nested timelines and no recording into keys; Indic scripts, `.otf` outlines and colour emoji are not drawn; no system voice; the layout editor changes screens but does not make new ones; films are MPEG-1 only. `Docs/GameServices.md` has the whole list.
+- **10, export and developer side**: Windows x64 only; no signing, single file, trimming or ahead-of-time compilation. **The engine has no licence file**: the owner has to choose one before a package is given away. OpenAL Soft is LGPL and stays a DLL of its own in exports. The games keep their own release scripts. The workflow runs for `main`, pull requests and by hand, and publishes nothing.
 
 ## The games on this engine
 

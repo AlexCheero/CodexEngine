@@ -1,8 +1,9 @@
 # Builds the engine, its sample and its packages. Nothing is published: the packages are files of the run.
-# The tests run only when this is started by hand with "tests" ticked.
+# It runs for main, for pull requests, and when started by hand. The tests run only when this is started by hand with "tests" ticked.
 name: build
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
