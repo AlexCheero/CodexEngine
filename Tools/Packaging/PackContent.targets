@@ -1,0 +1,13 @@
+<Project>
+  <!-- For a project whose Content goes beside the program (compiled effects, notices). NuGet's own way with content files reaches only the
+       project that names the package, so they are packed under engine-content/, with a targets file that copies them for whoever uses the
+       package, directly or through another one. -->
+  <Target Name="CodexPackContent" BeforeTargets="_GetPackageFiles" Condition="'$(IsPackable)' == 'true'">
+    <ItemGroup>
+      <_CodexContent Include="@(Content)" Condition="'%(Content.CopyToOutputDirectory)' != '' And '%(Content.Link)' != ''" />
+      <Content Remove="@(_CodexContent)" />
+      <None Include="@(_CodexContent)" Pack="true" PackagePath="engine-content/%(_CodexContent.Link)" />
+      <None Include="$(MSBuildThisFileDirectory)CopyContent.targets" Pack="true" PackagePath="buildTransitive/$(PackageId).targets" />
+    </ItemGroup>
+  </Target>
+</Project>

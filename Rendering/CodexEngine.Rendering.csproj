@@ -30,4 +30,9 @@
     <EmbeddedResource Include="$(ShaderOutputDir)/Particles.cfx" LogicalName="CodexEngine.Rendering.Particles.cfx" />
   </ItemGroup>
   <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Rendering of CodexEngine: the stock frame, lights, shadows, decals, water, particles, terrain, with the compiled effects.</Description>
+  </PropertyGroup>
+  <Import Project="../Tools/Packaging/PackContent.targets" />
 </Project>

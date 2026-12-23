@@ -1,0 +1,6 @@
+<Project>
+  <!-- The files this package puts beside the program that uses it. -->
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)../engine-content/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="false" Visible="false" />
+  </ItemGroup>
+</Project>

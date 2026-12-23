@@ -14,4 +14,9 @@
     <Content Include="../ThirdParty/Brutal/BRUTAL-JOLT-THIRD-PARTY-NOTICES.txt"
              Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>The simulation side of CodexEngine: entities and prefabs, physics, navigation, scenes, terrain, saves, input actions. No window.</Description>
+  </PropertyGroup>
+  <Import Project="../Tools/Packaging/PackContent.targets" />
 </Project>

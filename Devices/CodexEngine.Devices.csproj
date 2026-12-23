@@ -9,4 +9,8 @@
     <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
     <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Input frames from the devices and the ECS side of sound for CodexEngine.</Description>
+  </PropertyGroup>
 </Project>
