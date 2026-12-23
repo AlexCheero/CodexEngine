@@ -137,6 +137,10 @@ public sealed class EditorProject
     /// <summary>Where materials not saved when the editor closed wait for its next start.</summary>
     public string UnsavedMaterials => Path.Combine(Root, ".codex", "unsaved-materials");
 
+    /// <summary>Where shader graphs not saved when the editor closed wait for its next start, and where the sources made of graphs are kept.</summary>
+    public string UnsavedGraphs => Path.Combine(Root, ".codex", "unsaved-graphs");
+    public string GraphSources => Path.Combine(Root, ".codex", "graphs");
+
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
 

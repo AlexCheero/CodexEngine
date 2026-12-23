@@ -8,6 +8,8 @@
     <SelfContained>true</SelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);BRUTALCORE0011</NoWarn>
     <AssemblyName>CodexEditor</AssemblyName>
     <RootNamespace>CodexEngine.Editor</RootNamespace>
   </PropertyGroup>
@@ -18,5 +20,13 @@
     <ProjectReference Include="../Import/CodexEngine.Import.csproj" />
     <ProjectReference Include="../Ui/CodexEngine.Ui.csproj" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shader graphs are compiled here, by the editor started once more with other words (Docs/ShaderGraph.md): the compiler, and the engine's shaders it reads. -->
+    <Compile Include="../Tools/ShaderCompiler/EffectCompiler.cs" Link="Tools/EffectCompiler.cs" />
+    <Compile Include="../Tools/ShaderGraph/GraphBuilder.cs" Link="Tools/GraphBuilder.cs" />
+    <PackageReference Include="Ahwoo.Brutal.Slang" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
+    <Content Include="../ThirdParty/Brutal/BRUTAL-SLANG-THIRD-PARTY-NOTICES.txt" Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Rendering/Shaders/*.inc.slang" Link="Shaders/Rendering/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Framework/Shaders/*.inc.slang" Link="Shaders/Framework/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
