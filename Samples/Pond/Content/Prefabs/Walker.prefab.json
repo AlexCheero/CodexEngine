@@ -1,0 +1,9 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {"Name": {"Value": "walker"}, "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1}, "Walker": {}, "WalkerInput": {}}
+    }
+  ]
+}

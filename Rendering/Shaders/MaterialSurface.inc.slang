@@ -46,6 +46,19 @@ struct MaterialPoint
     float3 glow;         // multiplies what shines
     float roughness;     // multiplies the roughness
     float4 custom;       // means what the material's own effect says
+    float3 local;        // the place in the mesh, before the entity turns, sizes and moves it (with bones: as they pose it)
+    float3 origin;       // where the entity stands
+    float2 pixel;        // on the target
+    float depth;         // along the view, metres
+};
+
+// What a function that moves vertices is given (MATERIAL_MOVE): the same names where a vertex has the same.
+struct MaterialCorner
+{
+    float3 position, normal;
+    float2 uv;
+    float4 color, custom;
+    float3 local, origin;
 };
 
 // What it answers.

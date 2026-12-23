@@ -1,0 +1,23 @@
+{
+  "Init": [],
+  "Update": [],
+  "LateUpdate": [],
+  "FixedUpdate": [
+    {"Group": "Walker", "Children": [{"Name": "PondSample.WalkSystem"}, {"Name": "PondSample.UseSystem"}, {"Name": "PondSample.ThrowSystem"}]},
+    {"Name": "PondSample.DoorSystem"},
+    {"Group": "Water", "Children": [{"Name": "PondSample.WaterClockSystem"}, {"Name": "CodexEngine.Waters.WaterSystem"}]},
+    {
+      "Group": "Physics",
+      "Children": [
+        {"Name": "CodexEngine.Dynamics.PhysicsBodySystem"},
+        {"Name": "PondSample.LaunchSystem"},
+        {"Name": "CodexEngine.Dynamics.JointSystem"},
+        {"Name": "CodexEngine.Dynamics.BuoyancySystem"},
+        {"Name": "CodexEngine.Runtime.PhysicsStepSystem"},
+        {"Name": "CodexEngine.Dynamics.BodyPlaceSystem"}
+      ]
+    },
+    {"Group": "After", "Children": [{"Name": "PondSample.SplashSystem"}, {"Name": "PondSample.KnockSystem"}]}
+  ],
+  "LateFixedUpdate": [{"Name": "CodexEngine.Runtime.Entities.TransformSystem"}, {"Name": "PondSample.LanternSystem"}]
+}

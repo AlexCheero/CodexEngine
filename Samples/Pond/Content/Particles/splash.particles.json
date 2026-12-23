@@ -1,0 +1,39 @@
+{
+  "Note": "Something falls into the pond. The game gives the place on the surface, and by how hard it falls Size and Count",
+  "Emitters": [
+    {
+      "Name": "drops",
+      "Count": [26, 40],
+      "Shape": "Disc",
+      "Extent": [0.15, 0, 0.15],
+      "Speed": [1.2, 3.4],
+      "Spread": 0.45,
+      "Life": [0.5, 0.9],
+      "Size": [0.012, 0.03],
+      "Gravity": 9.81,
+      "Look": "Streak",
+      "Color": "#c8dce4c0",
+      "Color2": "#f0f8ffd0",
+      "FadeOut": 0.2,
+      "MinPixels": 1
+    },
+    {
+      "Name": "spray",
+      "Count": [8, 12],
+      "Shape": "Disc",
+      "Extent": [0.25, 0, 0.25],
+      "Speed": [0.4, 1.1],
+      "Spread": 0.6,
+      "Life": [0.4, 0.8],
+      "Size": [0.12, 0.22],
+      "Grow": 0.5,
+      "Gravity": 2,
+      "Drag": 1.5,
+      "Color": "#dfeaf050",
+      "Color2": "#ffffff40",
+      "FadeOut": 0.4,
+      "Soft": 0.2
+    }
+  ],
+  "Preview": {"Direction": [0, 1, 0]}
+}

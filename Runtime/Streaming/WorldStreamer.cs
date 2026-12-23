@@ -323,7 +323,64 @@ public sealed class WorldStreamer<T> : IDisposable
         }
     }
 
-    float Distance(CellKey key, Vector3 p)
+    /// <summary>
+    /// <see cref="Update(ReadOnlySpan{StreamingFocus})"/>, repeated a millisecond apart until <see cref="AllReady(ReadOnlySpan{StreamingFocus})"/>, for a
+    /// simulation whose results must not depend on when a worker finished: the cells that are in after it are the same on every run. Gives up
+    /// after <paramref name="waits"/> repeats and returns false: a cell that failed to load never comes in, so a world with one waits that long
+    /// on every call.
+    /// </summary>
+    public bool UpdateUntilReady(ReadOnlySpan<StreamingFocus> foci, int waits = 60_000)
+    {
+        Update(foci);
+        for (int wait = 0; wait < waits; wait++)
+        {
+            if (AllReady(foci)) return true;
+            Thread.Sleep(1);
+            Update(foci);
+        }
+        return AllReady(foci);
+    }
+
+    /// <summary>
+    /// Whether every cell that <see cref="Update(ReadOnlySpan{StreamingFocus})"/> would bring in for these foci is active: those within the load
+    /// radius of a focus or of where its velocity takes it. A cell between the load and the unload radius may still be loading.
+    /// Read from the cells' states, not from <see cref="Stats"/>, whose loading count can lag behind them.
+    /// </summary>
+    public bool AllReady(ReadOnlySpan<StreamingFocus> foci)
+    {
+        foreach (ref readonly var f in foci)
+        {
+            var ahead = f.Position + f.Velocity * settings.Lookahead;
+            for (int level = 0; level < settings.Levels.Length; level++)
+            {
+                ref readonly var ring = ref settings.Levels[level];
+                float load = f.Radii(in ring).Load;
+                var lo = CellAt(Vector3.Min(f.Position, ahead) - new Vector3(load), level);
+                var hi = CellAt(Vector3.Max(f.Position, ahead) + new Vector3(load), level);
+                for (int z = lo.Z; z <= hi.Z; z++)
+                    for (int x = lo.X; x <= hi.X; x++)
+                    {
+                        var key = new CellKey(x, z, level);
+                        if (!source.Exists(key) || IsActive(key)) continue;
+                        if (Math.Min(Distance(key, f.Position), Distance(key, ahead)) > load) continue;
+                        // (a finer level covers it: Update does not want it either)
+                        if (ring.InnerRadius > 0 && FarDistance(key, f.Position) < (cells.ContainsKey(key) ? ring.InnerRadius * .8f : ring.InnerRadius)) continue;
+                        return false;
+                    }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The same for a focus that stands still.</summary>
+    public bool AllReady(Vector3 position)
+    {
+        var focus = new StreamingFocus(position, default);
+        return AllReady(new ReadOnlySpan<StreamingFocus>(in focus));
+    }
+
+    /// <summary>The distance on the ground plane from a point to a cell's square, 0 inside it: what the radii are held against.</summary>
+    public float Distance(CellKey key, Vector3 p)
     {
         var (min, size) = Bounds(key);
         float dx = Math.Max(0, Math.Max(min.X - p.X, p.X - (min.X + size)));

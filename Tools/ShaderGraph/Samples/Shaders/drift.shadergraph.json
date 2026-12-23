@@ -1,0 +1,22 @@
+{
+  "Version": 1,
+  "Kind": "Subgraph",
+  "Tooltip": "Two layers of noise that move past each other, 0 to 1",
+  "Parameters": [
+    { "Name": "At", "Type": "Float2", "Default": 0, "Tooltip": "Where: a uv" },
+    { "Name": "Scale", "Type": "Float", "Default": 3 },
+    { "Name": "Speed", "Type": "Float", "Default": 0.05, "Tooltip": "Of the first layer, a second; the other goes half as fast, the other way" }
+  ],
+  "Nodes": [
+    { "Id": 1, "Kind": "Result", "At": [1160, 100], "Settings": { "Name": "Value" }, "Inputs": { "Value": "10.Value" } },
+    { "Id": 2, "Kind": "Parameter", "At": [0, 60], "Settings": { "Name": "At" } },
+    { "Id": 3, "Kind": "Parameter", "At": [580, 320], "Settings": { "Name": "Scale" } },
+    { "Id": 4, "Kind": "Parameter", "At": [0, 200], "Settings": { "Name": "Speed" } },
+    { "Id": 5, "Kind": "Multiply", "At": [290, 260], "Inputs": { "A": "4.Value", "B": [-0.5, 0.35] } },
+    { "Id": 6, "Kind": "Panner", "At": [580, 0], "Inputs": { "UV": "2.Value", "Speed": "4.Value" } },
+    { "Id": 7, "Kind": "Panner", "At": [580, 160], "Inputs": { "UV": "2.Value", "Speed": "5.Value" } },
+    { "Id": 8, "Kind": "Fbm", "At": [870, 0], "Inputs": { "At": "6.Value", "Scale": "3.Value" } },
+    { "Id": 9, "Kind": "Fbm", "At": [870, 200], "Inputs": { "At": "7.Value", "Scale": "3.Value" } },
+    { "Id": 10, "Kind": "Lerp", "At": [1160, 240], "Inputs": { "A": "8.Value", "B": "9.Value" } }
+  ]
+}

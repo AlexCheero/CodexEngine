@@ -28,6 +28,60 @@ The editor streams a scene with the same class (`Editor/SceneLoading.cs` its cel
 bake's far cells). `LooseScenery` (`Rendering/Frame`) is for such a tool: a service of the world with baked cells that are drawn without
 a `SceneSet`, each piece hidden or shown as the tool says.
 
+## Cells of a game's own
+
+There is one streaming path, `WorldStreamer`, and two ways to fill it:
+
+| | `SceneCells` ([Scenes-and-level-editor.md](Scenes-and-level-editor.md), sections 6 and 11) | an `ICellSource<T>` of the game's, from the parts below |
+|---|---|---|
+| Use it when | the scene is what the stock bake wrote | a cell needs the game's rules while it loads (collision with openings cut, walls left out, navigation, plans), or its own renderer |
+| Comes and goes | inside the streamer's update, in the order cells finish | at a point of the tick the game picks, in the order of their keys |
+| Collision | one shape for each mesh, shared by all places it stands | what the game puts into the cell's mesh |
+| Ground | shared terrain tiles | a grid of heights in each cell |
+| Far cells | each piece shows while no nearer cell is there (`HasNearer`) | blocks and children by `ActiveChildren` |
+
+`SceneCells` was not made the base of the second kind. It has no step between "loaded" and "in the world", spawns prefabs, and its
+shapes, tiles and draw items are shared by mesh or tile; hooks for all of that would leave little of it but the streamer, which
+both have already. A game's own source can still read its cells from a baked scene (`SceneReader`).
+
+The parts, each usable without the others:
+
+| Part | What it does |
+|---|---|
+| `WorldStreamer.UpdateUntilReady(foci, waits)` | an update that waits (1 ms at a time) until all the foci want is in, so that a run does not depend on the workers' timing. A cell that fails to load makes every call wait to its end (60,000 waits, about a minute) |
+| `AllReady(foci)`, `AllReady(position)` | whether that is so now, at every level. `IsReady(position)` asks only for the cell under a point |
+| `Distance(key, position)` | what the radii are held against |
+| `CellChanges<T>` (`Runtime/Streaming`) | the cells that came and went, noted from `Activate` and `Deactivate`, sorted by level, Z, X and acted on later |
+| `CellStorage<T>` (`Runtime/Streaming`) | arrays of cells that went, for the next loads: at most so many wait, any thread takes and returns |
+| `CellGround` (`Runtime/Streaming`) | the triangles of a cell's ground: blocks, one for each finer cell, the skirt, and a cell's own list with triangles left out (`Without`). `AddSolid` adds the ground to a collision mesh, running on under the neighbours so that nothing catches on the seam |
+| `CellGroundMesh`, `CellGroundView` (`Rendering`) | a cell's points, worked out on a worker, uploaded once; drawing with the caller's effect pass, whole or some blocks |
+| `CellBounds` (`Rendering`) | a cell's box and its finer cells' boxes, widened by what stands in them; `Shows` and `NextRun` say what of a coarse cell to draw |
+
+```csharp
+// the simulation's side: the source only notes; the tick opens and closes in the same order on every run
+public int Activate(CellKey key, MyCell cell) { changes.Activate(key, cell); return 1; }
+public void Deactivate(CellKey key, MyCell cell) => changes.Retire(key, cell);
+// in a system, first in the tick:
+if (blocking) streamer.UpdateUntilReady(foci); else streamer.Update(foci);
+changes.Sort();
+foreach (var (key, cell) in changes.Activated) Open(cell);      // bodies, navigation, entities
+foreach (var (key, cell) in changes.Retired) Close(cell);       // and storage.Return(...)
+changes.Clear();
+
+// the client's side, on a worker, with ground = new CellGround(quads: 80, blocks: 4) made once:
+var mesh = new CellGroundMesh(ground, corner, step, heights, weights, skirt: 4, drawSkirt: key.Level == 0);
+var bounds = new CellBounds(corner, size, mesh.Lowest - 10, mesh.Highest + 70, across: key.Level == 0 ? 0 : 4);
+// each frame, with view = new CellGroundView(gpu, ground):
+if (key.Level == 0) view.Draw(mesh, pass);
+else for (int at = 0; bounds.NextRun(streamer.ActiveChildren(key), frustum, ref at, out int first, out int count); ) view.DrawBlocks(mesh, first, count, pass);
+```
+
+Limits: `CellGround` has one number of quads for all levels and one diagonal, and four weights a point; finer patches, mixed
+diagonals, brushes and level of detail inside a cell are `Terrain`'s and `TerrainRenderer`'s. A `CellChanges` that is not cleared holds on to its
+cells. A cell that came and went between two `Clear`s is in both lists, so open first, then close. After the streamer's own `Dispose` close what is in
+`Retired` and release what is in `Activated` and was never opened.
+Tests: `CellStreamingTests`.
+
 ## PreparedShape (`Runtime/Physics/PreparedShape.cs`)
 
 `PreparedShape.Mesh(positions, indices)` and `PreparedShape.Compound(parts)` build Jolt shapes on any thread (degenerate

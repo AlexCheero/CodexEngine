@@ -1,0 +1,34 @@
+{
+  "Note": "A ball hits something. The game gives the place and the way out of the surface",
+  "Emitters": [
+    {
+      "Name": "puff",
+      "Count": [5, 8],
+      "Speed": [0.3, 0.9],
+      "Spread": 0.7,
+      "Life": [0.4, 0.8],
+      "Size": [0.04, 0.08],
+      "Grow": 0.25,
+      "Drag": 2,
+      "Gravity": 0.4,
+      "Color": "#a8967c70",
+      "Color2": "#c8b89c60",
+      "FadeOut": 0.4,
+      "Soft": 0.1
+    },
+    {
+      "Name": "bits",
+      "Count": [6, 10],
+      "Speed": [1, 2.6],
+      "Spread": 0.6,
+      "Life": [0.4, 0.7],
+      "Size": [0.006, 0.012],
+      "Gravity": 9.81,
+      "Look": "Card",
+      "Color": "#8a7658",
+      "Color2": "#b8a37e",
+      "FadeOut": 0.1
+    }
+  ],
+  "Preview": {"Direction": [0, 0, 1]}
+}

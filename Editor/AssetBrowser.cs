@@ -11,7 +11,7 @@ using Microsoft.Xna.Framework;
 
 namespace CodexEngine.Editor;
 
-enum AssetKind { Mesh, Texture, Material, Prefab, Particles, Sound, Motion, Other, Source }
+enum AssetKind { Mesh, Texture, Material, Graph, Prefab, Particles, Sound, Motion, Other, Source }
 
 /// <summary>
 /// The project's files in place of its prefabs: the folders on the left, what is in them in the middle, the chosen one on the right
@@ -31,7 +31,7 @@ public sealed class AssetBrowser : IDisposable
     readonly EditorProject project;
     readonly EditorUi ui;
     readonly Action<string, bool> say;
-    readonly Action<string> openPrefab, openParticles, openAnimation, openMaterial;
+    readonly Action<string> openPrefab, openParticles, openAnimation, openMaterial, openGraph;
     readonly Action<string, string> place;
     readonly AssetPictures pictures;
     readonly ImportProject imports;
@@ -72,9 +72,9 @@ public sealed class AssetBrowser : IDisposable
 
     /// <param name="importing">False: nothing is imported (a picture is being taken).</param>
     /// <param name="place">Puts a prefab (the first) or a mesh (the second) into what is being edited.</param>
-    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string> openAnimation, Action<string> openMaterial, Action<string, string> place)
+    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string> openAnimation, Action<string> openMaterial, Action<string> openGraph, Action<string, string> place)
     {
-        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.openAnimation = openAnimation; this.openMaterial = openMaterial; this.place = place;
+        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.openAnimation = openAnimation; this.openMaterial = openMaterial; this.openGraph = openGraph; this.place = place;
         try
         {
             imports = ImportProject.Load(project.Root);
@@ -171,6 +171,7 @@ public sealed class AssetBrowser : IDisposable
         if (path.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Prefab;
         if (path.EndsWith(ParticleJson.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Particles;
         if (path.EndsWith(MaterialFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Material;
+        if (path.EndsWith(Runtime.ShaderGraphs.ShaderGraphFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Graph;
         if (path.EndsWith(Runtime.Animation.AnimatorFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Motion;
         return Path.GetExtension(path).ToLowerInvariant() switch
         {
@@ -231,6 +232,12 @@ public sealed class AssetBrowser : IDisposable
                 if (material.Parent.Length > 0) lines.Add("made from " + material.Parent);
                 lines.AddRange(material.Maps.Select(m => "  " + m.Texture));
             }
+            if (asset.Kind == AssetKind.Graph)
+            {
+                var graph = Runtime.ShaderGraphs.ShaderGraphFile.Load(asset.Full);
+                lines.Add($"{(graph.Kind == Runtime.ShaderGraphs.ShaderGraphKind.Subgraph ? "a subgraph" : "a material's graph")}, {graph.Nodes.Count} nodes");
+                lines.AddRange(graph.Parameters.Select(p => $"  {p.Name}, {p.Type}"));
+            }
             switch (info.Extension.ToLowerInvariant())
             {
                 case ".brm":
@@ -271,12 +278,12 @@ public sealed class AssetBrowser : IDisposable
     }
 
     static readonly (string Label, AssetKind? Kind)[] Kinds =
-        [("ALL", null), ("MESHES", AssetKind.Mesh), ("TEXTURES", AssetKind.Texture), ("MATERIALS", AssetKind.Material), ("PREFABS", AssetKind.Prefab), ("PARTICLES", AssetKind.Particles),
+        [("ALL", null), ("MESHES", AssetKind.Mesh), ("TEXTURES", AssetKind.Texture), ("MATERIALS", AssetKind.Material), ("GRAPHS", AssetKind.Graph), ("PREFABS", AssetKind.Prefab), ("PARTICLES", AssetKind.Particles),
         ("SOUNDS", AssetKind.Sound), ("MOTIONS", AssetKind.Motion), ("OTHERS", AssetKind.Other), ("SOURCES", AssetKind.Source)];
 
     public void Draw(Rectangle left, Rectangle middle, Rectangle right)
     {
-        int head = ui.Row * 6 + 10;
+        int head = ui.Row * 7 + 10;
         ui.BeginPanel("asset search", new Rectangle(left.X, left.Y, left.Width, head));
         if (ui.Text("asset search", ref search, "search")) Filter();
         for (int i = 0; i < Kinds.Length; i++)
@@ -328,7 +335,7 @@ public sealed class AssetBrowser : IDisposable
         }
 
         ui.BeginPanel("asset", right);
-        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab, an effect, a material or an animation, puts a mesh into the open prefab or scene.");
+        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab, an effect, a material, a graph or an animation, puts a mesh into the open prefab or scene.");
         else Details();
         ui.EndPanel();
 
@@ -360,6 +367,7 @@ public sealed class AssetBrowser : IDisposable
         else if (asset.Kind == AssetKind.Particles && ParticleKey(asset) is { } effect) openParticles(effect);
         else if (asset.Kind == AssetKind.Motion) openAnimation(asset.Path);
         else if (asset.Kind == AssetKind.Material) openMaterial(asset.Path);
+        else if (asset.Kind == AssetKind.Graph) openGraph(asset.Path);
         else if (asset.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase)) place(null, asset.Path);
     }
 
@@ -370,7 +378,7 @@ public sealed class AssetBrowser : IDisposable
         foreach (string line in facts) ui.Label(line);
         bool prefab = chosen.Kind == AssetKind.Prefab && PrefabKey(chosen) != null, mesh = chosen.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && chosen.Kind == AssetKind.Mesh;
         ui.Columns(2);
-        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind is AssetKind.Motion or AssetKind.Material || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
+        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind is AssetKind.Motion or AssetKind.Material or AssetKind.Graph || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
         if (ui.Button("PLACE", help: "Puts it into the prefab or scene edited last", enabled: prefab || mesh)) place(prefab ? PrefabKey(chosen) : null, prefab ? null : chosen.Path);
 
         if (source == null) { if (service != null && chosen.Kind != AssetKind.Source) ui.Label("no import made it"); return; }

@@ -1,0 +1,16 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "log"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/log.brm"},
+        "PhysicsBody": {"Shape": "Box", "Layer": 1, "HalfExtents": [1.1, 0.2, 0.2], "Mass": 90},
+        "Floating": {"Span": 1.2},
+        "Splashes": {}
+      }
+    }
+  ]
+}

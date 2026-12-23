@@ -16,4 +16,25 @@
     <Content Include="../ThirdParty/Gum/Notices/*.txt"
              Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Screens made in the Gum tool, drawn on CodexEngine. Holds the engine's own build of Gum's runtime.</Description>
+  </PropertyGroup>
+  <!-- As a package (Tools/Pack.ps1 sets CodexPacking): the engine's own build of Gum has no package to depend on, so its two assemblies lie inside this
+       one, and what they need is named here. -->
+  <ItemGroup Condition="'$(CodexPacking)' == 'true'">
+    <ProjectReference Update="../ThirdParty/Gum/src/MonoGameGum/FnaGum/FnaGum.csproj" PrivateAssets="all" />
+    <PackageReference Include="BrotliSharpLib" Version="0.3.3" />
+    <PackageReference Include="SharpCompress" Version="0.48.0" />
+    <PackageReference Include="CsvHelper" Version="33.1.0" />
+    <PackageReference Include="FlatRedBall.InterpolationCore" Version="2025.4.22.1" />
+    <PackageReference Include="TextCopy" Version="6.2.1" />
+  </ItemGroup>
+  <PropertyGroup>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);CodexPackGum</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+  <Target Name="CodexPackGum" DependsOnTargets="ResolveReferences">
+    <ItemGroup><BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'FnaGum' Or '%(Filename)' == 'GumCommon'" /></ItemGroup>
+  </Target>
+  <Import Project="../Tools/Packaging/PackContent.targets" />
 </Project>

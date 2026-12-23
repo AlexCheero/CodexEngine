@@ -17,7 +17,8 @@
   </ItemGroup>
   <Target Name="CodexFindShaderCompiler" AfterTargets="ResolveProjectReferences" Condition="'@(ShaderSource)'!=''">
     <PropertyGroup>
-      <ShaderCompilerDll>@(_CodexShaderCompilerOutput->'%(FullPath)')</ShaderCompilerDll>
+      <!-- (the package CodexEngine.ShaderCompiler says where it is itself) -->
+      <ShaderCompilerDll Condition="'$(CodexShaderCompilerPackage)' == ''">@(_CodexShaderCompilerOutput->'%(FullPath)')</ShaderCompilerDll>
       <!-- Built for a project this one references: it is in one of these. -->
       <ShaderCompilerDll Condition="'$(ShaderCompilerDll)'=='' and Exists('$(MSBuildThisFileDirectory)bin/$(Configuration)/net10.0/CodexEngine.ShaderCompiler.dll')">$(MSBuildThisFileDirectory)bin/$(Configuration)/net10.0/CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
       <ShaderCompilerDll Condition="'$(ShaderCompilerDll)'=='' and Exists('$(OutDir)CodexEngine.ShaderCompiler.dll')">$(OutDir)CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>

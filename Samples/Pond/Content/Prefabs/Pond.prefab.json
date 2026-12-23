@@ -1,0 +1,24 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "pond"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "WaterSurface": {"Size": [15, 15], "SwellHeight": 0.05, "SwellLength": 3, "Spread": 1.2, "Choppiness": 0.3, "Wind": 3},
+        "WaterLook": {"Absorption": [0.9, 0.35, 0.3], "Body": [0.02, 0.05, 0.04], "Glow": [0.01, 0.05, 0.03], "Murk": 0.5, "ShoreFoam": 0.15, "CrestFoam": 0},
+        "SoundSource": {"Clip": "water.wav", "Bus": "World", "Loop": true, "Volume": 0.35, "Near": 5, "Far": 22}
+      }
+    },
+    {
+      "Id": 2,
+      "Parent": "1",
+      "Components": {
+        "Name": {"Value": "volume"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, -1.25, 0], "Scale": 1},
+        "WaterVolume": {"HalfExtents": [7.5, 1.25, 7.5], "Surface": "Pond"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+<Project>
+  <!-- What the package CodexEngine.ShaderCompiler brings: a project with @(ShaderSource) and $(ShaderOutputDir) gets its .cfx files made (CompileShaders.targets). -->
+  <PropertyGroup>
+    <CodexShaderCompilerPackage>true</CodexShaderCompilerPackage>
+    <ShaderCompilerDll>$(MSBuildThisFileDirectory)../tools/net10.0/any/CodexEngine.ShaderCompiler.dll</ShaderCompilerDll>
+    <ShaderSearchPaths Condition="'$(ShaderSearchPaths)' == ''">$(MSBuildThisFileDirectory)../shaders</ShaderSearchPaths>
+    <ShaderOutputDir Condition="'$(ShaderOutputDir)' == ''">$(MSBuildProjectDirectory)/obj/cfx/$(Configuration)</ShaderOutputDir>
+  </PropertyGroup>
+  <Import Project="CompileShaders.targets" />
+</Project>

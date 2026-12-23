@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The stock scene bake without the editor: codex-bake [scene] (README.md, "Scenes"). It is the code behind the editor's BAKE,
+       for builds and for machines the editor does not run on. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>codex-bake</AssemblyName>
+    <RootNamespace>CodexEngine.Editor</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Editor/EditorProject.cs;../../Editor/BakeTools.cs" LinkBase="Editor" />
+    <ProjectReference Include="../../Runtime/CodexEngine.Runtime.csproj" />
+  </ItemGroup>
+</Project>

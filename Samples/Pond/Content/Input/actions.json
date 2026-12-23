@@ -1,0 +1,36 @@
+{
+  "maps": {
+    "Play": {
+      "actions": {
+        "Move": {
+          "kind": "Stick",
+          "bindings": [{"up": "W", "down": "S", "left": "A", "right": "D"}, {"control": "PadLeftStick", "deadZone": 0.2, "maxZone": 0.95}]
+        },
+        "Look": {
+          "kind": "Stick",
+          "bindings": [{"control": "MouseMove", "scale": 0.1}, {"control": "PadRightStick", "scale": 160, "deadZone": 0.15, "rate": true}]
+        },
+        "Jump": ["Space", "PadA"],
+        "Use": ["E", "PadX"],
+        "Throw": ["MouseLeft", "PadRightTrigger"],
+        "Save": ["F5"],
+        "Load": ["F9"],
+        "Keys": ["Tab", "PadStart"]
+      }
+    },
+    "Keys": {
+      "on": false,
+      "covers": true,
+      "order": 10,
+      "actions": {
+        "Up": ["Up", "PadUp"],
+        "Down": ["Down", "PadDown"],
+        "Change": ["Enter", "PadA"],
+        "Reset": ["Delete", "PadY"],
+        "Quieter": ["Left", "PadLeft"],
+        "Louder": ["Right", "PadRight"],
+        "Back": ["Tab", "Escape", "PadB", "PadStart"]
+      }
+    }
+  }
+}

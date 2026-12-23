@@ -10,7 +10,29 @@
     <NoWarn>$(NoWarn);BRUTALCORE0011</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Ahwoo.Brutal.Slang" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.Brutal.Slang" Version="2026.10.3" GeneratePathProperty="true" />
     <PackageReference Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
   </ItemGroup>
+  <!-- As a package: the compiler with its native libraries, the include files of the engine's effects, and the targets that compile a game's own
+       @(ShaderSource). Used only while building. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Compiles Slang effects to CodexEngine's .cfx while a project builds, with the include files of the engine's own effects.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <NoWarn>$(NoWarn);NU5128;NU5100</NoWarn>
+  </PropertyGroup>
+  <Target Name="CodexPackCompiler" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish" Properties="NoBuild=true;Configuration=$(Configuration);PublishDir=$(MSBuildProjectDirectory)/obj/pack-tool/" />
+    <ItemGroup>
+      <!-- (the libraries are large, and the engine is built on Windows and Linux) -->
+      <_CodexTool Include="$(MSBuildProjectDirectory)/obj/pack-tool/**/*" Exclude="$(MSBuildProjectDirectory)/obj/pack-tool/**/*.pdb;$(MSBuildProjectDirectory)/obj/pack-tool/**/*.xml;$(MSBuildProjectDirectory)/obj/pack-tool/runtimes/osx*/**/*" />
+      <None Include="@(_CodexTool)" Pack="true" PackagePath="tools/net10.0/any/" />
+      <None Include="$(PkgAhwoo_Brutal_Slang)/LICENSE.txt;$(PkgAhwoo_Brutal_Slang)/NOTICE.txt;$(PkgAhwoo_Brutal_Slang)/LICENSES/**/*" Pack="true" PackagePath="notices/" />
+      <None Include="../../Framework/Shaders/*.inc.slang;../../Rendering/Shaders/*.inc.slang" Pack="true" PackagePath="shaders/" />
+      <None Include="CompileShaders.targets" Pack="true" PackagePath="build/CompileShaders.targets" />
+      <None Include="Package.targets" Pack="true" PackagePath="build/CodexEngine.ShaderCompiler.targets" />
+    </ItemGroup>
+  </Target>
 </Project>

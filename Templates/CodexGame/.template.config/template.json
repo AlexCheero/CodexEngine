@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/template",
+  "author": "CodexEngine",
+  "classifications": ["Game", "CodexEngine"],
+  "identity": "CodexEngine.Templates.Game",
+  "groupIdentity": "CodexEngine.Templates.Game",
+  "name": "CodexEngine game",
+  "shortName": "codex-game",
+  "description": "A 3D game on CodexEngine: a simulation, a client with a window, a scene and a console. The name: letters and digits, a letter first.",
+  "tags": { "language": "C#", "type": "solution" },
+  "sourceName": "CodexGame",
+  "preferNameDirectory": true,
+  "symbols": {
+    "engine": {
+      "type": "parameter", "datatype": "text", "defaultValue": "Engine/", "replaces": "@ENGINE@",
+      "description": "The engine's folder, from the game's, with / at its end"
+    }
+  }
+}

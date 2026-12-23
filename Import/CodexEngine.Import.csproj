@@ -13,4 +13,8 @@
     <InternalsVisibleTo Include="CodexEngine.Tests" />
     <EmbeddedResource Include="blender_to_glb.py" LogicalName="blender_to_glb.py" />
   </ItemGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Asset import of CodexEngine: glTF, OBJ, images and sound into its content files. For tools.</Description>
+  </PropertyGroup>
 </Project>

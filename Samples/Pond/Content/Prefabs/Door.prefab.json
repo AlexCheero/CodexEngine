@@ -1,0 +1,23 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "door"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/door.brm"},
+        "PhysicsBody": {"Layer": 1, "HalfExtents": [0.53, 1.04, 0.03], "Mass": 25},
+        "HingeJoint": {
+          "Ends": {"ToWorld": true, "Anchor": [-0.53, 0, 0]},
+          "Axis": [0, 1, 0],
+          "Min": -100,
+          "Max": 100,
+          "Friction": 1,
+          "Motor": {"Drive": "Position", "Target": 0, "MaxForce": 120, "Frequency": 1.2, "Damping": 1}
+        },
+        "Door": {"OpenAngle": 95}
+      }
+    }
+  ]
+}
