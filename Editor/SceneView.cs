@@ -359,6 +359,33 @@ public sealed class SceneView
 
     void SaveKey() { if (input.Shift) SaveAll(); else Save(); }
 
+    /// <summary>What starts the game after PLAY HERE's bake.</summary>
+    public Action<string> Starter { set => baking.Starter = value; }
+    /// <summary>The open scene and the place the view stands at, for a game that is started there; null without a scene.</summary>
+    public (string Scene, string At)? Here => document == null ? null : (document.Key, Place());
+
+    /// <summary>
+    /// A value from the running game onto the entity it was spawned from, as a step to undo: the scene by its number
+    /// (<see cref="FromScene.NumberOf"/>), the entity by its stable id. Null when that is not an open scene or not loaded.
+    /// </summary>
+    public string Keep(int scene, int stable, Action<SceneDocument, int> set)
+    {
+        foreach (var d in open.Values)
+        {
+            // (0: a world of one scene, which it does not name)
+            if (scene != 0 ? FromScene.NumberOf(d.Key) != scene : d != document) continue;
+            if (d.FindStable(stable) is not (> 0 and var id)) continue;
+            d.Settle();
+            set(d, id);
+            d.Settle();
+            return $"{d.Key}: {d.Title(id)}";
+        }
+        return null;
+    }
+
+    /// <summary>The open scene, or null.</summary>
+    public EntityDocument Edited => document;
+
     /// <summary>The place the view stands at, as --at takes it.</summary>
     string Place()
     {

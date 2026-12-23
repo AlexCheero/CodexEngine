@@ -11,7 +11,7 @@ public sealed record EditorOptions(int Width, int Height, string Open, string Se
     float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null, bool Assets = false, string Profile = null);
 
 /// <summary>What the window shows.</summary>
-enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Assets }
+enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Assets, Live, Profiler }
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
@@ -40,6 +40,8 @@ public sealed class EditorApp : Game
     /// <summary>There from the start: it imports while anything else is shown.</summary>
     AssetBrowser assets;
     AssetPictures assetPictures;
+    /// <summary>The game started from here, and the views into it.</summary>
+    PlayTools play;
     /// <summary>The scenes were edited last, not the prefabs: where an asset is placed.</summary>
     bool scenesLast;
     /// <summary>Where the camera was left in each of those that have one.</summary>
@@ -86,6 +88,7 @@ public sealed class EditorApp : Game
         assets = new AssetBrowser(project, ui, assetPictures, importing: options.Capture == null, (line, bad) => Say(line, bad), key => { Switch(EditorMode.Prefabs); Open(key); },
             key => { Switch(EditorMode.Particles); particles.Open(key); }, PlaceAsset);
         assets.Changed += Reimported;
+        play = new PlayTools(GraphicsDevice, project, ui, inspector, (line, bad) => Say(line, bad), Keep) { Here = () => scenes?.Here };
         TakeUpUnsaved();
         if (options.Open != null)
         {
@@ -105,6 +108,7 @@ public sealed class EditorApp : Game
     void Reimported(IReadOnlyList<string> changed)
     {
         meshes.Forget(changed);
+        play?.Wrote(changed);
         picture?.Forget();
         var keys = changed.Where(p => p.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase))
             .Select(p => Path.GetRelativePath(project.Prefabs.Folder, Path.Combine(project.Content, p)).Replace('\\', '/')).Where(p => !p.StartsWith("../")).Select(p => p[..^PrefabFile.Extension.Length]).ToArray();
@@ -146,7 +150,7 @@ public sealed class EditorApp : Game
         {
             case EditorMode.Scenes:
                 scenes ??= new SceneView(project, ui, view, input, meshes, inspector, Picture, (line, bad) => Say(line, bad),
-                    key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place);
+                    key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place) { Starter = play.Start };
                 break;
             case EditorMode.Pipelines:
                 pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline, options.Select, options.Profile);
@@ -222,6 +226,7 @@ public sealed class EditorApp : Game
         if (next is { } to) { next = null; Switch(to); }
         assetPictures.Update();
         assets.Update();
+        play.Update(mode == EditorMode.Profiler);
         var screen = GraphicsDevice.Viewport.Bounds;
         int left = Math.Min(screen.Width / 4, ui.Letter * 38), right = Math.Min(screen.Width / 3, ui.Letter * 44), bar = ui.Row + 12;
         var area = new Rectangle(left, bar, Math.Max(16, screen.Width - left - right), Math.Max(16, screen.Height - bar * 2));
@@ -235,8 +240,10 @@ public sealed class EditorApp : Game
             if (input.Pressed(Keys.N)) Switch(EditorMode.Scenes);
             if (input.Pressed(Keys.B)) Switch(EditorMode.Assets);
         }
+        LiveKeys();
         switch (mode)
         {
+            case EditorMode.Live: case EditorMode.Profiler: DrawLive(screen, area, bar); break;
             case EditorMode.Pipelines: DrawPipelines(screen, area, bar); break;
             case EditorMode.Particles: DrawParticles(screen, area, bar, dt); break;
             case EditorMode.Scenes: DrawScenes(screen, area, bar, dt); break;
@@ -250,6 +257,7 @@ public sealed class EditorApp : Game
         var shown = mode switch
         {
             EditorMode.Pipelines => pipelines.Title, EditorMode.Particles => particles.Title, EditorMode.Scenes => scenes.Title, EditorMode.Assets => assets.Title,
+            EditorMode.Live => play.Live.Title, EditorMode.Profiler => play.Profiler.Title,
             _ => (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""),
         };
         var title = $"{project.Name}: {shown} - Codex Editor";
@@ -279,6 +287,61 @@ public sealed class EditorApp : Game
         pipelines.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X + 2, bar, area.Width - 4, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height), input.Ctrl, input.Shift);
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
     }
+
+    void LiveKeys()
+    {
+        if (mode == EditorMode.Live) play.Live.Keyed(input.Pressed);
+        if (ui.Holding || entities.Busy || scenes?.Busy == true) return;
+        if (play.Shortcuts(input) is not '\0' and var to) Switch(to == 'l' ? EditorMode.Live : EditorMode.Profiler);
+    }
+
+    void DrawLive(Rectangle screen, Rectangle area, int bar)
+    {
+        GraphicsDevice.Clear(EditorUi.Edge);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        Rectangle left = new(0, bar, area.X, area.Height), middle = new(area.X + 2, bar, area.Width - 4, area.Height), right = new(area.Right, bar, screen.Width - area.Right, area.Height);
+        if (mode == EditorMode.Live) play.Live.Draw(left, middle, right); else play.Profiler.Draw(left, middle, right);
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    /// <summary>
+    /// A component's value in the running game kept: in the open scene its entity came from ('s'), in its prefab ('p'), which is opened, or
+    /// on what is selected in the scene or prefab edited last ('c'). One step of undo there; written with SAVE.
+    /// </summary>
+    void Keep(System.Text.Json.Nodes.JsonObject from, ComponentType type, object value, char where) => Try(() =>
+    {
+        bool top = from["parent"] == null;
+        // (the game may have put the top of a scene's tree under nothing: its place there is the world's)
+        void Set(EntityDocument d, int id)
+        {
+            if (top && type.Type == typeof(LocalTransform) && d is SceneDocument) { var at = (LocalTransform)value; d.Place(id, new WorldTransform { Position = at.Position, Rotation = at.Rotation, Scale = at.Scale }); }
+            else d.Set(id, type, value);
+        }
+        if (where == 's')
+        {
+            var kept = scenes?.Keep(from["scene"].GetValue<int>(), from["stable"].GetValue<int>(), Set);
+            Say(kept != null ? $"{type.Name} kept in {kept}: SAVE there writes it" : "the scene it came from is not open here, or that part of it is not loaded", bad: kept == null);
+            return;
+        }
+        EntityDocument document;
+        int id;
+        if (where == 'p')
+        {
+            string key = from["prefab"].GetValue<string>();
+            if (!open.TryGetValue(key, out var its)) open[key] = its = new PrefabDocument(project, key);
+            (document, id) = (its, its.Find(from["path"].GetValue<string>()));
+            if (id == 0) { Say($"{key} has no such entity any more", bad: true); return; }
+        }
+        else
+        {
+            document = scenesLast ? scenes?.Edited : this.document;
+            if (document == null || (id = document.Find(document.Selected)) == 0) { Say("select an entity in a scene or prefab first", bad: true); return; }
+        }
+        document.Settle();
+        Set(document, id);
+        document.Settle();
+        Say($"{type.Name} kept in {document.Key}, {document.Title(id)}: SAVE there writes it");
+    });
 
     void DrawAssets(Rectangle screen, Rectangle area, int bar)
     {
@@ -392,6 +455,7 @@ public sealed class EditorApp : Game
         Say(say, bad: !done);
         if (!done) return;
         Drop(document.Key);
+        play.Wrote([Path.GetRelativePath(project.Content, project.Prefabs.PathOf(document.Key))]);
         if (!prefabs.Contains(document.Key)) prefabs = project.Prefabs.Keys();
         // Those open that have it inside show it as it is now.
         foreach (var d in open.Values) if (d != document && d.Nests) Try(d.Refresh);
@@ -567,6 +631,8 @@ public sealed class EditorApp : Game
             case EditorMode.Particles: particles.TopBar(rest); break;
             case EditorMode.Pipelines: pipelines.TopBar(rest); break;
             case EditorMode.Assets: assets.TopBar(rest); break;
+            case EditorMode.Live: play.Live.TopBar(rest, project.Play != null, play.Watch, play.Reload); break;
+            case EditorMode.Profiler: play.Profiler.TopBar(rest); break;
             default: PrefabBar(rest); break;
         }
         // (last: what is drawn after it belongs to what was shown)
@@ -632,9 +698,14 @@ public sealed class EditorApp : Game
 
     void StatusBar(Rectangle at)
     {
+        int wide = Math.Min(at.Width / 2, play.Width);
+        if (play.Buttons(new Rectangle(at.Right - wide, at.Y, wide, at.Height), mode == EditorMode.Live, mode == EditorMode.Profiler) is not '\0' and var to) next = to == 'l' ? EditorMode.Live : EditorMode.Profiler;
+        at.Width -= wide;
         ui.BeginPanel("status", at, EditorUi.Edge);
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
+        else if (mode == EditorMode.Live) ui.Label("F7: back to the prefabs   F5: play   F6: pause   F10: step   Ctrl+F5: build and reload   s p c on a component: keep its values in the scene, the prefab, the selected entity");
+        else if (mode == EditorMode.Profiler) ui.Label("F8: back to the prefabs   click in the graph: that report   amber bar: on the critical path   HOLD: stop measuring   SAVE: a file to open again");
         else if (mode == EditorMode.Pipelines) ui.Label("P: back to the prefabs   click a component: marks its systems   bar: one parallel group   Ctrl, Shift+click: several   drag, Alt+up, down: move   Del: delete");
         else if (mode == EditorMode.Assets) ui.Label("B: back to the prefabs   click: what it is and how it is imported   twice: open a prefab or an effect, place a mesh   right click on a setting: as the folder has it");
         else if (mode == EditorMode.Scenes && scenes.OnTerrain) ui.Label("T: back to the entities   left drag: the brush   [ ]: its size   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   7: plan   Ctrl+Z: undo a stroke");
@@ -681,7 +752,7 @@ public sealed class EditorApp : Game
 
     protected override void UnloadContent()
     {
-        assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
+        play?.Dispose(); assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
         base.UnloadContent();
     }
 }

@@ -74,6 +74,9 @@ public sealed class Inspector
         foreach (int id in document.Picked()) document.Set(id, copied.Type, ComponentJson.Read(copied.Value, copied.Type.Default()));
     }
 
+    /// <summary>A component's fields of no document's: one of the running game (<see cref="LiveView"/>). True when one was changed; the value is changed in place.</summary>
+    public bool Edit(string id, ref object value) => Fields(id, "", ref value);
+
     static string NestedIn(EntityDocument document, int id)
     {
         while (document.NodeOf(id).Inside) id = document.World.ParentOf(id);
