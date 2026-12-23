@@ -11,7 +11,7 @@
     <Content Include="../ThirdParty/Brutal/NOTICE.txt" Link="NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../ThirdParty/Brutal/LICENSE.txt;../ThirdParty/Brutal/brutal.png"
              Link="Content/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../ThirdParty/Brutal/BRUTAL-JOLT-THIRD-PARTY-NOTICES.txt;../ThirdParty/Unicode/UNICODE-LICENSE.txt"
+    <Content Include="../ThirdParty/Brutal/BRUTAL-JOLT-THIRD-PARTY-NOTICES.txt;../ThirdParty/Unicode/UNICODE-LICENSE.txt;../ThirdParty/PlMpeg/PL_MPEG-LICENSE.txt"
              Link="Content/Licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
