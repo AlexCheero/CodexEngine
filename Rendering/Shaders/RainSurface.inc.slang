@@ -86,4 +86,35 @@ float3 RainDrops(float2 place, float steep, float seconds, float rain, float wet
     }
     return float3(sum.xy, saturate(sum.z));
 }
+// The same on something that drives: the wind of it pushes the running drops over the surface, up a windscreen and back along a window.
+// `along`: the way it pushes them there, a unit vector in `place`'s axes, the same as long as the thing is; `share`: 0 standing, 1 when it is all the drops
+// feel (about 15 m/s); `run`: metres they have been pushed, which the game adds up from the speed: a run worked out from
+// speed times seconds would jump whenever the speed changes.
+float3 RainDropsBlown(float2 place, float steep, float seconds, float rain, float wet, float pixel, float2 along, float share, float run)
+{
+    float3 sum = RainDrops(place, steep, seconds, rain * (1 - share), wet * (1 - .6 * share), pixel);
+    [branch] if (share * rain > .02)
+    {
+        // (.115: the mean of the speeds RainRun gives its drops)
+        float2 turned = float2(dot(place, float2(-along.y, along.x)), -dot(place, along));
+        float3 back = RainRun(turned, .03, run / .115, rain * share, pixel, 6);
+        back.xy = float2(-along.y, along.x) * back.x - along * back.y;
+        sum = lerp(sum, back, saturate(back.z * 2));
+    }
+    return float3(sum.xy, saturate(sum.z));
+}
+// Seconds since a wiper last passed over `place`, a large number where it does not reach. It swings about `pivot` between two
+// angles (radians, from +x toward +y), there and back once in `period` seconds, `inner` to `outer` metres long; `clock`: seconds it has been going.
+float WiperSince(float2 place, float2 pivot, float2 angles, float inner, float outer, float period, float clock)
+{
+    float2 d = place - pivot;
+    float r = length(d), middle = (angles.x + angles.y) * .5, swing = max(abs(angles.y - angles.x) * .5, 1e-3);
+    float off = atan2(d.y, d.x) - middle;
+    off -= 6.2831853 * round(off / 6.2831853);
+    if (r < inner || r > outer || abs(off) > swing) return 1e3;
+    float passes = acos(clamp(-off / swing, -1, 1)) / 6.2831853, turn = clock / period;
+    return min(frac(turn - passes), frac(turn + passes)) * period;
+}
+// What RainDrops gave, with the drops that a wiper has taken coming again.
+float3 RainWiped(float3 drops, float since, float rain) { return drops * saturate(since * (.25 + 1.5 * rain) - .08); }
 #endif
