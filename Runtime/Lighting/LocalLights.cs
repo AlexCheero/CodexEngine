@@ -95,7 +95,7 @@ public sealed class LightFlashSystem : EcsSystem
 
     public LightFlashSystem(EcsWorld world)
     {
-        clock = world.Service<LightClock>();
+        clock = ReadService<LightClock>(world);
         flashes = world.Filter().With<LightFlash>().Build().Rows<LightFlash>();
         Declare().Write<LightFlash>().Write<LocalLight>();
     }

@@ -1,5 +1,31 @@
 # Handoff 2: parallel systems, the access trap, and the stress test on Codex_RTS
 
+## Status
+
+P0 to P6 are written and build in Release and `Checked`. **Nothing of them has been run**: no test, no benchmark, no
+editor capture. How they work now is in `Docs/EcsFirstPlaybook.md` 8.1 and 8.2.
+
+| Package | State | Open |
+| --- | --- | --- |
+| P0 benchmarks | written (`Tests/CodexEngine.Tests/PipelineBench.cs`, run with the filter `Bench`) | the baseline: run it on commit `496ba90` and on the head, same machine |
+| P1 access by construction | done (`ComponentAccess`, `ComponentsReader<T>`, the helpers of `EcsSystem`) | `AccessTests`; numbers unchanged |
+| P2 checked build | done (`AccessCheck.cs`, `Directory.Build.props`) | `AccessTrapTests` in `Checked`; what the checks cost |
+| P3 stages | done (`EcsPipeline.Stages.cs`, `Jobs/StageEntry.cs`, `EcsJobSystem`, `SyncPointSystem`) | `StageTests` in both; `BenchStages`; numbers unchanged |
+| P4 describe, shuffle, fuzz | done (`EcsPipeline.Describe.cs`, `.Shuffle.cs`, `Pipeline/PipelineStages.cs`) | the tests of both in `StageTests` |
+| P5 editor | done (`PipelineRows`, `PipelineView`, `PipelineProfile`) | `PipelineEditorTests`; the captures |
+| P6 engine systems | the physics and light systems declare through the helpers | a batched `MeshGatherSystem`: it needs its measurement first (20,000 objects, 0 and 4 threads); `SceneryGatherSystem` likewise |
+| P7, P8, P9 | not started | they convert and measure a game |
+
+Where it differs from the text below: `Declare().Read<Tag>()` stays allowed (`PhysicsBodies` is one), only the helpers
+refuse a tag; `Sequential` concerns detached groups and job systems, so ordinary batch groups pay nothing for it;
+`BodySampleSystem` declares and is not detached, since a game's batch systems share its group; ticking a tree node by node
+equals the flat list only with a sync point where each node ends, and the test says so; the lines at sync points show in
+the editor only for categories that have a detached or job system.
+
+Of section 5: 1, 2, 4, 5, 6 and 8 were settled by reading, and 3 did not hold (a failure could be lost when its job had
+finished, was replaced, or was not the first), which P1 mended in `JobDependencies`. 7 is open with the benchmark; 9
+belongs to P7.
+
 A work order for an implementing agent. Read section 0 and section 2 (the model) whole before any code: most of the
 ways to get this wrong are ruled out there, not in the packages.
 
