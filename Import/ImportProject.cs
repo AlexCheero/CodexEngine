@@ -21,6 +21,8 @@ public sealed class ImportProject
         /// <summary>Built assemblies with importers of the game's own, besides those in <see cref="Assemblies"/>.</summary>
         public string[] Importers { get; set; } = [];
         public string[] Assemblies { get; set; } = [];
+        /// <summary>Assemblies that extend the editor: importers in them are found too.</summary>
+        public string[] EditorAssemblies { get; set; } = [];
         /// <summary>The record of what was imported from what. Name a file that is committed when the imported content is too.</summary>
         public string ImportManifest { get; set; } = ".codex/import/manifest.json";
         /// <summary>Blender's program, for FBX and .blend; the variable CODEX_BLENDER comes before it, PATH after it.</summary>
@@ -56,7 +58,7 @@ public sealed class ImportProject
             Root = root, Name = file.Name ?? Path.GetFileName(root), Content = Path.GetFullPath(Path.Combine(root, file.Content)), Prefabs = Path.GetFullPath(Path.Combine(root, file.Prefabs)),
             Sources = file.Sources.Select(s => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, s)))).ToArray(),
             TextureFolder = file.ImportTextures.Replace('\\', '/').Trim('/'), Manifest = Path.GetFullPath(Path.Combine(root, file.ImportManifest)),
-            Blender = file.Blender, AssemblyFiles = file.Importers.Concat(file.Assemblies).Select(a => Path.GetFullPath(Path.Combine(root, a))).ToArray(),
+            Blender = file.Blender, AssemblyFiles = file.Importers.Concat(file.Assemblies).Concat(file.EditorAssemblies).Distinct().Select(a => Path.GetFullPath(Path.Combine(root, a))).ToArray(),
         };
     }
 
