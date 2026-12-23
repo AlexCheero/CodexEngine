@@ -6,20 +6,21 @@ namespace CodexEngine.Runtime.Content;
 using Vector3 = System.Numerics.Vector3;
 
 /// <summary>
-/// What an imported model consists of (<c>name.model.json</c>), which the mesh formats do not say: which material each surface has,
+/// What an imported model consists of (<c>name.modelinfo.json</c>), which the mesh formats do not say: which material each surface has,
 /// which clips came with it. Files are named from the content folder.
 /// </summary>
 public sealed class ModelFile
 {
-    public const string Extension = ".model.json";
+    public const string Extension = ".modelinfo.json";
     public const int CurrentVersion = 1;
 
     public int Version { get; set; } = CurrentVersion;
     /// <summary>The meshes: one, or one for each node when the import was told to split it.</summary>
     public ModelMesh[] Meshes { get; set; } = [];
-    /// <summary>The skeleton's file, or null for a model that does not move.</summary>
-    public string Skeleton { get; set; }
-    public ModelClip[] Clips { get; set; } = [];
+    /// <summary>The skeleton with the clips that came with it (.cxanim), or null for a model that does not move.</summary>
+    public string Animation { get; set; }
+    /// <summary>The names of those clips.</summary>
+    public string[] Clips { get; set; } = [];
 
     public static ModelFile Load(string path)
     {
@@ -39,11 +40,4 @@ public sealed class ModelMesh
     public string[] Materials { get; set; } = [];
     public Vector3 Min { get; set; }
     public Vector3 Max { get; set; }
-}
-
-public sealed class ModelClip
-{
-    public string Name { get; set; } = "";
-    public string Clip { get; set; } = "";
-    public float Duration { get; set; }
 }
