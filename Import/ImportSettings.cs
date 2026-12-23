@@ -142,14 +142,17 @@ public sealed class ImportSettingsReader
     public static bool IsSettings(string path) => path.EndsWith(FileEnding, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Equals(FolderFile, StringComparison.OrdinalIgnoreCase);
 
     /// <param name="root">The source folder the file is under: settings are looked for from there on.</param>
-    public ImportSettings For(string source, string root)
+    public ImportSettings For(string source, string root) => For(source, root, Read(source + FileEnding));
+
+    /// <summary>What it would be imported with were its own file this one (null: none), for an editor of settings.</summary>
+    public ImportSettings For(string source, string root, JsonObject its)
     {
         var all = new JsonObject();
         string name = Path.GetFileName(source), folder = root;
         Folder(folder);
         string inside = Path.GetRelativePath(root, Path.GetDirectoryName(source));
         if (inside != ".") foreach (string part in inside.Split(Path.DirectorySeparatorChar)) Folder(folder = Path.Combine(folder, part));
-        if (Read(source + FileEnding) is { } own) Over(all, own);
+        if (its != null) Over(all, its);
         try
         {
             var settings = new ImportSettings { Json = all, Skip = all["Skip"]?.GetValue<bool>() ?? false, Name = all["Name"]?.GetValue<string>(), Folder = all["Folder"]?.GetValue<string>() };
@@ -161,11 +164,11 @@ public sealed class ImportSettingsReader
 
         void Folder(string at)
         {
-            if (Read(Path.Combine(at, FolderFile)) is not { } its) return;
-            Over(all, its);
+            if (Read(Path.Combine(at, FolderFile)) is not { } folders) return;
+            Over(all, folders);
             // (a name is one file's)
             all.Remove("Name");
-            if (its["Files"] is not JsonObject files) return;
+            if (folders["Files"] is not JsonObject files) return;
             foreach (var (pattern, over) in files)
                 if (over is JsonObject more && FileSystemName.MatchesSimpleExpression(pattern, name)) Over(all, more);
         }

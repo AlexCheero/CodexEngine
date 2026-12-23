@@ -88,12 +88,7 @@ public sealed class MeshCache : IDisposable
         var path = Path.Combine(project.Content, mesh.ToString());
         EditorMesh made = null;
         if (path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
-            try
-            {
-                var folders = new List<string> { Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path), "..", "Textures")) };
-                folders.AddRange(project.Textures);
-                made = new EditorMesh(Geometry.Read(path), name => Texture(name, folders));
-            }
+            try { made = new EditorMesh(Geometry.Read(path), name => Texture(path, name)); }
             catch (Exception e) when (e is IOException or InvalidDataException) { Console.WriteLine($"editor: {path}: {e.Message}"); }
         return meshes[mesh.Id] = made;
     }
@@ -101,36 +96,26 @@ public sealed class MeshCache : IDisposable
     /// <summary>A mesh by its symbol's text, as the picture's library asks for it.</summary>
     public StaticMeshRenderer.Batch BatchOf(StaticMeshRenderer renderer, string mesh) => Get(mesh)?.Batch(renderer);
 
-    Texture2D Texture(string name, List<string> folders)
+    /// <summary>The files of these paths (from the content folder) changed: read again when next shown. What was made from them must be made anew too.</summary>
+    public void Forget(IEnumerable<string> changed)
     {
-        if (string.IsNullOrEmpty(name)) return white;
-        // (a texture's name may carry a mark for the game after a bar)
-        var stem = Path.GetFileNameWithoutExtension(name.Split('|')[0]);
-        foreach (var folder in folders)
-            foreach (var ending in new[] { ".btex", ".png" })
-            {
-                var path = Path.Combine(folder, stem + ending);
-                if (textures.TryGetValue(path, out var known)) return known;
-                if (!File.Exists(path)) continue;
-                try { return textures[path] = ending == ".png" ? Png(path) : Baked(path); }
-                catch (Exception e) when (e is IOException or InvalidDataException) { Console.WriteLine($"editor: {path}: {e.Message}"); }
-            }
-        return white;
+        foreach (string path in changed)
+        {
+            meshes.Remove(Symbol.Of(path).Id);
+            if (textures.Remove(Path.GetFullPath(Path.Combine(project.Content, path)), out var texture)) texture.Dispose();
+        }
+    }
+
+    Texture2D Texture(string mesh, string name)
+    {
+        if (project.TextureFile(mesh, name) is not { } path) return white;
+        path = Path.GetFullPath(path);
+        if (textures.TryGetValue(path, out var known)) return known;
+        try { return textures[path] = path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? Png(path) : PreparedTexture.Read(path).Create(gpu); }
+        catch (Exception e) when (e is IOException or InvalidDataException) { Console.WriteLine($"editor: {path}: {e.Message}"); return white; }
     }
 
     Texture2D Png(string path) { using var file = File.OpenRead(path); return Texture2D.FromStream(gpu, file); }
-
-    /// <summary>A .btex: width, height, block format, then each level's length and bytes.</summary>
-    Texture2D Baked(string path)
-    {
-        using var r = new BinaryReader(File.OpenRead(path));
-        int w = r.ReadInt32(), h = r.ReadInt32();
-        var format = r.ReadInt32() switch { 1 => SurfaceFormat.Dxt1, 3 => SurfaceFormat.Dxt3, 5 => SurfaceFormat.Dxt5, 7 => SurfaceFormat.Bc7EXT, _ => throw new InvalidDataException("not a texture this reads") };
-        int levels = r.ReadInt32();
-        var texture = new Texture2D(gpu, w, h, levels > 1, format);
-        for (int i = 0; i < levels; i++) { var bytes = r.ReadBytes(r.ReadInt32()); texture.SetData(i, null, bytes, 0, bytes.Length); }
-        return texture;
-    }
 
     public void Dispose()
     {

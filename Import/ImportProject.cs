@@ -78,7 +78,8 @@ public sealed class ImportProject
         var loaded = new List<Assembly>();
         foreach (string dll in AssemblyFiles) if (File.Exists(dll)) loaded.Add(Read(dll)); else missing(dll);
         return loaded;
-        static Assembly Read(string dll) => AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(File.ReadAllBytes(dll)));
+        // (one read already, by the editor, say, cannot be read a second time)
+        static Assembly Read(string dll) => AssemblyLoadContext.Default.Assemblies.FirstOrDefault(a => a.GetName().Name == Path.GetFileNameWithoutExtension(dll)) ?? AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(File.ReadAllBytes(dll)));
     }
 
     /// <summary>A file as the manifest and messages name it: from the project's folder, with slashes.</summary>

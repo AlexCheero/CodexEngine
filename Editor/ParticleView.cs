@@ -71,7 +71,7 @@ public sealed class ParticleView : IDisposable
         { say(e.Message, true); return false; }
     }
 
-    void Open(string key) => Try(() =>
+    public void Open(string key) => Try(() =>
     {
         document?.Settle();
         if (!open.TryGetValue(key, out var d)) open[key] = d = new ParticleDocument(project.Particles, key);

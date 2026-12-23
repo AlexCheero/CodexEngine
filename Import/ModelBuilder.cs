@@ -492,7 +492,7 @@ public sealed class ModelBuilder
             float rate = frames > 1 ? (frames - 1) / animation.Duration : settings.ClipRate;
             var builder = new AnimationClipBuilder(name, bones.Length, frames, rate)
             {
-                Loop = settings.Loops.Any(p => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, name)),
+                Loop = settings.Loops.Any(p => p.Length > 0 && System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, name)),
             };
             foreach (var tracks in animation.Tracks.GroupBy(t => t.Node))
             {

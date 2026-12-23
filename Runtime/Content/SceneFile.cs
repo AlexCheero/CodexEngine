@@ -34,6 +34,17 @@ public sealed record Geometry(float[] Positions, float[] Normals, float[] Tangen
         using var r = new BinaryReader(stream);
         return Read(r);
     }
+    /// <summary>A mesh file's surfaces and how much is in it, without reading the rest.</summary>
+    public static (int Vertices, int Triangles, DrawSurface[] Surfaces) ReadHead(string path)
+    {
+        using var r = new BinaryReader(File.OpenRead(path));
+        if (r.ReadInt32() != Signature) throw new InvalidDataException("not a mesh this reads: " + path);
+        int count = r.ReadInt32(), indices = r.ReadInt32(), surfaces = r.ReadInt32();
+        if (count < 0 || indices < 0 || surfaces < 0 || surfaces > r.BaseStream.Length) throw new InvalidDataException("not a mesh this reads: " + path);
+        var parts = new DrawSurface[surfaces];
+        for (int i = 0; i < parts.Length; i++) parts[i] = new(r.ReadInt32(), r.ReadInt32(), r.ReadString(), r.ReadSingle());
+        return (count, indices / 3, parts);
+    }
     public static Geometry Read(BinaryReader r)
     {
         var stream = r.BaseStream;
