@@ -207,10 +207,10 @@ public sealed class GltfReader
         var to = new ImportedMap { Image = image, UvSet = map.TexCoord };
         if (map.Extensions?.TryGetValue("KHR_texture_transform", out var move) == true)
         {
-            if (move.TryGetProperty("offset", out var offset)) to.Offset = new(offset[0].GetSingle(), offset[1].GetSingle());
-            if (move.TryGetProperty("scale", out var scale)) to.Scale = new(scale[0].GetSingle(), scale[1].GetSingle());
-            if (move.TryGetProperty("rotation", out var turn)) to.Rotation = turn.GetSingle();
-            if (move.TryGetProperty("texCoord", out var set)) to.UvSet = set.GetInt32();
+            if (move.TryGetProperty("offset"u8, out var offset)) to.Offset = new(offset[0].GetSingle(), offset[1].GetSingle());
+            if (move.TryGetProperty("scale"u8, out var scale)) to.Scale = new(scale[0].GetSingle(), scale[1].GetSingle());
+            if (move.TryGetProperty("rotation"u8, out var turn)) to.Rotation = turn.GetSingle();
+            if (move.TryGetProperty("texCoord"u8, out var set)) to.UvSet = set.GetInt32();
         }
         return to;
     }
@@ -232,7 +232,7 @@ public sealed class GltfReader
             f.Metallic = pbr?.MetallicFactor ?? 1; f.Roughness = pbr?.RoughnessFactor ?? 1;
             f.NormalScale = m.NormalTexture?.Scale ?? 1; f.OcclusionStrength = m.OcclusionTexture?.Strength ?? 1;
             if (m.EmissiveFactor is { Length: 3 } e) f.Emissive = new(e[0], e[1], e[2]);
-            if (m.Extensions?.TryGetValue("KHR_materials_emissive_strength", out var glow) == true && glow.TryGetProperty("emissiveStrength", out var strength)) f.Emissive *= strength.GetSingle();
+            if (m.Extensions?.TryGetValue("KHR_materials_emissive_strength", out var glow) == true && glow.TryGetProperty("emissiveStrength"u8, out var strength)) f.Emissive *= strength.GetSingle();
             f.Unlit = m.Extensions?.ContainsKey("KHR_materials_unlit") == true;
             f.Alpha = m.AlphaMode switch { "MASK" => MaterialAlpha.Mask, "BLEND" => MaterialAlpha.Blend, _ => MaterialAlpha.Opaque };
             f.AlphaCutoff = m.AlphaCutoff ?? .5f;
