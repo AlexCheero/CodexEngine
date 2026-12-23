@@ -44,6 +44,31 @@ public struct MeshRef : IComponent
 }
 
 /// <summary>
+/// Other materials for an entity's mesh than the mesh's own: one for all of it, or one for a surface. Read where the frame draws by
+/// materials (the engine's <c>MaterialLibrary</c>); without them it does nothing.
+/// </summary>
+public struct MaterialOverride : IComponent
+{
+    /// <summary>The surfaces that can have one of their own.</summary>
+    public const int MostSlots = 8;
+    [AssetPath(".material.json"), Tooltip("For every surface without one below; empty: the mesh's own")] public Symbol Material;
+    [AssetPath(".material.json"), Tooltip("For one surface of the mesh, in the order of its file; empty: the material above")] public Surfaces Slots;
+
+    [System.Runtime.CompilerServices.InlineArray(MostSlots)]
+    public struct Surfaces { Symbol first; }
+}
+
+/// <summary>Changes to an entity's materials that are its own: it still shares them, and their draws, with others.</summary>
+public struct MaterialTweak : IComponent
+{
+    [Tooltip("Multiplies the base colour as it is displayed")] public Vector3 Color;
+    [Tooltip("Multiplies the glow")] public Vector3 Emissive;
+    [Range(0, 4), Tooltip("Multiplies the roughness")] public float Roughness;
+    [Tooltip("Four numbers for a material's own effect, which knows what they mean")] public System.Numerics.Vector4 Custom;
+    static MaterialTweak Default => new() { Color = Vector3.One, Emissive = Vector3.One, Roughness = 1 };
+}
+
+/// <summary>
 /// This entity and all below it are only read from the prefab (a seat's place, a grip): spawning makes no entity of them.
 /// For what is the same on every copy and never moves by itself.
 /// </summary>

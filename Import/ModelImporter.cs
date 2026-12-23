@@ -9,7 +9,7 @@ namespace CodexEngine.Import;
 /// Models: glTF and OBJ by the engine's own readers, FBX, .blend and Collada through Blender. Writes a mesh (or one for each node with
 /// a prefab), the materials, the textures no other source gives, and a .modelinfo.json that says which belong together.
 /// </summary>
-[AssetImporter(".gltf", ".glb", ".obj", ".fbx", ".blend", ".dae", Version = 1)]
+[AssetImporter(".gltf", ".glb", ".obj", ".fbx", ".blend", ".dae", Version = 2)]
 public sealed class ModelImporter : AssetImporter
 {
     public override string[] Sections => ["Model", "Texture"];
@@ -119,6 +119,7 @@ sealed class ModelMaterials
         Looks = new SurfaceLook[model.Materials.Count];
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var used = model.Meshes.SelectMany(m => m.Primitives).Select(p => p.Material).ToHashSet();
+        var tinted = model.Meshes.SelectMany(m => m.Primitives).Where(p => p.Colors != null).Select(p => p.Material).ToHashSet();
         for (int i = 0; i < files.Length; i++)
         {
             if (!used.Contains(i)) continue;
@@ -135,14 +136,17 @@ sealed class ModelMaterials
             f.BaseColorMap = Map(m.BaseColor, TextureKind.Colour); f.MetallicRoughnessMap = Map(m.MetallicRoughness, TextureKind.Mask); f.NormalMap = Map(m.Normal, TextureKind.Normal);
             f.OcclusionMap = Map(m.Occlusion, TextureKind.Mask); f.EmissiveMap = Map(m.Emissive, TextureKind.Colour);
             string name = ModelBuilder.Unique(names, ImportContext.SafeName(f.Name));
+            var color = f.BaseColor;
+            if (f.Alpha == MaterialAlpha.Opaque) color.W = 1;
+            // The mesh has the base colour in its own colours, for renderers without materials. A material looks at those only where the
+            // model had colours, with the base colour taken out again. (a mesh with bones has none)
+            if (tinted.Contains(i)) { f.MeshColors = true; f.MeshColorBase = color; }
             if (settings.Materials)
             {
                 if (settings.PackMaps) Pack(m, name, bake);
                 files[i] = $"{context.Asset}_{name}{MaterialFile.Extension}";
                 context.Write(files[i], f.ToText());
             }
-            var color = f.BaseColor;
-            if (f.Alpha == MaterialAlpha.Opaque) color.W = 1;
             Looks[i] = new(f.BaseColorMap?.Texture is { } colour ? Path.GetFileNameWithoutExtension(colour) : "", f.Alpha == MaterialAlpha.Mask ? f.AlphaCutoff : 0, color, first, bake);
 
             MaterialTexture Map(ImportedMap map, TextureKind use)
