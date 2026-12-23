@@ -26,6 +26,8 @@ public sealed class EditorProject
         public string Scenes { get; set; } = "Content/Scenes";
         /// <summary>The folder of its particle effects.</summary>
         public string Particles { get; set; } = "Content/Particles";
+        /// <summary>Its Gum project (.gumx). None: the first under the content folder.</summary>
+        public string Ui { get; set; }
         /// <summary>The command that bakes a scene, run in the project's folder with {scene} and {at} filled in. None: the stock bake.</summary>
         public string Bake { get; set; }
         /// <summary>The command that starts the game in a scene at a place, the same way.</summary>
@@ -35,6 +37,8 @@ public sealed class EditorProject
     }
 
     public readonly string Root, Name, Content, Particles, Scenes;
+    /// <summary>The Gum project of its screens, or null.</summary>
+    public readonly string Layouts;
     public readonly string[] Textures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
     public readonly string Bake, Play;
@@ -55,6 +59,7 @@ public sealed class EditorProject
         Content = Path.Combine(Root, file.Content);
         Particles = Path.Combine(Root, file.Particles);
         Scenes = Path.Combine(Root, file.Scenes);
+        Layouts = file.Ui != null ? Path.Combine(Root, file.Ui) : Assets(".gumx").FirstOrDefault() is { } gum ? Path.Combine(Content, gum) : null;
         Bake = file.Bake; Play = file.Play;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
@@ -117,6 +122,9 @@ public sealed class EditorProject
 
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
+
+    /// <summary>Where screens not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedLayouts => Path.Combine(Root, ".codex", "unsaved-ui");
 
     /// <summary>Where the files of prefabs deleted in the editor go.</summary>
     public string Deleted => Path.Combine(Root, ".codex", "deleted");

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- CodexEditor.exe: edits any project's prefabs and particle effects (Docs/Editor.md). It references the engine only. What a game adds, its
+  <!-- CodexEditor.exe: edits any project's prefabs, scenes, particle effects, timelines and screens (Docs/Editor.md). It references the engine only. What a game adds, its
        component types, it reads from the game's built assembly, named in the game's codex.project.json. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -15,6 +15,7 @@
     <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
     <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
     <ProjectReference Include="../Rendering/CodexEngine.Rendering.csproj" />
+    <ProjectReference Include="../Ui/CodexEngine.Ui.csproj" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

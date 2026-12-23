@@ -8,15 +8,17 @@ using N = System.Numerics;
 namespace CodexEngine.Editor;
 
 public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null, bool Particles = false, string Particle = null,
-    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null);
+    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null,
+    bool Layouts = false, string Layout = null);
 
 /// <summary>What the window shows.</summary>
-enum EditorMode { Prefabs, Scenes, Particles, Pipelines }
+enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Layouts }
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
 /// middle, the selected one's components on the right; or in their place the project's scenes (<see cref="SceneView"/>), its
-/// pipelines (<see cref="PipelineView"/>) or its particle effects (<see cref="ParticleView"/>).
+/// pipelines (<see cref="PipelineView"/>), its particle effects (<see cref="ParticleView"/>) or its interface's screens
+/// (<see cref="LayoutView"/>).
 /// A tool: it allocates where that is simpler.
 /// </summary>
 public sealed class EditorApp : Game
@@ -37,6 +39,7 @@ public sealed class EditorApp : Game
     SceneView scenes;
     PipelineView pipelines;
     ParticleView particles;
+    LayoutView layouts;
     /// <summary>Where the camera was left in each of those that have one.</summary>
     readonly Dictionary<EditorMode, (N.Vector3 Target, float Yaw, float Pitch, float Distance, bool Flat)> cameras = new();
 
@@ -88,6 +91,7 @@ public sealed class EditorApp : Game
             foreach (int id in document.All()) if (document.Title(id) == options.Select) { document.Selected = document.NodeOf(id).Path; break; }
         if (options.Pipelines) Switch(EditorMode.Pipelines);
         else if (options.Particles) Switch(EditorMode.Particles);
+        else if (options.Layouts) Switch(EditorMode.Layouts);
         else if (options.Scenes) Switch(EditorMode.Scenes);
     }
 
@@ -117,6 +121,9 @@ public sealed class EditorApp : Game
             case EditorMode.Particles:
                 view.Orthographic = false;
                 particles ??= new ParticleView(GraphicsDevice, project, ui, view, (line, bad) => Say(line, bad), options.Particle, options.OnCpu ? CodexEngine.Rendering.ParticleMode.Cpu : CodexEngine.Rendering.ParticleMode.Gpu);
+                break;
+            case EditorMode.Layouts:
+                layouts ??= new LayoutView(this, project, ui, (line, bad) => Say(line, bad), options.Layout);
                 break;
         }
     }
@@ -194,21 +201,23 @@ public sealed class EditorApp : Game
             if (input.Pressed(Keys.P)) Switch(EditorMode.Pipelines);
             if (input.Pressed(Keys.O)) Switch(EditorMode.Particles);
             if (input.Pressed(Keys.N)) Switch(EditorMode.Scenes);
+            if (input.Pressed(Keys.U)) Switch(EditorMode.Layouts);
         }
         switch (mode)
         {
             case EditorMode.Pipelines: DrawPipelines(screen, area, bar); break;
             case EditorMode.Particles: DrawParticles(screen, area, bar, dt); break;
+            case EditorMode.Layouts: DrawLayouts(screen, area, bar, dt); break;
             case EditorMode.Scenes: DrawScenes(screen, area, bar, dt); break;
             default: DrawPrefabs(screen, area, bar); break;
         }
 
         // A change is one step of undo once the hand lets go.
         if (document != null && !ui.Holding && !ui.Typing && !entities.Busy) document.Settle();
-        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); pipelines?.Settle(); }
+        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); pipelines?.Settle(); layouts?.Settle(); }
         var shown = mode switch
         {
-            EditorMode.Pipelines => pipelines.Title, EditorMode.Particles => particles.Title, EditorMode.Scenes => scenes.Title,
+            EditorMode.Pipelines => pipelines.Title, EditorMode.Particles => particles.Title, EditorMode.Scenes => scenes.Title, EditorMode.Layouts => layouts.Title,
             _ => (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""),
         };
         var title = $"{project.Name}: {shown} - Codex Editor";
@@ -235,6 +244,17 @@ public sealed class EditorApp : Game
         TopBar(new Rectangle(0, 0, screen.Width, bar));
         // (a thin line between the panels)
         pipelines.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X + 2, bar, area.Width - 4, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height), input.Ctrl, input.Shift);
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawLayouts(Rectangle screen, Rectangle area, int bar, float dt)
+    {
+        if (!ui.Typing && !ui.Holding) layouts.Shortcuts(input);
+        // (into a picture of its own: before the frame's first drawing)
+        layouts.Update(area, dt);
+        GraphicsDevice.Clear(EditorUi.Edge);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        layouts.Draw(new Rectangle(0, bar, area.X, area.Height), area, new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height), input);
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
     }
 
@@ -497,9 +517,9 @@ public sealed class EditorApp : Game
     void TopBar(Rectangle at)
     {
         // (its own width: the word is longer than a column of the others)
-        int first = ui.Letter * 32;
+        int first = ui.Letter * 50;
         ui.BeginPanel("top first", new Rectangle(at.X, at.Y, first, at.Height), EditorUi.Edge);
-        ui.Columns(3);
+        ui.Columns(5);
         EditorMode? to = null;
         void Choice(string label, EditorMode its, string key, string what)
         {
@@ -508,6 +528,7 @@ public sealed class EditorApp : Game
         Choice("SCENES", EditorMode.Scenes, "N", "The game's scenes");
         Choice("PARTICLES", EditorMode.Particles, "O", "The game's particle effects");
         Choice("PIPELINES", EditorMode.Pipelines, "P", "The game's systems in the order they tick");
+        Choice("LAYOUTS", EditorMode.Layouts, "U", "The screens and components of the game's interface");
         ui.EndPanel();
         var rest = new Rectangle(at.X + first, at.Y, at.Width - first, at.Height);
         switch (mode)
@@ -515,6 +536,7 @@ public sealed class EditorApp : Game
             case EditorMode.Scenes: scenes.TopBar(rest); break;
             case EditorMode.Particles: particles.TopBar(rest); break;
             case EditorMode.Pipelines: pipelines.TopBar(rest); break;
+            case EditorMode.Layouts: layouts.TopBar(rest); break;
             default: PrefabBar(rest); break;
         }
         // (last: what is drawn after it belongs to what was shown)
@@ -584,6 +606,7 @@ public sealed class EditorApp : Game
         if (!string.IsNullOrEmpty(ui.Tip)) ui.Label(ui.Tip, EditorUi.Ink);
         else if (status.Length > 0) ui.Label(status, statusBad ? EditorUi.Red : EditorUi.Dim);
         else if (mode == EditorMode.Pipelines) ui.Label("P: back to the prefabs   click a component: marks its systems   bar: one parallel group   Ctrl, Shift+click: several   drag, Alt+up, down: move   Del: delete");
+        else if (mode == EditorMode.Layouts) ui.Label("U: back to the prefabs   click: select, again: what is below   drag: move (Shift: one way, Ctrl: tens)   corners and sides: size   arrows: nudge   Esc: what it hangs on   middle or right drag: slide   wheel: nearer   F: all   right click on a value: take it out");
         else if (mode == EditorMode.Scenes && scenes.OnTerrain) ui.Label("T: back to the entities   left drag: the brush   [ ]: its size   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   7: plan   Ctrl+Z: undo a stroke");
         else if (mode == EditorMode.Scenes && scenes.Placing) ui.Label("click: one   drag: a row   Ctrl: on the grid   [ ]: turn it   Esc: out of the hand   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   Ctrl+Z: undo");
         else if (mode == EditorMode.Scenes) ui.Label("right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   F: frame   7: plan   W E R: move, turn, size   click: a prefab, again: inside it   T: terrain   Ctrl+click: several   Alt+click: put on the surface");
@@ -624,11 +647,12 @@ public sealed class EditorApp : Game
         scenes?.KeepUnsaved();
         particles?.KeepUnsaved();
         pipelines?.KeepUnsaved();
+        layouts?.KeepUnsaved();
     }
 
     protected override void UnloadContent()
     {
-        picture?.Dispose(); particles?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
+        picture?.Dispose(); particles?.Dispose(); layouts?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
         base.UnloadContent();
     }
 }

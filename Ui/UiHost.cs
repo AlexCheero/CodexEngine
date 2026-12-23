@@ -289,9 +289,10 @@ public sealed class UiHost : IDisposable
     }
 
     /// <summary>Draws the UI to the current render target and puts back the device state Gum changes.</summary>
-    public void Draw()
+    public void Draw() => DrawService(game.GraphicsDevice);
+
+    internal static void DrawService(GraphicsDevice device)
     {
-        var device = game.GraphicsDevice;
         var blend = device.BlendState;
         var depth = device.DepthStencilState;
         var raster = device.RasterizerState;
