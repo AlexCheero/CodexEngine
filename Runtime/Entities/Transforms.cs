@@ -103,7 +103,7 @@ public static class Transforms
     }
 
     /// <summary>Brings an entity's place up to date now, with the tree that holds it, when something above it moved or it has none yet.</summary>
-    static void Refresh(EcsWorld world, int id)
+    internal static void Refresh(EcsWorld world, int id)
     {
         int top = 0;
         for (int at = id; at != 0; at = world.ParentOf(at))

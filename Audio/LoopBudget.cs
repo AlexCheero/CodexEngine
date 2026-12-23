@@ -18,6 +18,8 @@ namespace CodexEngine.Audio
         void Set(int clip, int voice, float volume, float speed, float pan);
         /// <summary>Stops the voice at once.</summary>
         void Stop(int clip, int voice);
+        /// <summary>Cuts a voice's highs above a frequency and puts it in the listener's room or out of it. Voices that cannot leave it out.</summary>
+        void Shape(int clip, int voice, float cutoffHz, bool inRoom) { }
     }
 
     /// <summary>A looped sound's handle in a <see cref="LoopBudget"/> (a freed emitter's old handles do nothing).</summary>
@@ -46,7 +48,8 @@ namespace CodexEngine.Audio
         {
             public int Clip, Priority, Generation, Voice;
             public float Volume, Speed, Pan, Phase, Fade;
-            public bool Live, Released, Chosen;
+            public float Cutoff;
+            public bool Live, Released, Chosen, Paused, Room, Reshape;
         }
 
         /// <summary>Real voices the budget lets sound at once, over every clip.</summary>
@@ -67,15 +70,16 @@ namespace CodexEngine.Audio
         public int Demotions { get; private set; }
 
         private readonly ILoopVoices voices;
-        private readonly int clipCount;
-        private readonly float[] lengths;
+        private int clipCount;
+        private float[] lengths;
         /// <summary>Per clip, per voice: the emitter index holding it, or -1.</summary>
-        private readonly int[][] holders;
-        private readonly int[] chosenPerClip;
+        private int[][] holders;
+        private int[] chosenPerClip;
         private Emitter[] emitters;
         private int[] order;
         private int count;
         private int generation;
+        private bool shapes;
 
         public LoopBudget(ILoopVoices voices, int clips, int capacity = 64)
         {
@@ -94,6 +98,34 @@ namespace CodexEngine.Audio
             order = new int[emitters.Length];
         }
 
+        /// <summary>Takes in clips the voices were given since, up to <paramref name="clips"/> of them. Allocates.</summary>
+        public void Grow(int clips)
+        {
+            if (clips <= clipCount) return;
+            Array.Resize(ref lengths, clips);
+            Array.Resize(ref holders, clips);
+            Array.Resize(ref chosenPerClip, clips);
+            for (int c = clipCount; c < clips; c++)
+            {
+                lengths[c] = Math.Max(1e-3f, voices.Length(c));
+                holders[c] = new int[Math.Max(0, voices.Voices(c))];
+                Array.Fill(holders[c], -1);
+            }
+            clipCount = clips;
+        }
+
+        /// <summary>Holds an emitter where it is in its clip (it fades out and gives its voice back), or lets it go on from there.</summary>
+        public void Pause(in LoopEmitter emitter, bool value) { if (Owns(emitter)) emitters[emitter.Index].Paused = value; }
+
+        /// <summary>The highest frequency the emitter lets through, and whether the listener's room is heard with it.</summary>
+        public void Shape(in LoopEmitter emitter, float cutoffHz, bool inRoom)
+        {
+            if (!Owns(emitter)) return;
+            ref var e = ref emitters[emitter.Index];
+            if (e.Room == inRoom && Math.Abs(e.Cutoff - cutoffHz) <= e.Cutoff * .01f) return;
+            e.Cutoff = cutoffHz; e.Room = inRoom; e.Reshape = true;
+        }
+
         /// <summary>A new emitter of <paramref name="clip"/>, silent until <see cref="Set"/> gives it a volume.</summary>
         public LoopEmitter Create(int clip, int priority = 128)
         {
@@ -110,7 +142,7 @@ namespace CodexEngine.Audio
                 index = count++;
             }
             if (++generation == 0) generation = 1;
-            emitters[index] = new Emitter { Clip = clip, Priority = priority, Generation = generation, Voice = -1, Speed = 1, Live = true };
+            emitters[index] = new Emitter { Clip = clip, Priority = priority, Generation = generation, Voice = -1, Speed = 1, Cutoff = 22000, Live = true };
             Live++;
             return new LoopEmitter(index, generation);
         }
@@ -183,10 +215,10 @@ namespace CodexEngine.Audio
                 ref var e = ref emitters[i];
                 if (!e.Live) continue;
                 float length = lengths[e.Clip];
-                e.Phase += dt * e.Speed;
+                if (!e.Paused) e.Phase += dt * e.Speed;
                 if (e.Phase >= length) e.Phase %= length;
                 e.Chosen = false;
-                if (!e.Released && e.Volume >= MinAudible && holders[e.Clip].Length > 0) order[candidates++] = i;
+                if (!e.Released && !e.Paused && e.Volume >= MinAudible && holders[e.Clip].Length > 0) order[candidates++] = i;
             }
             // Rank (insertion sort: a few dozen emitters, nothing allocated) and choose.
             for (int a = 1; a < candidates; a++)
@@ -217,7 +249,7 @@ namespace CodexEngine.Audio
                 e.Fade -= FadeOut > 0 ? dt / FadeOut : 1;
                 if (e.Fade <= 0)
                 {
-                    bool lost = !e.Released && e.Volume >= MinAudible;
+                    bool lost = !e.Released && !e.Paused && e.Volume >= MinAudible;
                     Unvoice(i);
                     if (lost) Demotions++;
                     if (e.Released) Free(i);
@@ -239,11 +271,14 @@ namespace CodexEngine.Audio
                     e.Voice = voice;
                     Promotions++;
                     e.Fade = FadeIn > 0 ? Math.Min(1, dt / FadeIn) : 1;
+                    // (a voice keeps the last emitter's shape: a plain one says so only where any was shaped)
+                    if (e.Reshape || shapes) { voices.Shape(e.Clip, voice, e.Cutoff, e.Room); e.Reshape = false; shapes = true; }
                     voices.Start(e.Clip, voice, e.Phase, e.Volume * e.Fade, e.Speed, e.Pan);
                 }
                 else
                 {
                     e.Fade = FadeIn > 0 ? Math.Min(1, e.Fade + dt / FadeIn) : 1;
+                    if (e.Reshape) { voices.Shape(e.Clip, e.Voice, e.Cutoff, e.Room); e.Reshape = false; shapes = true; }
                     voices.Set(e.Clip, e.Voice, e.Volume * e.Fade, e.Speed, e.Pan);
                 }
                 real++;

@@ -49,11 +49,27 @@ namespace Microsoft.Xna.Framework.Input
 			return FNAPlatform.GetKeyFromScancode(scancode);
 		}
 
+		/// <summary>
+		/// The keys held, each named by what is at its place on a US keyboard, whatever the layout prints on it: what is bound
+		/// to W, A, S and D stays one hand's on every keyboard. <see cref="GetState()"/> has them by what is printed.
+		/// </summary>
+		public static KeyboardState GetPlacesEXT()
+		{
+			return INTERNAL_Focused ? places : default(KeyboardState);
+		}
+
+		/// <summary>What the present layout prints on the key at that place of a US keyboard, or an empty text.</summary>
+		public static string GetKeyNameEXT(Keys place)
+		{
+			return FNAPlatform.GetKeyName(place);
+		}
+
 		#endregion
 
 		#region Internal Static Variables
 
 		internal static KeyboardState keys = default(KeyboardState);
+		internal static KeyboardState places = default(KeyboardState);
 
 		// Set by Game.IsActive: an unfocused game reads no keys.
 		internal static bool INTERNAL_Focused = true;

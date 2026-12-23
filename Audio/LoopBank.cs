@@ -28,6 +28,14 @@ namespace CodexEngine.Audio
 
         private readonly List<Clip> clips = new List<Clip>();
 
+        /// <summary>The fastest a loop plays. 1 unless the game raises it (a siren's Doppler): up to 2.</summary>
+        public float MaxSpeed { get; set; } = 1;
+        /// <summary>The room loops are heard in when <see cref="Shape"/> says so; null for none.</summary>
+        public AudioReverb Reverb { get; set; }
+
+        public void Shape(int clip, int voice, float cutoffHz, bool inRoom) =>
+            AudioDevice.Shape(clips[clip].Voices[voice], cutoffHz, inRoom && Reverb != null ? Reverb.Slot : 0);
+
         public LoopBank() => AudioDevice.Ensure();
 
         /// <summary>Clips loaded so far (their indices are 0 up to this).</summary>
@@ -98,11 +106,11 @@ namespace CodexEngine.Audio
         /// <summary>Whether the voice is playing its loop (for checks).</summary>
         public bool Sounding(int clip, int voice) => AudioDevice.IsPlaying(clips[clip].Voices[voice]);
 
-        private static void Apply(Clip c, uint v, float volume, float speed, float pan)
+        private void Apply(Clip c, uint v, float volume, float speed, float pan)
         {
             AudioDevice.SetPan(v, c.Channels, Math.Clamp(pan, -1f, 1f));
             Al.PInvoke.Sourcef(v, AL_GAIN, Math.Clamp(volume, 0f, 1f));
-            Al.PInvoke.Sourcef(v, AL_PITCH, Math.Clamp(speed, .5f, 1f));
+            Al.PInvoke.Sourcef(v, AL_PITCH, Math.Clamp(speed, .5f, Math.Clamp(MaxSpeed, .5f, 2f)));
         }
 
         private static void Destroy(Clip clip)

@@ -811,6 +811,10 @@ namespace Microsoft.Xna.Framework
 				if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_KEY_DOWN)
 				{
 					Keys key = ToXNAKey(ref evt.key.key, ref evt.key.scancode);
+					if (INTERNAL_scanMap.TryGetValue((int) evt.key.scancode, out Keys place) && Keyboard.places.IsKeyUp(place))
+					{
+						Keyboard.places.AddPressedKey((int) place);
+					}
 					if (Keyboard.keys.IsKeyUp(key))
 					{
 						Keyboard.keys.AddPressedKey((int) key);
@@ -846,6 +850,10 @@ namespace Microsoft.Xna.Framework
 				else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_KEY_UP)
 				{
 					Keys key = ToXNAKey(ref evt.key.key, ref evt.key.scancode);
+					if (INTERNAL_scanMap.TryGetValue((int) evt.key.scancode, out Keys place) && Keyboard.places.IsKeyDown(place))
+					{
+						Keyboard.places.RemovePressedKey((int) place);
+					}
 					if (Keyboard.keys.IsKeyDown(key))
 					{
 						Keyboard.keys.RemovePressedKey((int) key);
@@ -1799,6 +1807,30 @@ namespace Microsoft.Xna.Framework
 			);
 		}
 
+		public static GamePadStyleEXT GetGamePadStyle(int index)
+		{
+			IntPtr device = (uint) index < (uint) INTERNAL_devices.Length ? INTERNAL_devices[index] : IntPtr.Zero;
+			if (device == IntPtr.Zero)
+			{
+				return GamePadStyleEXT.Xbox;
+			}
+			switch (SDL.SDL_GetGamepadType(device))
+			{
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_PS3:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_PS4:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_PS5:
+					return GamePadStyleEXT.PlayStation;
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+				case SDL.SDL_GamepadType.SDL_GAMEPAD_TYPE_GAMECUBE:
+					return GamePadStyleEXT.Nintendo;
+				default:
+					return GamePadStyleEXT.Xbox;
+			}
+		}
+
 		public static string GetGamePadGUID(int index)
 		{
 			return INTERNAL_guids[index];
@@ -2596,6 +2628,14 @@ namespace Microsoft.Xna.Framework
 				scancode.ToString()
 			);
 			return Keys.None;
+		}
+
+		/// <summary>What the present layout prints on the key at a place of the US keyboard, or an empty text.</summary>
+		public static string GetKeyName(Keys place)
+		{
+			return INTERNAL_xnaMap.TryGetValue((int) place, out SDL.SDL_Scancode scancode)
+				? SDL.SDL_GetKeyName(SDL.SDL_GetKeyFromScancode(scancode, 0, false)) ?? ""
+				: "";
 		}
 
 		public static Keys GetKeyFromScancode(Keys scancode)

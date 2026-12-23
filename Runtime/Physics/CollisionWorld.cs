@@ -147,6 +147,9 @@ public sealed class Collider : IDisposable
     internal int Life;
     /// <summary>The group the body was made in, while it counts as a member (BodyCollisionGroup.Members).</summary>
     internal BodyCollisionGroup Group;
+    /// <summary>The bodies kept apart by joints this one is among (CollisionWorld.Separate), and its number there.</summary>
+    internal JointedBodies Jointed;
+    internal int JointedSlot;
     public readonly CollisionNode transform;
     /// <summary>Authored surface identifier, or -1 on a runtime attachment.</summary>
     public int Surface { get; internal set; } = -1;
@@ -281,6 +284,9 @@ public partial class CollisionWorld : IDisposable
     internal static Shape Capsule(float height,float radius) => height <= 2*radius ? (Shape)SphereShape.Create(radius) : CapsuleShape.Create(height*.5f-radius,radius);
     internal static Shape Box(Vector3 half) => BoxShape.Create(Native(half),Math.Min(.01f,Math.Min(half.x,Math.Min(half.y,half.z))*.25f));
     internal void Register(Collider c) => nodes[c.Id] = c;
+    internal bool Has(uint id) => nodes.TryGetValue(id, out _);
+    /// <summary>What pulls every body, in m/s² (0, -9.81, 0 from the start). A body's own share is its gravity factor.</summary>
+    public Vector3 Gravity { get => Managed(system.GetGravity()); set => system.SetGravity(Native(value)); }
     public CollisionNode CreateNode(string name)=>new(this,name);
     internal void Remove(uint id)
     {
@@ -289,6 +295,9 @@ public partial class CollisionWorld : IDisposable
         {
             for (int i = constraints.Count - 1; i >= 0; i--)
                 if (constraints[i].Connects(id)) constraints[i].Dispose();
+            for (int i = vehicles.Count - 1; i >= 0; i--)
+                if (vehicles[i].BodyId == id) vehicles[i].Dispose();
+            collider.Jointed?.Drop(collider);
             if(collider.DynamicSlot>=0)
             {
                 int last=dynamicColliders.Count-1;
@@ -360,6 +369,7 @@ public partial class CollisionWorld : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        while (vehicles.Count > 0) vehicles[^1].Dispose();
         while (constraints.Count > 0) constraints[^1].Dispose();
         scene.Dispose();
         for (int i = 0; i < nodes.Capacity; i++) if (nodes.At(i) is Collider left) Remove(left.Id);

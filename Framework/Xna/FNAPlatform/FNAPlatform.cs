@@ -95,6 +95,8 @@ namespace Microsoft.Xna.Framework
 			GetCurrentDisplayMode =		SDL3_FNAPlatform.GetCurrentDisplayMode;
 			GetMonitorHandle =		SDL3_FNAPlatform.GetMonitorHandle;
 			GetKeyFromScancode =		SDL3_FNAPlatform.GetKeyFromScancode;
+			GetKeyName =			SDL3_FNAPlatform.GetKeyName;
+			GetGamePadStyle =		SDL3_FNAPlatform.GetGamePadStyle;
 			IsTextInputActive =		SDL3_FNAPlatform.IsTextInputActive;
 			StartTextInput =		SDL3_FNAPlatform.StartTextInput;
 			StopTextInput =			SDL3_FNAPlatform.StopTextInput;
@@ -238,6 +240,12 @@ namespace Microsoft.Xna.Framework
 
 		public delegate IntPtr GetMonitorHandleFunc(int adapterIndex);
 		public static readonly GetMonitorHandleFunc GetMonitorHandle;
+
+		public delegate string GetKeyNameFunc(Keys place);
+		public static readonly GetKeyNameFunc GetKeyName;
+
+		public delegate GamePadStyleEXT GetGamePadStyleFunc(int index);
+		public static readonly GetGamePadStyleFunc GetGamePadStyle;
 
 		public delegate Keys GetKeyFromScancodeFunc(Keys scancode);
 		public static readonly GetKeyFromScancodeFunc GetKeyFromScancode;

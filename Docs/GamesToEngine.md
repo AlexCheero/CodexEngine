@@ -27,7 +27,7 @@ Soccer, Griefborn, CyberFPS) for their versions of the same things.
 | Uploads within a frame's budget | MassFrontier `UploadBudget`, `TextureUpload` | `Rendering/TextureUploads.cs` | |
 | Relief from colour images | MassFrontier `TerrainRelief` | `Rendering/ReliefTexture.cs` | |
 | System cursor pictures | MassFrontier `HardwareCursor` | `Framework/Platform` | Hotspot table stays |
-| All sound held | MassFrontier `AudioHold` | `Framework/Audio` | |
+| All sound held | MassFrontier `AudioHold` | `Audio/AudioOutput.cs` (`AudioOutput.Paused`) | |
 | Window hidden for a run nobody watches | GTA-Like `FrameGate.Hide` | `Framework/Platform/WindowVisibility.cs` | |
 
 Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the audio mixer are packages of their own
