@@ -1,6 +1,6 @@
 # CodexEngine
 
-CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefborn and CyberFPS. A game checks out this repository as its `Engine` submodule. Open `CodexEngine.sln` to work on runtime code independently, or open the consuming game's Godot C# solution to debug engine and game code together.
+CodexEngine is the reusable C# runtime and native authoring layer shared by eight games (`Docs/FullEngine.md` lists them). A game checks out this repository as its `Engine` submodule. Open `CodexEngine.sln` to work on runtime code independently, or open the consuming game's Godot C# solution to debug engine and game code together.
 
 | Directory | Responsibility |
 | --- | --- |
@@ -9,11 +9,25 @@ CodexEngine is the reusable C# runtime and Godot authoring layer used by Griefbo
 | `Runtime` | Pure entity presets, prefabs (trees of entities in JSON files), math, Jolt simulation primitives, terrain heights and layers, and the shared scene and mesh formats |
 | `Framework` | The XNA-shaped framework (forked from FNA) over Vulkan, SDL3 and OpenAL: see `Docs/Vulkan-port.md` |
 | `Rendering` | Static and skinned mesh rendering, Forward+ clustered lights, the state a frame's systems share (`Frame/`), GPU assets, Slang shader sources |
+| `Import` | Importers that turn glTF, OBJ, FBX and `.blend` files (the last two through Blender), textures and sounds into the engine's own formats (`Docs/AssetImport.md`) |
+| `Devices` | The keyboard, mouse and gamepads that feed `Runtime`'s input actions, and the system that plays sound components (`Docs/InputPhysicsAudio.md`) |
 | `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, an editor of particle effects (`Docs/Particles.md`) and an editor of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |
 | `Godot` | Editor-authored presets and components, content baking and integration with the consuming Godot project |
 | `ThirdParty` | Gum sources, plus BRUTAL notices and attribution |
 | `Ui` | Screens authored in the Gum tool, drawn by Gum's FNA runtime on `CodexEngine.Framework`: host, screen lookups, a standalone preview |
 | `Tools` | Installation and configuration of the pinned Godot .NET and .NET SDK toolchain, and of the pinned Gum tool |
+
+## What the engine gives a game
+
+Every part is opt-in: a system listed in a pipeline asset, or a service the game sets on its world. `Docs/FullEngine.md` says what state each part is in and what was left out.
+
+- **Saves and developer tools.** Versioned save files with migrations, seeded random numbers, clocks, a console, debug drawing (`Docs/Saves.md`, `Docs/DeveloperTools.md`; what came from which game: `Docs/GamesToEngine.md`).
+- **Animation.** Clips with events and root motion, layered state machines and blend spaces in `*.animator.json`, IK, retargeting and active ragdolls, edited in the editor's animation mode (`Docs/Animation.md`).
+- **Importing assets.** Name source folders under `Sources` in `codex.project.json`, then use the editor's asset view or `dotnet run --project Tools/AssetImport -c Release -- --project <game>` (`Docs/AssetImport.md`).
+- **Input, physics and audio.** Input maps, joints, vehicles, soft bodies, buoyancy, a mixer with reverb zones and streamed music. The game references `Devices` for input (`Docs/InputPhysicsAudio.md`).
+- **Motion, decals, water and particles.** `StockFrame.Default(FrameExtras.Water | FrameExtras.Decals)` adds the passes; without extras the frame stays as it was (`Docs/Rendering.md`, `Docs/Particles.md`).
+- **Playing from the editor.** The editor starts the game as its own process and talks to it over a local, token-protected pipe: play, pause, step, look into and change the running world, keep a value in the scene or prefab, start again with new code where it stood, and profile systems, GPU passes and allocations. A game adds `DevLinkServer.FromEditor` and one `Pump()` a frame; exported builds do not contain the link (`Docs/PlayInEditor.md`).
+- **Systems beside each other.** A system declares what it touches and `pipeline.Describe(Console.Out)` shows what may run together; `-c Checked` traps an access that was not declared (`Docs/EcsFirstPlaybook.md` 8.1 and 8.2).
 
 The runtime consumes the Ahwoo BRUTAL Jolt package pinned in `Runtime/CodexEngine.Runtime.csproj`. The ECS and networking directories track their upstream repositories, [Codex ECS](https://github.com/AlexCheero/ECS) and [CodexNetworking](https://github.com/AlexCheero/CodexNetworking).
 

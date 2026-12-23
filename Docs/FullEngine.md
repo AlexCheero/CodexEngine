@@ -13,15 +13,15 @@ are named), *left out* (with the reason).
 | # | Package | State | How to use it |
 | --- | --- | --- | --- |
 | 1 | General code moved out of the games | built | `Docs/GamesToEngine.md`, `Docs/Saves.md`, `Docs/DeveloperTools.md` |
-| 2 | Animation | in work | `Docs/Animation.md` |
+| 2 | Animation | built | `Docs/Animation.md` |
 | 3 | Asset import | built | `Docs/AssetImport.md` |
 | 4 | Materials | in work | `Docs/Materials.md` |
 | 5 | Input, physics, audio | built | `Docs/InputPhysicsAudio.md` |
 | 6 | Rendering leftovers | built | `Docs/Rendering.md` |
-| 7 | Play in editor | in work | `Docs/PlayInEditor.md` |
-| 8 | Parallel systems | in work | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
+| 7 | Play in editor | built | `Docs/PlayInEditor.md` |
+| 8 | Parallel systems | built (P0 to P6; measuring and converting a game, P7 to P9, open by the order) | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
 | 9 | Game services | in work | `Docs/GameServices.md` |
-| 10 | Export and developer side | not started | |
+| 10 | Export and developer side | in work | `Docs/Export.md`, `Docs/GettingStarted.md` |
 | 11 | Shader graph | not started | |
 
 Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and matchmaking, upscaling.
@@ -32,6 +32,16 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
   service set by the game, a backend stays behind the engine's own public types.
 - New parts are opt-in: a game that sets nothing up pays nothing and draws the same picture.
 - Tests go in `Tests/CodexEngine.Tests`, one file a feature.
+
+## Leftovers of the built packages
+
+- **1, moved code**: stay in the games on purpose: camera shake, the RTS camera, crowd impostors.
+- **2, animation**: the editor's preview shows no IK or look; ragdoll profiles have no editor; one transition for a layer in a tick; no blend shapes.
+- **3, import**: no morph targets, Draco, meshopt, KTX2, WebP or BC4; no dragging into the view; terrain, maps and skinned models are not reloaded while a program runs. FBX, `.blend` and `.dae` need Blender (`CODEX_BLENDER`).
+- **5, input, physics, audio**: cloth is simulated but nothing draws it. GTA-Like keeps its own vehicle model.
+- **6, rendering**: the limits are listed in `Docs/Rendering.md`.
+- **7, play in editor**: `[NotAuthored]` components without `[Saved]` and state outside components are not carried over a reload; allocations of batch and job systems are not counted by system; the game's window is not inside the editor's; new component types need the editor opened again. No game calls `DevLinkServer` yet.
+- **8, parallel systems**: P7 to P9 and every measurement. In `-c Checked`, Griefborn's `Verification/JobVerification.cs` traps until it declares `Read<Counter>(world)`.
 
 ## The games on this engine
 

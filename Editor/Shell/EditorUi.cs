@@ -10,7 +10,7 @@ namespace CodexEngine.Editor;
 /// rows are laid out from the top and scroll with the wheel, each call draws one control and returns what the mouse or the
 /// keys did to it. Numbers are dragged sideways (Shift a tenth, Ctrl ten times), or clicked and typed.
 /// </summary>
-public sealed class EditorUi : IDisposable
+public sealed partial class EditorUi : IDisposable
 {
     public static readonly Color Back = new(30, 32, 36), Bar = new(40, 43, 49), Well = new(20, 22, 25), Over = new(62, 67, 77), On = new(58, 104, 160),
         Ink = new(226, 226, 220), Dim = new(142, 146, 152), Amber = new(248, 180, 87), Red = new(226, 92, 82), Edge = new(12, 13, 15);
@@ -65,6 +65,8 @@ public sealed class EditorUi : IDisposable
     public bool Holding => held != null;
     /// <summary>A text is being typed: the keys are its.</summary>
     public bool Typing => focus != null;
+    /// <summary>Typing goes to this box, as it stood when the frame began.</summary>
+    public bool TypingIn(string id) => focus == id;
     /// <summary>What the control under the mouse wants to say.</summary>
     public string Tip => tip;
     bool Clicked => mouse.LeftButton == ButtonState.Pressed && lastMouse.LeftButton == ButtonState.Released;

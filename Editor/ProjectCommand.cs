@@ -23,7 +23,7 @@ public sealed class ProjectCommand : IDisposable
     public bool Succeeded => done && process.ExitCode == 0;
     public int ExitCode => process.ExitCode;
 
-    ProjectCommand(string line, string root, bool read)
+    ProjectCommand(string line, string root, bool read, IReadOnlyDictionary<string, string> environment)
     {
         Line = line;
         var (program, arguments) = Split(line);
@@ -33,6 +33,7 @@ public sealed class ProjectCommand : IDisposable
             StartInfo = new(program, arguments) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = read, RedirectStandardOutput = read, RedirectStandardError = read },
             EnableRaisingEvents = true,
         };
+        if (environment != null) foreach (var (name, value) in environment) process.StartInfo.Environment[name] = value;
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         process.Exited += (_, _) => exited.TrySetResult();
         if (read) { process.OutputDataReceived += (_, e) => Take(e.Data); process.ErrorDataReceived += (_, e) => Take(e.Data); }
@@ -45,9 +46,10 @@ public sealed class ProjectCommand : IDisposable
 
     /// <summary>Starts a command.</summary>
     /// <param name="read">Its output is kept (<see cref="Lines"/>); else it has none here and is left alone, as a game that plays is.</param>
-    public static ProjectCommand Start(string line, string root, bool read)
+    /// <param name="environment">Variables it gets besides the editor's own; what is private goes here and not on the line, which any program can read.</param>
+    public static ProjectCommand Start(string line, string root, bool read, IReadOnlyDictionary<string, string> environment = null)
     {
-        try { return new(line, root, read); }
+        try { return new(line, root, read, environment); }
         catch (System.ComponentModel.Win32Exception e) { throw new InvalidOperationException($"{line}: {e.Message}", e); }
     }
 
@@ -66,8 +68,12 @@ public sealed class ProjectCommand : IDisposable
     void Take(string line)
     {
         if (line == null) { if (Interlocked.Decrement(ref open) == 0) outputs.TrySetResult(); return; }
-        lock (lines) { if (lines.Count == MostLines) lines.RemoveRange(0, MostLines / 10); lines.Add(line); }
+        lock (lines) { if (lines.Count == MostLines) lines.RemoveRange(0, MostLines / 10); lines.Add(line); said++; }
     }
+
+    /// <summary>Counts what it says; with <see cref="Lines"/> asked for only when it is another, a long log costs nothing.</summary>
+    public int Said => Volatile.Read(ref said);
+    int said;
 
     /// <summary>What it has said so far.</summary>
     public string[] Lines { get { lock (lines) return lines.ToArray(); } }

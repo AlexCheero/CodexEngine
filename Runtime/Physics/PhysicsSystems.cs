@@ -49,12 +49,14 @@ public sealed class PhysicsStepSystem : EcsSystem
 {
     private readonly CollisionWorld physics;
     private readonly EcsFilter requests;
+    private readonly ComponentsPool<PhysicsStepRequest> asked;
 
     public PhysicsStepSystem(EcsWorld world)
     {
-        physics = world.Service<CollisionWorld>();
+        physics = WriteService<CollisionWorld>(world);
         requests = world.Filter().With<PhysicsStepRequest>().Build();
-        Declare().Write<PhysicsBodies>().Write<PhysicsStepRequest>();
+        asked = Write<PhysicsStepRequest>(world);
+        Declare().Write<PhysicsBodies>();
         Order().Makes<PhysicsStepped>();
     }
 
@@ -65,7 +67,7 @@ public sealed class PhysicsStepSystem : EcsSystem
         bool stepped = false;
         foreach (int id in requests)
         {
-            ref readonly var request = ref world.Get<PhysicsStepRequest>(id);
+            ref readonly var request = ref asked[id];
             physics.Advance(request.Dt, Math.Max(1, request.Substeps));
             stepped = true;
         }
@@ -79,7 +81,9 @@ public sealed class PhysicsStepSystem : EcsSystem
 
 /// <summary>
 /// After a solver step, reads every BodySample's body, a batch of entities at a time on the job threads. A game's
-/// own batch systems placed next to it in the pipeline run in the same group, on the same batches.
+/// own batch systems placed next to it in the pipeline run in the same group, on the same batches: so it declares what it
+/// touches and is not Detached, which would put it in a group apart from theirs and leave it running behind systems that
+/// declare nothing about the bodies.
 /// </summary>
 [System(ESystemCategory.FixedUpdate)]
 public sealed class BodySampleSystem : EcsBatchSystem
@@ -92,9 +96,10 @@ public sealed class BodySampleSystem : EcsBatchSystem
 
     public BodySampleSystem(EcsWorld world)
     {
-        physics = world.Service<CollisionWorld>();
+        physics = ReadService<CollisionWorld>(world);
         bodies = world.Filter().With<BodySample>().Build();
-        samples = world.GetComponentsPool<BodySample>();
+        samples = Write<BodySample>(world);
+        Declare().Read<PhysicsBodies>();
         sample = Sample;
         Order().Needs<PhysicsStepped>();
     }

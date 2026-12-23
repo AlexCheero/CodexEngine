@@ -24,7 +24,16 @@ public sealed class AnimationSet
     }
     public AnimationClip Find(string clip) => IndexOf(clip) is >= 0 and var i ? Clips[i] : null;
 
+    /// <summary>Reads a set with what the <see cref="ClipNotes"/> beside it say.</summary>
     public static AnimationSet Load(string path)
+    {
+        var set = LoadPlain(path);
+        if (ClipNotes.PathOf(path) is var notes && File.Exists(notes)) ClipNotes.Load(notes).Apply(set);
+        return set;
+    }
+
+    /// <summary>The set as its own file has it.</summary>
+    public static AnimationSet LoadPlain(string path)
     {
         using var file = new BufferedStream(File.OpenRead(path), 65536);
         try { return Read(file); }

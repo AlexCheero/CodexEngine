@@ -213,6 +213,9 @@ namespace CodexECS
 
         private Iterator Rent(int startId)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.OwningThread(World, "asks a filter for its entities: iterate with filter.All or the batch");
+#endif
             var iterator = _free ?? new Iterator();
             _free = iterator.NextFree;
             iterator.Begin(this, startId);

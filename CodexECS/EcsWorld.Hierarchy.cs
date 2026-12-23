@@ -24,9 +24,9 @@ namespace CodexECS
     {
         /// <summary>The entity's parent, or 0.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ParentOf(int id) => Have<Hierarchy>(id) ? Get<Hierarchy>(id).Parent.GetId() : 0;
+        public int ParentOf(int id) => Have<Hierarchy>(id) ? Look<Hierarchy>(id).Parent.GetId() : 0;
 
-        public int ChildCount(int id) => Have<Hierarchy>(id) ? Get<Hierarchy>(id).ChildCount : 0;
+        public int ChildCount(int id) => Have<Hierarchy>(id) ? Look<Hierarchy>(id).ChildCount : 0;
 
         /// <summary>The topmost entity above this one (itself when it has no parent).</summary>
         public int RootOf(int id)
@@ -51,6 +51,9 @@ namespace CodexECS
         /// </summary>
         public void SetParent(int child, int parent)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(Hierarchy), "world.SetParent");
+#endif
             if (!IsIdValid(child) || parent != 0 && !IsIdValid(parent))
                 throw new EcsException($"SetParent({child}, {parent}): not alive");
             if (parent != 0 && IsWithin(parent, child))
@@ -76,6 +79,9 @@ namespace CodexECS
         /// <summary>Takes an entity, with everything below it, out of its parent. Nothing when it has none.</summary>
         public void Detach(int child)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(Hierarchy), "world.Detach");
+#endif
             if (!Have<Hierarchy>(child))
                 return;
             ref var c = ref Get<Hierarchy>(child);
@@ -112,7 +118,7 @@ namespace CodexECS
                 internal Enumerator(EcsWorld world, int parent)
                 {
                     _world = world;
-                    _next = world.Have<Hierarchy>(parent) ? world.Get<Hierarchy>(parent).FirstChild.GetId() : 0;
+                    _next = world.Have<Hierarchy>(parent) ? world.Look<Hierarchy>(parent).FirstChild.GetId() : 0;
                     Current = 0;
                 }
 
@@ -124,7 +130,7 @@ namespace CodexECS
                     if (_next == 0)
                         return false;
                     Current = _next;
-                    _next = _world.Get<Hierarchy>(Current).Next.GetId();
+                    _next = _world.Look<Hierarchy>(Current).Next.GetId();
                     return true;
                 }
             }
@@ -155,7 +161,7 @@ namespace CodexECS
                 {
                     if (!_world.Have<Hierarchy>(Current))
                         return false;
-                    int down = _world.Get<Hierarchy>(Current).FirstChild.GetId();
+                    int down = _world.Look<Hierarchy>(Current).FirstChild.GetId();
                     if (down != 0)
                     {
                         Current = down;
@@ -164,7 +170,7 @@ namespace CodexECS
                     // Up until something has a next sibling; at the root the walk is over.
                     while (Current != _root)
                     {
-                        ref var at = ref _world.Get<Hierarchy>(Current);
+                        ref readonly var at = ref _world.Look<Hierarchy>(Current);
                         int next = at.Next.GetId();
                         if (next != 0)
                         {
@@ -186,6 +192,9 @@ namespace CodexECS
         /// </summary>
         public void CreateConsecutive(Span<int> ids, in BitMask groupMask)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.CreateConsecutive");
+#endif
             int group = GroupFor(in groupMask);
             while (ids.Length > 0)
             {
@@ -200,6 +209,9 @@ namespace CodexECS
         /// <summary>Adds the components of a mask the entity does not have, with their defaults, as creating it with them would.</summary>
         public void AddComponents(int id, in BitMask mask)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.AddComponents");
+#endif
             foreach (var componentId in mask)
                 if (!Have(componentId, id))
                     ComponentMapping.GetDispatcher(componentId).AddDefault(this, id);
@@ -208,6 +220,9 @@ namespace CodexECS
         /// <summary>The same for one component, by its type's id.</summary>
         public void AddComponent(int componentId, int id)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, ComponentMapping.GetTypeForId(componentId), "world.AddComponent");
+#endif
             if (!Have(componentId, id))
                 ComponentMapping.GetDispatcher(componentId).AddDefault(this, id);
         }

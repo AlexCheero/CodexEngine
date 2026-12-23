@@ -14,6 +14,8 @@ public sealed class BakePanel
     SceneDocument baking;
     /// <summary>Where the game is to start once the bake is done, or null.</summary>
     string playAt;
+    /// <summary>Starts the game's command line, so that the editor can look into it.</summary>
+    public Action<string> Starter;
     bool ended, shown;
     int lines;
 
@@ -58,7 +60,8 @@ public sealed class BakePanel
         say($"baked {baking.Key}{(tiles > 0 ? $"; the layers it writes are another in {tiles} tiles" : "")}", false);
         if (playAt == null) return;
         string line = ProjectCommand.Fill(project.Play, baking.Key, playAt);
-        using (ProjectCommand.Start(line, project.Root, read: false)) say("started " + line, false);
+        if (Starter != null) Starter(line);
+        else using (ProjectCommand.Start(line, project.Root, read: false)) say("started " + line, false);
     }
 
     /// <summary>The part of the view it covers; empty when it is closed.</summary>

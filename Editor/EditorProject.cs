@@ -30,6 +30,10 @@ public sealed class EditorProject
         public string Bake { get; set; }
         /// <summary>The command that starts the game in a scene at a place, the same way.</summary>
         public string Play { get; set; }
+        /// <summary>The command that builds what Play starts, for a restart with the state kept (Docs/PlayInEditor.md): with -p:CodexDevLink=true.</summary>
+        public string Rebuild { get; set; }
+        /// <summary>The command that starts the game so that .NET puts changed code into it while it runs: dotnet watch ... run.</summary>
+        public string Watch { get; set; }
         /// <summary>Folders with textures, besides a Textures folder next to a mesh's own.</summary>
         public string[] Textures { get; set; } = [];
         /// <summary>The folder in the content where imports put the textures of models (Docs/AssetImport.md).</summary>
@@ -40,7 +44,7 @@ public sealed class EditorProject
     public readonly string[] Textures;
     readonly string ImportTextures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
-    public readonly string Bake, Play;
+    public readonly string Bake, Play, Rebuild, Watch;
     public readonly ComponentCatalog Components;
     /// <summary>The game's own assemblies, as the file lists them.</summary>
     public readonly Assembly[] Assemblies;
@@ -59,7 +63,7 @@ public sealed class EditorProject
         Particles = Path.Combine(Root, file.Particles);
         Scenes = Path.Combine(Root, file.Scenes);
         ImportTextures = Path.Combine(Content, file.ImportTextures);
-        Bake = file.Bake; Play = file.Play;
+        Bake = file.Bake; Play = file.Play; Rebuild = file.Rebuild; Watch = file.Watch;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
@@ -97,6 +101,10 @@ public sealed class EditorProject
     /// <summary>Where changes not saved when the editor closed wait for its next start.</summary>
     public string Unsaved => Path.Combine(Root, ".codex", "unsaved");
 
+    /// <summary>Where the state of a running game waits for its next build, and where profiles are saved.</summary>
+    public string LiveState => Path.Combine(Root, ".codex", "live", "state.bin");
+    public string Profiles => Path.Combine(Root, ".codex", "profiles");
+
     /// <summary>Where scenes not saved when the editor closed wait for its next start.</summary>
     public string UnsavedScenes => Path.Combine(Root, ".codex", "unsaved-scenes");
 
@@ -118,6 +126,9 @@ public sealed class EditorProject
 
     /// <summary>Where particle effects not saved when the editor closed wait for its next start.</summary>
     public string UnsavedParticles => Path.Combine(Root, ".codex", "unsaved-particles");
+
+    /// <summary>Where notes on clips and state machines not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedAnimations => Path.Combine(Root, ".codex", "unsaved-animations");
 
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");

@@ -60,7 +60,7 @@ namespace CodexECS
             _world = world;
             _eid = eid;
             _additionalComponents = world.HaveMultipleStorage<T>(eid)
-                ? world.Get<MultipleComponents<T>>(eid).components
+                ? world.Raw<MultipleComponents<T>>(eid).components
                 : null;
         }
 
@@ -85,6 +85,9 @@ namespace CodexECS
                     throw new ArgumentOutOfRangeException(nameof(index));
                 if (index == 0)
                     return ref _world.Get<T>(_eid);
+#if CODEX_ACCESS_CHECKS
+                AccessCheck.Write(_world, ComponentMeta<T>.Id, _eid);
+#endif
                 return ref _additionalComponents[index - 1];
             }
         }
@@ -121,6 +124,9 @@ namespace CodexECS
                 {
                     if (_index == 0)
                         return ref _world.Get<T>(_eid);
+#if CODEX_ACCESS_CHECKS
+                    AccessCheck.Write(_world, ComponentMeta<T>.Id, _eid);
+#endif
                     return ref _additionalComponents[_index - 1];
                 }
             }

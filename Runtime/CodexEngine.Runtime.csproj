@@ -3,6 +3,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The link to the editor (DevLink/, Docs/PlayInEditor.md) can only be opened in a build that has it: Debug, and any the editor makes
+         (it passes -p:CodexDevLink=true). Published and exported games do not; an exporter passes -p:CodexDevLink=false to be sure. -->
+    <CodexDevLink Condition="'$(CodexDevLink)' == '' And '$(Configuration)' == 'Debug' And '$(_IsPublishing)' != 'true'">true</CodexDevLink>
+    <DefineConstants Condition="'$(CodexDevLink)' == 'true'">$(DefineConstants);CODEX_DEVLINK</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../CodexECS/CodexECS.csproj" />

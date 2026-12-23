@@ -45,7 +45,10 @@ A port is done when all of these hold:
 | Page loops | `foreach (var c in filter.Chunks())` or `batch.Chunks()`: `c.Base`, `c.Mask` (bit i = slot `Base + i` matches), `c.Full`; `pool.Page(c)` = the 64 components of the page as a `Span<T>`, slot i at index i in every pool. Write only slots whose bit is set (all of them on a full page). Kernels over a page: `ChunkMath.Within(points, center, radius)` -> 64 bits, the scalar test's bits (AVX2 or scalar); integer kernels for lockstep simulations with integer positions: `Within(xs, ys[, zs], c, rangeSquared)`, `WithinXY<T>` / `WithinXYZ<T>` (a struct page read in place at a field offset) and `Overlapping` / `OverlappingXY<T>` (disc overlap, (r_i + r)^2), exact in 64 bits for values within ±2^30 (`ChunkMath.CoordinateLimit`) | `Structures/FilterChunks.cs`, `Structures/ChunkMath.cs` |
 | System | class deriving `EcsSystem`, constructor `(EcsWorld world)`, `Tick(EcsWorld world)`; attribute `[System(ESystemCategory.FixedUpdate)]` | `EcsSystem.cs`, `Pipeline/SystemCatalog.cs` |
 | Batch system | `EcsBatchSystem`: `Entities`, `Begin`, `Run(EcsFilter.Batch batch, EntityCommandBuffer commands)`, `End`, `PagesPerBatch`, `JoinsGroup` | `EcsBatchSystem.cs` |
-| Parallel job | `filter.ScheduleParallel(body, pagesPerBatch, dependsOn)`; declared access `Declare().Read<T>().Write<T>()`, `Dependency`, `CompleteDependency()` | `Jobs/FilterJobs.cs`, `EcsSystem.cs` |
+| Job system | `EcsJobSystem`: `Run(EntityCommandBuffer commands)`, one job on any thread; needs a declaration | `EcsJobSystem.cs` |
+| Declared access | in the constructor: `Read<T>(world)` gives a `ComponentsReader<T>`, `Write<T>(world)` a `ComponentsPool<T>`, `ReadService<T>(world)` / `WriteService<T>(world)` the service, each declaring it at once; `Declare().Read<T>().Write<T>().ReadResource<T>().WriteResource<T>().Detached().Nothing()` (8.1) | `EcsSystem.cs`, `Jobs/JobDependencies.cs`, `Collections/ComponentsReader.cs` |
+| Parallel job | `filter.ScheduleParallel(body, pagesPerBatch, dependsOn)`; `Dependency`, `CompleteDependency()` | `Jobs/FilterJobs.cs`, `EcsSystem.cs` |
+| What a pipeline does | `pipeline.Describe(Console.Out)`, `pipeline.Profile`, `ExportProfile(path)`; `SyncPointSystem` in the list; `Sequential`, `InlineBelow`; tests: `-c Checked`, `ShuffleSeed`, `JobScheduler.FuzzSeed` (8.2) | `EcsPipeline.*.cs`, `Pipeline/PipelineStages.cs` |
 | Scheduler | `world.Jobs = new RangeWorkers(n).Scheduler`; `JobScheduler.ScheduleRange / Run / Schedule`; `JobScheduler.CurrentThreadIndex` | `Jobs/JobScheduler.cs`, `Runtime/Jobs/RangeWorkers.cs` |
 | Structural changes from jobs | `world.CreateCommandBuffer()` each tick; played back at the next sync point ordered by sort key; `world.ReserveCommands<T>()` once at setup for a T that batches add or set (no allocation at the first such command on a thread) | `Jobs/EntityCommandBuffer.cs`, `EcsWorld.Jobs.cs` |
 | Pipeline | `PipelineAsset.Load(path)` or built in code with `asset.Add<TSystem>(category)`; `new PipelineHost(world, asset)`, `host.Start()`, `host.Tick(category)`; `asset.Where(type => ...)` for a subset; named groups of systems, to any depth: `asset.Group(category, "Frame").Add<TSystem>()`, `host.Switch(category, "Frame", on)`, `host.Tick(category, host.Node(category, "Frame"))` | `Pipeline/PipelineAsset.cs`, `EcsPipeline.cs` |
@@ -279,6 +282,79 @@ stay if the system's header comment names it; the allocation gate (section 14) t
    A page loop only pays where the pages are full: entities created together get neighbouring slots.
 10. Floats are fine for server-authoritative state sync on one CPU architecture. Cross-machine bit-exact determinism
    (input sync, replays across machines) needs `Fix64`; do not promise it for a float simulation.
+
+### 8.1 Systems beside each other
+
+All of this is opt-in: a system that declares nothing runs alone, as it always did. The rule for the rest: with one list
+and one set of declarations, the world after a tick is the same bit for bit with any number of threads, namely what
+running the list in order on one thread gives.
+
+| Kind | How a system says so | Where it runs | Sync point |
+|---|---|---|---|
+| exclusive | plain `EcsSystem`, no declaration | calling thread, in its turn | before it |
+| in turn | plain `EcsSystem` that declares | calling thread, in its turn, beside jobs it does not conflict with; calls `CompleteDependency()` before it touches what it declared | none |
+| batch group | neighbouring `EcsBatchSystem`s | batches on every thread, the caller waits | before and after |
+| detached batch group | neighbours that all declare and say `.Detached()` | `Begin`, the batches and `End` are jobs behind what they conflict with; the caller goes on | none |
+| job system | derives from `EcsJobSystem`, declares | one job on any thread, behind what it conflicts with | none |
+
+1. A sync point finishes every job and applies every recorded command. The systems between two of them are a stage: in
+   it no entity is made or deleted and no component added or removed, so filters and `Has` need no declaration.
+2. Two systems conflict when one writes a component or resource the other reads or writes. The earlier in the list then
+   finishes before the later starts. Marks of `Order()` count: `Needs` reads the mark, `Makes` and `Ends` write it, and
+   `After` / `Before` a system keeps the two apart.
+3. Declare by taking things through the helpers, so that what is used and what is declared cannot drift apart:
+
+   ```csharp
+   sealed class SteerSystem : EcsBatchSystem
+   {
+       readonly ComponentsPool<Velocity> velocities; readonly ComponentsReader<Goal> goals; readonly Grid grid;
+       public override EcsFilter Entities { get; }
+       public SteerSystem(EcsWorld world)
+       {
+           velocities = Write<Velocity>(world); goals = Read<Goal>(world); grid = ReadService<Grid>(world);
+           Declare().Detached();
+           Entities = world.Filter().With<Velocity>().With<Goal>().Build();
+       }
+   ```
+   The helpers refuse a tag (it has no value; `Has` is free). `Declare().Write<PhysicsBodies>()` with a component no
+   entity owns still stands for a shared thing.
+4. **What a system accepts by detaching:** it does not see commands recorded earlier in its stage, and its own are applied
+   at the end of the stage. If it needs them, leave it not detached or put a `SyncPointSystem` before it in the list (it
+   may stand in a category more than once).
+5. In a detached or job system: iterate `filter.All` or the batch, never a filter's `foreach`, rows or `First`; take no
+   command buffer (one is given); no `world.Add`, `Create`, `Sync`, `ScheduleParallel`. A detached group's `End` has no
+   buffer: a job system after the group records what comes of it. A job of its own is made with
+   `world.Jobs.ScheduleRange` and completed before `Run` returns.
+6. One exclusive system between them cuts the stage in two: let the cheap plain systems in between declare as well.
+7. Small job systems, and detached groups of one batch, run on the calling thread while they take less than
+   `pipeline.InlineBelow` (20 microseconds) on average. That is timing choosing a place, which cannot change a result.
+   `Sequential`, of the pipeline, of a node or of a group in a `*.pipeline.json`, puts all detached and job systems there;
+   batch groups that are not detached still use every thread.
+8. `Draw` takes neither kind: `PipelineAsset.Build` refuses them there. A failure in a job is thrown by `Tick` at the next
+   sync point, the first in list order; systems after it may have run by then.
+
+### 8.2 Proving the declarations
+
+1. **`-c Checked`** is Release with the symbol `CODEX_ACCESS_CHECKS` (engine `Directory.Build.props`; in any other
+   configuration `-p:CodexAccessChecks=true`). In it an undeclared access by a declaring system throws an
+   `EcsAccessException` that names the system, the type and what to write instead, on the first tick and with no thread
+   needed: a write or read not declared, a batch touching another entity's component that the group writes, a structural
+   change, a filter's `foreach` or the world's lock on a worker's path, a second command buffer, a service not declared, a
+   component touched before `CompleteDependency()`. A service taken in the constructor with `world.Service` refuses a
+   detached or job system and is a line of `pipeline.AccessWarnings` for one in turn. A batch group is held to its
+   declarations only when all its members have one. A game's own project is not optimized in this configuration unless it
+   says so (`<Optimize Condition="'$(Configuration)' == 'Checked'">true</Optimize>`).
+2. **What the trap does not see:** what a system does with a service it holds (writing one it took with `ReadService`),
+   static fields, a reference kept from an earlier tick, slots of a page beside the batch's own entities. A writable reference used only to read counts as a write: take a reader.
+3. **`pipeline.ShuffleSeed`** finds those: without threads (`world.Jobs` null, or `Sequential`) it runs detached and job
+   systems as late as the declarations allow, in a random order that respects them, and batches in a random order. Hash
+   the world after each tick: every seed must give the hash of seed 0. One that does not repeats exactly, so bisect by
+   seed, then tick, then stage.
+4. **`JobScheduler.FuzzSeed`** (checked build only) makes threads take ready jobs at random, for long runs.
+5. **`pipeline.Describe(Console.Out)`** prints each group's systems with their kind, stage and what they wait for and why,
+   and the reason of every sync point. After ticks with `Profile` on it adds the times and "with unlimited threads this
+   cannot run faster than": look there before writing more declarations. `ExportProfile(path)` gives the same times to the
+   editor (`Docs/Editor.md`, `--profile`).
 
 ## 9. One entity acting on another
 

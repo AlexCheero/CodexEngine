@@ -23,6 +23,9 @@ namespace CodexECS
         /// </summary>
         public EntityCommandBuffer CreateCommandBuffer()
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Buffer(this);
+#endif
             if (_commandBuffersInUse == _commandBuffers.Count)
             {
                 var made = new EntityCommandBuffer(this, Jobs?.ThreadCount ?? 1);
@@ -64,6 +67,9 @@ namespace CodexECS
         /// </summary>
         public void Sync()
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.Sync");
+#endif
             _dependencies?.CompleteAll();
             if (_commandBuffersInUse == 0)
                 return;
@@ -104,8 +110,17 @@ namespace CodexECS
             TryService<T>(out var service) ? service
                 : throw new EcsException($"the world has no {typeof(T).Name} service");
 
+#if CODEX_ACCESS_CHECKS
+        /// <summary>Told of every service that is looked up: the pipeline listens while it constructs a system.</summary>
+        internal event Action<Type> ServiceTaken;
+#endif
+
         public bool TryService<T>(out T service) where T : class
         {
+#if CODEX_ACCESS_CHECKS
+            ServiceTaken?.Invoke(typeof(T));
+            AccessCheck.Service(this, typeof(T));
+#endif
             int index = ServiceSlot<T>.Index;
             service = index < _services.Length ? (T)_services[index] : null;
             return service != null;

@@ -28,6 +28,15 @@ public abstract class ComponentType
     public abstract void Remove(EcsWorld world, int id);
     /// <summary>The value as a prefab's default, written without boxing at each spawn.</summary>
     public abstract IComponentDefault Prototype(object value);
+
+    /// <summary>The same for a type no catalog has (<see cref="NotAuthoredAttribute"/>, private): null when it holds references or is no plain component.</summary>
+    public static ComponentType Of(Type type)
+    {
+        if (!type.IsValueType || type.ContainsGenericParameters || !typeof(IComponent).IsAssignableFrom(type) || ComponentCatalog.HoldsReferences(type)) return null;
+        var made = (ComponentType)Activator.CreateInstance(typeof(ComponentType<>).MakeGenericType(type));
+        made.Name = type.Name;
+        return made;
+    }
 }
 
 sealed class ComponentType<T> : ComponentType where T : struct, IComponent
@@ -85,7 +94,7 @@ public sealed class ComponentCatalog
         }
     }
 
-    static bool HoldsReferences(Type type) => (bool)typeof(RuntimeHelpers).GetMethod(nameof(RuntimeHelpers.IsReferenceOrContainsReferences)).MakeGenericMethod(type).Invoke(null, null);
+    internal static bool HoldsReferences(Type type) => (bool)typeof(RuntimeHelpers).GetMethod(nameof(RuntimeHelpers.IsReferenceOrContainsReferences)).MakeGenericMethod(type).Invoke(null, null);
 }
 
 /// <summary>Component values as JSON and back, field by field, for any unmanaged struct.</summary>
@@ -101,6 +110,8 @@ public static class ComponentJson
         }
     }
     static readonly Dictionary<Type, FieldInfo[]> fieldsOf = new();
+    /// <summary>Types were changed while the program runs (<see cref="DevLink.HotReload"/>).</summary>
+    internal static void Forget() { lock (fieldsOf) fieldsOf.Clear(); }
 
     /// <summary>The length and element type of an inline buffer (<see cref="InlineArrayAttribute"/>), or null.</summary>
     public static (int Length, Type Element)? InlineArray(Type type) =>

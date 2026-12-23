@@ -8,5 +8,12 @@ namespace CodexECS
         internal static readonly SparseSet<Func<EcsWorld, int, ComponentStorage>> FactoryMethods;
 
         static PoolFactory() => FactoryMethods = new ();
+
+        // (as ComponentMapping.Add: from whichever thread uses a component type first)
+        internal static void Add(int id, Func<EcsWorld, int, ComponentStorage> factory)
+        {
+            lock (FactoryMethods)
+                FactoryMethods.Add(id, factory);
+        }
     }
 }

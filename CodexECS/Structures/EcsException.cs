@@ -2,7 +2,7 @@
 
 namespace CodexECS
 {
-    class EcsException : Exception
+    public class EcsException : Exception
     {
         public EcsException(string msg) : base(msg) { }
     }

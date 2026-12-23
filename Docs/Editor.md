@@ -62,7 +62,8 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Textures` | texture folders besides the `Textures` folder next to a mesh's own |
 | `Sources`, `ImportTextures`, `Importers`, `ImportManifest`, `Blender` | what is imported and how (`Docs/AssetImport.md`) |
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
-| `Play` | the command `PLAY HERE` starts the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
+| `Play` | the command `PLAY` and `PLAY HERE` start the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
+| `Rebuild`, `Watch` | the commands that build it for a restart with its state kept, and that run it under `dotnet watch` (`Docs/PlayInEditor.md`) |
 
 To set a game up:
 
@@ -167,7 +168,8 @@ An image has a `SymmetryOf` that names the first of its group. It is turned as a
 - `BAKE`, beside `NEW`, runs the project's `Bake` with `{scene}` (the scene's name) and `{at}` (where the view stands, as `--at` takes it: x,y,z,yaw,pitch) filled in, on the files as they are saved. Its output shows over the foot of the view, `x` stops it and then closes the panel. It went well when it ends with 0; the terrain's layers marked `"Derived": true` are then read again.
 - A project without a `Bake` gets the stock one, `--bake`: cells for the engine's `SceneCells` in `Baked/Scenes/<scene>` under the content folder, as large as the scene's source cells. What is wrong with the scene is listed by entity, and then nothing is written. On the command line `--far 8,30` adds coarser cells for far away (`README.md`, "The bake and the run-time cells").
 - `BAKED CELLS` beside `LOAD ALL` draws the borders of the cells the stock bake made, in violet.
-- `PLAY HERE` saves, bakes and, when that went well, starts `Play`. The game is left to itself: it runs on when the editor closes.
+- `PLAY HERE` saves, bakes and, when that went well, starts `Play`. A game that is running is ended first. It runs on when the editor closes.
+- The game started, its buttons at the foot of the window (`PLAY`, `PAUSE`, `STEP`, `STOP`), its entities (`LIVE`, F7) and what its frames take (`PROFILER`, F8): `Docs/PlayInEditor.md`.
 - To see a change in a game that is already running, the game calls `SceneCells.Watch()` (`README.md`, "The bake and the run-time cells"); then `SAVE` and `BAKE` are enough.
 
 The editor knows nothing of what a bake writes. The command is run by `Editor/ProjectCommand.cs`.
@@ -228,6 +230,30 @@ starts there. `Docs/Particles.md` has the rest: the files, the fields, checking 
 - `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
 - Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 
+### The animation
+
+`ANIMATION` (M) shows the game's sets of clips (`*.cxanim`) and state machines (`*.animator.json`) in place of the prefabs; M again goes back. `--animation [Folder/file]` starts there, `--capture f.png` takes a picture, and `ASSETS` opens either with a double click. `Docs/Animation.md` has the files and how a game plays them.
+
+The body moves in the middle. `MOVE` lets it go where its root motion takes it, `BONES`, `NAMES` and `MESH` say what is drawn. The mesh is the `.skin` beside the set by the same name, or the one chosen under `MESH TO SHOW IT ON` (kept in `.codex/view`); its bones must be in the skeleton by name. Without one the skeleton is drawn.
+
+A set of clips:
+
+1. Choose the clip in the list at the left (up, down). Space plays and holds it; drag in the timeline or press left and right for a frame.
+2. `ADD EVENT` (E) puts an event at the moment shown. Drag it along the timeline; its name, time, value and text are at the right. Del takes it out.
+3. At the right are the clip's loop flag and whether its root motion is used. `AS ITS FILE HAS IT` forgets what was said about the clip.
+4. SAVE writes `<name>.clips.json` beside the set, with what differs from the set's own file and nothing else. An import may write the set anew: the notes stay.
+
+A state machine:
+
+1. `NEW MACHINE` makes one by the name in the box, over the set shown.
+2. The states are under the picture: `ADD STATE`; drag a state to move it, drag the ground to slide all. The amber frame is where the layer starts, the green bar how far the state is that is playing.
+3. A transition: right click a state (or `ANY STATE`), then click the one it goes to. It starts with an exit time of 1; click the head at the line's middle for its conditions, blend time and what may cut it short.
+4. A state's `WHAT IT PLAYS`: a clip, or a blend of children by one parameter, by two, or each by its own. Drag in a blend's picture to set its parameters, drag a child's dot to move it.
+5. Left: the parameters with the values the preview has now, layers, masks, limbs and the bones that look. `+` adds one, a click shows it at the right. A name is given with Enter, and what names the thing follows.
+6. What keeps the machine from running is said in red at the right; until it is put right nothing plays.
+
+Limb goals and looking are the game's to give, so the preview does not show them. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-animations`).
+
 ### The pipelines
 
 `PIPELINES` (P) shows the game's pipelines in place of the prefabs; P again goes back. `--pipeline [name]` starts there, `--select` then names a system or a group's path (`Frame/Shadows`), and `--capture f.png` takes a picture. Those kept in a `*.pipeline.json` are edited here; one built in code is read-only, and the line over its systems says so (`built in code: Pipeline.Build`).
@@ -242,7 +268,7 @@ Which there are is found, not listed (`Editor/PipelineCatalog.cs`):
 A pipeline put together anywhere else (inside a method of the game's window, or in an assembly not listed) is not shown. Nor is one that is filled by hand as an `EcsPipeline` (`Register` calls, as MassFrontier's `MatchPipeline.Build` does): there is no `PipelineAsset` to find.
 
 - Left: the pipelines, and every component their systems name with how many do. Click a component to mark its systems; the others go dim, or away with `ONLY ITS SYSTEMS`. The end of a system's row then says what it does with it.
-- Middle: the systems by category, in the order they tick, with their groups (`README.md`, "Pipelines and jobs") as a tree: `-` and `+` fold a group, and its row says how many systems are below it. An included file's group starts folded, its rows dimmed: they are changed in their own file (`OPEN` on the right). A coloured bar joins batch systems that run as one parallel group (the two colours only tell neighbours apart). `jobs`: it declares its access and may run beside jobs. `off`, `ticks paused`: the entry's flags. A row that is dim is off, itself or by a group above it. Red: an error, the pipeline cannot be built (an order statement that does not hold, or a system no loaded assembly has). Amber: a warning. A folded group takes the colour of what is in it.
+- Middle: the systems by category, in the order they tick, with their groups (`README.md`, "Pipelines and jobs") as a tree: `-` and `+` fold a group, and its row says how many systems are below it. An included file's group starts folded, its rows dimmed: they are changed in their own file (`OPEN` on the right). A coloured bar joins batch systems that run as one parallel group (the two colours only tell neighbours apart). The kind word: `exclusive`, `in turn` (it declares its access and may run beside jobs), `batch`, `detached` or `job` (`Docs/EcsFirstPlaybook.md`, 8.1). In a category with a detached or job system a line stands at every sync point with its reason; in the others every system runs by itself and the lines are left out. `off`, `ticks paused`: the entry's flags. A row that is dim is off, itself or by a group above it. Red: an error, the pipeline cannot be built (an order statement that does not hold, or a system no loaded assembly has). Amber: a warning. A folded group takes the colour of what is in it.
 - Right: the selected system: its summary and source line (click to open the file), what it states about its order (`ORDER`: what is wrong, what it needs and from which system, what it makes and for which), how it runs, what gates it, its parallel group, filters, components and services. For a group: its systems and the marks they make and need taken together, those from outside apart. With nothing selected (`n ERRORS, n WARNINGS`): everything that is wrong.
 
 Editing a file:
@@ -259,7 +285,13 @@ Editing a file:
 | `SAVE` (Ctrl+S), `RELOAD` | refused when the file changed on disk since it was read; `SAVE` again overwrites it |
 | `NEW` | an empty `Pipelines/<name>.pipeline.json` in the content |
 
-What would leave a file that cannot be read or built (a system twice in a category, two groups of one name side by side, a ring of includes) is refused and said. An order error is not: it shows in red until the list is put right. What is not saved when the editor closes waits in `.codex/unsaved-pipelines` and is taken up at the next start.
+What would leave a file that cannot be read or built (a system twice in a category, two groups of one name side by side, a ring of includes) is refused and said. An order error is not: it shows in red until the list is put right. Only `SyncPointSystem` may stand in a category more than once. What is not saved when the editor closes waits in `.codex/unsaved-pipelines` and is taken up at the next start.
+
+In a category with stages the selected system's panel has `WAITS FOR` (the systems of its stage that finish first, and the component, service or mark that causes it) and `RUNS BESIDE` (those it can overlap with). A selected group has the switch `sequential` (`"Sequential": true` in the file): its detached and job systems run on the calling thread.
+
+An amber warning says when a declaring system's compiled code sets a component it declares no write of, or adds or removes one in the world itself. It is read from the system's own methods, so it misses what a helper does and can point at a local copy; the `Checked` build knows.
+
+`--pipeline name --profile times.json` shows what `EcsPipeline.ExportProfile` wrote (switch `pipeline.Profile` on, let the game tick, call it): each system's microseconds a tick, the critical path marked, and at the head of each category its time in order and the least it could take with unlimited threads.
 
 `CodexEditor.exe --check-pipelines [name begins] [--project ...]` opens no window: it prints every problem of every pipeline found and exits with 1 when one has an error.
 
