@@ -31,7 +31,7 @@ internal struct SurfacePoint : IVertexType
 public sealed class StaticMeshRenderer : IDisposable
 {
     internal sealed record Span(int Start,int Primitives,Texture2D Map,float Cutoff,MapSlot Normal,MapSlot Mask,
-        MapSlot Glow,Vector4 Factors,Vector3 Emission,bool Blend);
+        MapSlot Glow,Vector4 Factors,Vector3 Emission,bool Blend,int Slot=-1);
     /// <summary>
     /// One material map, shared by every surface that uses it. Until a worker has read the file and
     /// <see cref="StreamMaps"/> has uploaded it, surfaces draw its built-in stand-in, so a model or fighter
@@ -47,9 +47,10 @@ public sealed class StaticMeshRenderer : IDisposable
     /// <summary>Collects triangles by base texture, cutoff and authored material. Opaque spans come first.</summary>
     sealed class Grouping(StaticMeshRenderer owner,string model,Func<string,Texture2D> texture = null)
     {
-        readonly Dictionary<(string Texture,float Cutoff,SurfaceMaterial Material),List<int>> groups=new();
+        readonly Dictionary<(string Texture,float Cutoff,SurfaceMaterial Material,int Slot),List<int>> groups=new();
         readonly Dictionary<(string,uint),SurfaceMaterial> known=new();
-        public void Add(DrawSurface surface,int[] indices,uint[] colors,int firstVertex)
+        /// <param name="slot">The surface's place in its mesh, where that is kept (<see cref="KeepSurfaces"/>), or -1.</param>
+        public void Add(DrawSurface surface,int[] indices,uint[] colors,int firstVertex,int slot=-1)
         {
             // A surface merged by the baker can hold several tints of one texture, each its own material.
             List<int> faces=null;uint current=0;
@@ -61,7 +62,7 @@ public sealed class StaticMeshRenderer : IDisposable
                     current=color;
                     if(!known.TryGetValue((surface.Texture,color),out var material))
                         known.Add((surface.Texture,color),material=owner.materials.Find(surface.Texture,new Color{PackedValue=color}.ToVector4(),model));
-                    var key=(surface.Texture,surface.Cutoff,material);
+                    var key=(surface.Texture,surface.Cutoff,material,slot);
                     if(!groups.TryGetValue(key,out faces))groups.Add(key,faces=new());
                 }
                 faces.Add(indices[i]+firstVertex);faces.Add(indices[i+1]+firstVertex);faces.Add(indices[i+2]+firstVertex);
@@ -76,7 +77,7 @@ public sealed class StaticMeshRenderer : IDisposable
                     var m=key.Material;
                     if(m.Blend!=blend)continue;
                     spans.Add(new(indices.Count,faces.Count/3,texture!=null?texture(key.Texture):owner.Texture(key.Texture),key.Cutoff,
-                        owner.Map(m.Normal,FlatNormal),owner.Map(m.Mask,PlainMask),owner.Map(m.Glow,NoGlow),m.Factors,m.Emission,m.Blend));
+                        owner.Map(m.Normal,FlatNormal),owner.Map(m.Mask,PlainMask),owner.Map(m.Glow,NoGlow),m.Factors,m.Emission,m.Blend,key.Slot));
                     indices.AddRange(faces);
                 }
             return (indices.ToArray(),spans.ToArray());
@@ -88,6 +89,9 @@ public sealed class StaticMeshRenderer : IDisposable
         internal readonly IndexBuffer Indices;
         internal readonly Span[] Spans;
         public readonly BoundingSphere Bounds;
+        static int made;
+        /// <summary>A number of its own, to sort by.</summary>
+        internal readonly int Number=Interlocked.Increment(ref made);
         /// <summary>Has surfaces for <see cref="DrawBlended"/>.</summary>
         public bool HasBlended => Spans.Length>0 && Spans[^1].Blend;
 
@@ -98,6 +102,8 @@ public sealed class StaticMeshRenderer : IDisposable
             var vertices=new List<SurfacePoint>();
             var min=new Vector3(float.MaxValue);var max=new Vector3(float.MinValue);
             var groups=new Grouping(owner,model,texture);
+            // (surfaces of several meshes in one batch have no place of their own to name a material by)
+            bool keep=owner.KeepSurfaces && entries is ICollection<(Geometry,Matrix)>{Count:1};
             foreach(var (g,world) in entries)
             {
                 var normal=Matrix.Transpose(Matrix.Invert(world));
@@ -113,7 +119,7 @@ public sealed class StaticMeshRenderer : IDisposable
                         Tangent=new(Vector3.Normalize(Vector3.TransformNormal(t,world)),g.Tangents[k+3]),Uv=new(g.Uvs[i*2],g.Uvs[i*2+1]),
                         Color=new Color{PackedValue=g.Colors[i]}});
                 }
-                foreach(var s in g.Surfaces)groups.Add(s,g.Indices,g.Colors,first);
+                for(int i=0;i<g.Surfaces.Length;i++)groups.Add(g.Surfaces[i],g.Indices,g.Colors,first,keep?i:-1);
             }
             var (indices,spans)=groups.Build();
             (Vertices,Indices)=Upload(owner.gpu,vertices.ToArray(),indices);
@@ -179,8 +185,10 @@ public sealed class StaticMeshRenderer : IDisposable
     readonly ConcurrentQueue<(MapSlot Slot, TextureData Data, ExceptionDispatchInfo Error)> arrived = new();
     int reading;
     readonly ConcurrentDictionary<string, Lazy<TextureData>> shared = new();
-    readonly BlendState blended = new()
+    /// <summary>What <see cref="DrawBlended(Batch,Matrix,EffectTechnique,bool)"/> draws with: premultiplied colour over what is there.</summary>
+    internal static readonly BlendState Over = new()
     {
+        Name = "CodexEngine.Over",
         // Glass leaves the eye distance held in the target's alpha to the surface behind it.
         ColorSourceBlend = Blend.One, ColorDestinationBlend = Blend.InverseSourceAlpha,
         AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One
@@ -200,6 +208,11 @@ public sealed class StaticMeshRenderer : IDisposable
     };
 
     public Matrix ViewProjection { get; private set; }
+    /// <summary>
+    /// Meshes loaded from now on keep the surfaces of their file apart, though they look alike, so each can have a material. A
+    /// <see cref="MaterialLibrary"/> sets it.
+    /// </summary>
+    public bool KeepSurfaces { get; set; }
     public Effect Material => shader;
     public bool InspectFrame { get; set; }
 
@@ -415,30 +428,35 @@ public sealed class StaticMeshRenderer : IDisposable
         gpu.SamplerStates[0]=SurfaceSampler;
     }
     /// <summary>Draws the opaque surfaces. A shadow pass passes <paramref name="everySurface"/> so glass casts too.</summary>
-    public void Draw(Batch batch,Matrix transform,EffectTechnique technique = null,bool everySurface = false)
+    public void Draw(Batch batch,Matrix transform,EffectTechnique technique = null,bool everySurface = false) => Draw(batch,transform,technique,everySurface,null);
+    /// <summary>The same without the surfaces that have a material, which <see cref="MaterialDraws"/> draws.</summary>
+    public void Draw(Batch batch,Matrix transform,EffectTechnique technique,bool everySurface,MaterialSet materials)
     {
         shader.CurrentTechnique=technique ?? (InspectFrame ? frameTechnique : surfaceTechnique);world.SetValue(transform);
-        DrawSpans(batch,false,everySurface);
+        DrawSpans(batch,false,everySurface,materials);
     }
     /// <summary>
     /// Draws the blended surfaces over the finished opaque scene with a technique that returns premultiplied colour.
     /// <paramref name="everySurface"/>: the opaque ones too, for a mesh seen through as a whole.
     /// </summary>
-    public void DrawBlended(Batch batch,Matrix transform,EffectTechnique technique,bool everySurface = false)
+    public void DrawBlended(Batch batch,Matrix transform,EffectTechnique technique,bool everySurface = false) => DrawBlended(batch,transform,technique,everySurface,null);
+    /// <summary>The same without the surfaces that have a material, which <see cref="MaterialDraws"/> draws.</summary>
+    public void DrawBlended(Batch batch,Matrix transform,EffectTechnique technique,bool everySurface,MaterialSet materials)
     {
         if(!everySurface && !batch.HasBlended)return;
         var blend=gpu.BlendState;var depth=gpu.DepthStencilState;
-        gpu.BlendState=blended;gpu.DepthStencilState=DepthStencilState.DepthRead;
+        gpu.BlendState=Over;gpu.DepthStencilState=DepthStencilState.DepthRead;
         shader.CurrentTechnique=technique;world.SetValue(transform);
-        DrawSpans(batch,true,everySurface);
+        DrawSpans(batch,true,everySurface,materials);
         gpu.BlendState=blend;gpu.DepthStencilState=depth;
     }
-    void DrawSpans(Batch batch,bool blend,bool every)
+    void DrawSpans(Batch batch,bool blend,bool every,MaterialSet materials)
     {
+        if(materials!=null && !Bare(batch,materials))return;
         gpu.SamplerStates[0]=SurfaceSampler;gpu.SamplerStates[3]=SurfaceSampler;gpu.SamplerStates[4]=SurfaceSampler;gpu.SamplerStates[5]=SurfaceSampler;
         gpu.SetVertexBuffer(batch.Vertices);gpu.Indices=batch.Indices;
         foreach(var span in batch.Spans){
-            if(!every && span.Blend!=blend)continue;
+            if(!every && span.Blend!=blend || materials?.Of(span.Slot)!=null)continue;
             albedo.SetValue(span.Map);cutoff.SetValue(span.Cutoff);
             normalMap?.SetValue(span.Normal.Current);maskMap?.SetValue(span.Mask.Current);glowMap?.SetValue(span.Glow.Current);
             factors?.SetValue(span.Factors);emission?.SetValue(span.Emission);blendedSurface?.SetValue(span.Blend?1f:0f);
@@ -446,12 +464,17 @@ public sealed class StaticMeshRenderer : IDisposable
             gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,batch.Vertices.VertexCount,span.Start,span.Primitives);
         }
     }
+    /// <summary>Whether some surface has no material.</summary>
+    static bool Bare(Batch batch,MaterialSet materials)
+    {
+        foreach(var span in batch.Spans)if(materials.Of(span.Slot)==null)return true;
+        return false;
+    }
     public bool Visible(BoundingSphere bounds) => frustum.Intersects(bounds);
 
     public void Dispose()
     {
         foreach (var texture in textures.Values) texture.Dispose();
         shader.Dispose();
-        blended.Dispose();
     }
 }

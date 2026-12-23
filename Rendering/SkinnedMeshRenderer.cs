@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using CodexEngine.Rendering.Frame;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -40,6 +41,8 @@ public sealed class SkinnedMeshRenderer : IDisposable
         internal readonly Vector3 Emission;
         internal readonly float Cutoff;
         internal readonly bool Blend;
+        /// <summary>Its place in the file, by which it is given a material.</summary>
+        internal int Slot;
         /// <summary>Its material maps out of the texture table (<see cref="MaterialMaps.Bits"/>); zero: none.</summary>
         internal Vector4 SurfaceMaps;
         readonly int[] boneIndices;
@@ -198,7 +201,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         try
         {
             for (int i = 0; i < parts.Length; i++)
-                parts[i] = new Part(gpu, data[i], surfaces) { SurfaceMaps = MapsOf?.Invoke(data[i].Texture.Name) ?? default };
+                parts[i] = new Part(gpu, data[i], surfaces) { Slot = i, SurfaceMaps = MapsOf?.Invoke(data[i].Texture.Name) ?? default };
         }
         catch { foreach (var part in parts) part?.Dispose(); throw; }
         return parts;
@@ -220,7 +223,10 @@ public sealed class SkinnedMeshRenderer : IDisposable
     {
         Begin(technique ?? (inspectFrame ? frameTechnique : surfaceTechnique), world, viewProjection, eye);
         foreach (var part in parts)
-            if (!opaqueOnly || !part.Blend) DrawPart(part, bones);
+        {
+            if (worn?.Of(part.Slot) is { } material) DrawWorn(part, material, bones, world);
+            else if (!opaqueOnly || !part.Blend) DrawPart(part, bones);
+        }
     }
 
     /// <summary>Draws the blended parts by their alpha, without writing depth, using a technique that returns premultiplied colour.</summary>
@@ -228,7 +234,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         Vector3 eye, EffectTechnique technique)
     {
         bool any = false;
-        foreach (var part in parts) any |= part.Blend;
+        foreach (var part in parts) any |= worn?.Of(part.Slot) is { } material ? Belongs(material) : part.Blend;
         if (!any) return;
         var blend = gpu.BlendState;
         var depth = gpu.DepthStencilState;
@@ -236,9 +242,75 @@ public sealed class SkinnedMeshRenderer : IDisposable
         gpu.DepthStencilState = DepthStencilState.DepthRead;
         Begin(technique, world, viewProjection, eye);
         foreach (var part in parts)
-            if (part.Blend) DrawPart(part, bones);
+        {
+            if (worn?.Of(part.Slot) is { } material) DrawWorn(part, material, bones, world);
+            else if (part.Blend) DrawPart(part, bones);
+        }
         gpu.BlendState = blend;
         gpu.DepthStencilState = depth;
+    }
+
+    // What is worn by the mesh drawn next.
+    FrameContext frame;
+    MaterialSet worn;
+    MaterialPass wornPass;
+    Matrix wornView;
+    Runtime.Entities.MaterialTweak wornTweak;
+    Vector3 wornTint;
+    float wornOpacity;
+    int turn, wornFrame = -1;
+
+    /// <summary>
+    /// Gives the next draws materials: a part that has one is drawn by the engine's MaterialSkinned effect in the frame's light, or by
+    /// its material's own, and the others as before. Call it before <see cref="Draw"/> (<see cref="MaterialPass.Opaque"/> or
+    /// <see cref="MaterialPass.Shadow"/>) and before <see cref="DrawBlended"/> (<see cref="MaterialPass.Glass"/>): parts that do not
+    /// belong to the pass are left out.
+    /// </summary>
+    /// <param name="frame">With its <see cref="FrameContext.Materials"/>.</param>
+    /// <param name="materials">Of the mesh's .skin file (<see cref="MaterialLibrary.For(Runtime.Entities.Symbol)"/>); null: none from now on.</param>
+    /// <param name="viewProjection">What the draws are given too.</param>
+    public void Wear(FrameContext frame, MaterialSet materials, MaterialPass pass, in Matrix viewProjection, Vector3 tint, float opacity, in Runtime.Entities.MaterialTweak tweak)
+    {
+        worn = materials;
+        if (materials == null) return;
+        if (wornFrame != frame.Materials.Frames || this.frame != frame || wornPass != pass || wornView != viewProjection)
+        {
+            turn = MaterialDraws.NextTurn();
+            wornFrame = frame.Materials.Frames; this.frame = frame; wornPass = pass; wornView = viewProjection;
+        }
+        wornTint = tint; wornOpacity = opacity; wornTweak = tweak;
+    }
+
+    bool Belongs(Material material) => wornPass switch
+    {
+        MaterialPass.Opaque => !material.SeenThrough && wornOpacity >= 1, MaterialPass.Glass => material.SeenThrough || wornOpacity < 1, _ => material.CastsShadows
+    };
+
+    void DrawWorn(Part part, Material material, ReadOnlySpan<Matrix> bones, in Matrix world)
+    {
+        if (!Belongs(material)) return;
+        var library = frame.Materials;
+        var effect = library.SkinnedOf(material, out var values);
+        library.Light(effect, frame, in wornView, wornPass != MaterialPass.Shadow, turn);
+        MaterialEffect.Set(values, library);
+        FillPalette(part, bones);
+        effect.Palette.SetValue(palette);
+        effect.World.SetValue(world);
+        if (effect.BoneNumbers != null) { FillNumbers(part); effect.BoneNumbers.SetValue(numbers); }
+        effect.Tint?.SetValue(part.Tint);
+        var c = wornTweak.Color; var e = wornTweak.Emissive; var own = wornTweak.Custom; var scale = part.TintScale;
+        effect.SkinTint.SetValue(new Vector4(wornTint.X * c.X * scale.X, wornTint.Y * c.Y * scale.Y, wornTint.Z * c.Z * scale.Z, wornOpacity * scale.W));
+        effect.SkinGlow?.SetValue(new Vector4(e.X, e.Y, e.Z, wornTweak.Roughness));
+        effect.SkinCustom?.SetValue(new Vector4(own.X, own.Y, own.Z, own.W));
+        effect.SkinMaterial.SetValue((float)material.Row);
+        var technique = wornPass switch { MaterialPass.Shadow => effect.Shadow, MaterialPass.Glass => effect.Glass, _ => frame.NumbersObjects ? effect.Moving : effect.Opaque };
+        effect.Effect.CurrentTechnique = technique;
+        library.Bind();
+        gpu.SetVertexBuffer(part.Vertices);
+        gpu.Indices = part.Indices;
+        technique.Passes[0].Apply();
+        gpu.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, part.Vertices.VertexCount, 0, part.Indices.IndexCount / 3);
+        library.Release();
     }
 
     void Begin(EffectTechnique technique, Matrix world, Matrix viewProjection, Vector3 eye)
@@ -250,7 +322,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         gpu.SamplerStates[0] = gpu.SamplerStates[3] = gpu.SamplerStates[4] = gpu.SamplerStates[5] = StaticMeshRenderer.SurfaceSampler;
     }
 
-    void DrawPart(Part part, ReadOnlySpan<Matrix> bones)
+    void FillPalette(Part part, ReadOnlySpan<Matrix> bones)
     {
         for (int k = 0; k < part.Bones.Length; k++)
         {
@@ -259,13 +331,23 @@ public sealed class SkinnedMeshRenderer : IDisposable
             palette[3*k+1] = new Vector4(m.M12, m.M22, m.M32, m.M42);
             palette[3*k+2] = new Vector4(m.M13, m.M23, m.M33, m.M43);
         }
+    }
+
+    void FillNumbers(Part part)
+    {
+        var given = followed != null ? followed.Numbers : default;
+        var places = MemoryMarshal.Cast<Vector4, float>(numbers.AsSpan());
+        for (int k = 0; k < part.Bones.Length; k++)
+            places[k] = part.Bones[k] < given.Length ? given[part.Bones[k]] : 0;
+    }
+
+    void DrawPart(Part part, ReadOnlySpan<Matrix> bones)
+    {
+        FillPalette(part, bones);
         paletteParameter.SetValue(palette);
         if (numbersParameter != null)
         {
-            var given = followed != null ? followed.Numbers : default;
-            var places = MemoryMarshal.Cast<Vector4, float>(numbers.AsSpan());
-            for (int k = 0; k < part.Bones.Length; k++)
-                places[k] = part.Bones[k] < given.Length ? given[part.Bones[k]] : 0;
+            FillNumbers(part);
             numbersParameter.SetValue(numbers);
         }
         mapParameter.SetValue(part.Map);

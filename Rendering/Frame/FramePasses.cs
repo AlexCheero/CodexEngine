@@ -61,6 +61,7 @@ public sealed class FrameBeginPass : FramePass
         if (Frame.MakeScene() && Frame.Host != null) StockFrame.Check(Frame.Host);
         if (Frame.SmoothsInTime) Frame.Jittered = Frame.Temporal.Jitter(Frame.Projection, Frame.Scene.Width, Frame.Scene.Height);
         if (Frame.HasTerrain) Frame.SeeTerrain();
+        Frame.Materials?.Update();
         Frame.Shown = null;
         Frame.SunShadowsReady = Frame.LocalShadowsReady = false;
     }
@@ -141,13 +142,17 @@ public sealed class SunShadowPass : FramePass
             map.BeginCascade(cascade);
             Frame.DrawTerrainCasters(map);
             Frame.Meshes.Camera(map.ViewProjection, Matrix.Identity, Frame.Eye);
+            bool own = Frame.Materials != null;
+            if (own) Frame.MaterialDraws.Begin(Frame, MaterialPass.Shadow, map.ViewProjection);
             for (int i = 0; i < Frame.Casters.Count; i++)
             {
                 ref readonly var item = ref Frame.Casters.Items[i];
                 // (one that small in a cascade leaves no more than a flicker in it)
                 if (item.Bounds.Radius * 2 < smallest * map.Texel || !map.Intersects(item.Bounds) || !Falls(item.Bounds)) continue;
-                Frame.Meshes.Draw(item.Mesh, item.World, technique, everySurface: true);
+                Frame.Meshes.Draw(item.Mesh, item.World, technique, everySurface: true, item.Materials);
+                if (own) Frame.MaterialDraws.Add(in item);
             }
+            if (own) Frame.MaterialDraws.End();
         }
         Frame.SunShadowsReady = true;
     }
@@ -194,11 +199,16 @@ public sealed class LocalShadowPass : FramePass
         {
             Frame.DrawTerrainCasters(atlas);
             Frame.Meshes.Camera(atlas.ViewProjection, Matrix.Identity, Frame.Eye);
+            bool own = Frame.Materials != null;
+            if (own) Frame.MaterialDraws.Begin(Frame, MaterialPass.Shadow, atlas.ViewProjection);
             for (int i = 0; i < Frame.Casters.Count; i++)
             {
                 ref readonly var item = ref Frame.Casters.Items[i];
-                if (atlas.Intersects(item.Bounds)) Frame.Meshes.Draw(item.Mesh, item.World, technique, everySurface: true);
+                if (!atlas.Intersects(item.Bounds)) continue;
+                Frame.Meshes.Draw(item.Mesh, item.World, technique, everySurface: true, item.Materials);
+                if (own) Frame.MaterialDraws.Add(in item);
             }
+            if (own) Frame.MaterialDraws.End();
         }
         atlas.Apply(Frame.Lights);
         Frame.LocalShadowsReady = true;
@@ -294,15 +304,18 @@ public sealed class OpaquePass : FramePass
         var surface = Frame.Surface;
         surface.Light(Frame);
         var technique = Frame.NumbersObjects ? surface.LitMoving : surface.Lit;
-        bool refuse = Frame.Decals != null;
+        bool refuse = Frame.Decals != null, own = Frame.Materials != null;
+        if (own) Frame.MaterialDraws.Begin(Frame, MaterialPass.Opaque, Frame.View * Frame.Jittered);
         for (int i = 0; i < Frame.Opaque.Count; i++)
         {
             ref readonly var item = ref Frame.Opaque.Items[i];
             surface.Paint(in item);
             if (refuse) Frame.Gpu.DepthStencilState = DecalReceivers.Refusing(item.Refuses);
-            Frame.Meshes.Draw(item.Mesh, item.World, technique);
+            Frame.Meshes.Draw(item.Mesh, item.World, technique, false, item.Materials);
+            if (own) Frame.MaterialDraws.Add(in item);
         }
         if (refuse) Frame.Gpu.DepthStencilState = DepthStencilState.Default;
+        if (own) Frame.MaterialDraws.End();
     }
 
     public override void Check(List<string> problems)
@@ -342,6 +355,9 @@ public sealed class TransparentPass : FramePass
     float[] nearness = new float[64];
     int[] order = new int[64];
 
+    /// <summary>How many surfaces with materials each mesh has here, in the order they are drawn.</summary>
+    int[] glazed = new int[64];
+
     public TransparentPass(EcsWorld world) : base(world) => Order().Needs<SurfaceDepthReady>().Makes<SceneDrawn>();
 
     public override void Tick(EcsWorld world)
@@ -351,12 +367,24 @@ public sealed class TransparentPass : FramePass
         Sort(list);
         var surface = Frame.Surface;
         surface.Light(Frame);
-        for (int i = 0; i < list.Count; i++)
+        bool own = Frame.Materials != null;
+        if (own)
+        {
+            if (glazed.Length < list.Count) glazed = new int[list.Items.Length];
+            Frame.MaterialDraws.Begin(Frame, MaterialPass.Glass, Frame.View * Frame.Jittered);
+            for (int i = 0; i < list.Count; i++) glazed[i] = Frame.MaterialDraws.Add(in list.Items[order[i]]);
+        }
+        for (int i = 0, at = 0; i < list.Count; i++)
         {
             ref readonly var item = ref list.Items[order[i]];
             surface.Paint(in item);
             // (one that is solid as a whole is in the opaque list too: here only its glass)
-            Frame.Meshes.DrawBlended(item.Mesh, item.World, surface.Glass, everySurface: item.Opacity < 1);
+            Frame.Meshes.DrawBlended(item.Mesh, item.World, surface.Glass, everySurface: item.Opacity < 1, item.Materials);
+            if (!own || glazed[i] == 0) continue;
+            Frame.Gpu.BlendState = StaticMeshRenderer.Over; Frame.Gpu.DepthStencilState = DepthStencilState.DepthRead;
+            Frame.MaterialDraws.Draw(at, glazed[i]);
+            at += glazed[i];
+            Frame.Gpu.BlendState = BlendState.Opaque; Frame.Gpu.DepthStencilState = DepthStencilState.Default;
         }
     }
 
