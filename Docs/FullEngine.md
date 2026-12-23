@@ -5,7 +5,7 @@ commit `8046216`. A later session resumes from this file: each package has its s
 asking, and what is left. **Nothing here has been run**: the packages are built (they compile, shaders included), their
 tests are written but not run, unless a row says otherwise.
 
-States: *not started*, *in work* (on branch `full-engine`), *built* (compiles, unverified), *partly built* (the leftovers
+States: *built* (compiles, unverified), *partly built* (the leftovers
 are named), *left out* (with the reason).
 
 ## Packages
@@ -23,17 +23,17 @@ are named), *left out* (with the reason).
 | 9 | Game services | built | `Docs/GameServices.md` |
 | 10 | Export and developer side | built | `Docs/Export.md`, `Docs/GettingStarted.md` |
 | 11 | Shader graph | built | `Docs/ShaderGraph.md` |
-| 12 | Editing a huge level (added 2026-12-23) | in work | see below |
+| 12 | Editing a huge level (added 2026-12-23) | built | below, `Docs/Editor.md`, `Docs/Scenes-and-level-editor.md` |
 
 Package 12, for a level of a thousand cells and over a hundred thousand props:
 
 - 12a. **Built.** The general streaming code (a cell's life cycle, coarse cells only where the fine ones are not active, ground and skirts) from GTA-Like to the engine.
 - 12b. **Built.** The baked far cells in the editor beyond the loaded ones, read only, marked where they are out of date.
 - 12c. **Built.** The editor's terrain loaded by view.
-- 12d. GTA-Like's walk costs, direction fields and navigation baked for a changed area.
+- 12d. **Built.** GTA-Like's walk costs, direction fields and navigation baked for a changed area.
 - 12e. **Built.** Hand edits to the ground in a layer of their own, apart from generated ground.
-- 12f. Prefabs for all of the city's models, and a palette that stays usable with thousands.
-- 12g. The whole city exported as one scene cut into cells. `Content/City` stays what the game loads until the user decides otherwise.
+- 12f. **Built.** Prefabs for all of the city's models, and a palette that stays usable with thousands.
+- 12g. **Built.** The whole city exported as one scene cut into cells. `Content/City` stays what the game loads until the user decides otherwise.
 
 The editor's speed with the whole city open has never been measured.
 
@@ -63,16 +63,20 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 
 ## The games on this engine
 
-Eight, all under `AlexCheero/` on GitHub (2026-12-23). Each is adapted on a branch `full-engine` of its own, then brought to the
-branches named here; the games' other branches are left alone. A game that cannot be made to build keeps its old pin, with the reason here.
+Eight, all under `AlexCheero/` on GitHub (2026-12-23). Each was adapted on a branch `full-engine` of its own, builds on this engine, and was
+brought to the branches named here; the games' other branches are left alone. Builds only: no game has been run on it.
 
-| Repository | Brought to | Engine pin before | State |
+| Repository | Brought to | Engine pin before | What changed in it |
 | --- | --- | --- | --- |
-| `GTA-Like` | `main` | `8046216` | in work |
-| `Codex_RTS` (MassFrontier) | `main` | `e2922d8` | in work |
-| `PMC_Sim` | `claude/jolly-mayer-n0lkdj` (`main` holds only a README) | `855e8c2` | not started |
-| `GB_Codex` (Griefborn) | `main` and `claude/festive-wozniak-ar7khn` | `e2922d8`, `54dce7d` | not started |
-| `Codex_mnb` | `claude/adoring-gates-cz0lak` (`main` holds only a README) | `c219ce4` | not started |
-| `CyberFPS_Codex` | `main` and `claude/affectionate-heisenberg-ywginz` | `e2922d8`, `a662cb1` | not started |
-| `Tactical-prototype` | `claude/gracious-brown-i0erf4` (`master` is the Unity version: not touched) | `9491d9a` | not started |
-| `Battle-Soccer` | `main` | `f7acd5a` | not started |
+| `GTA-Like` | `main` | `8046216` | general code moved to the engine; bakes by area, prefabs of the city's models, the whole city as a scene |
+| `Codex_RTS` (MassFrontier) | `main` | `e2922d8` | general code moved to the engine |
+| `PMC_Sim` | `claude/jolly-mayer-n0lkdj` (`main` holds only a README) | `855e8c2` | the pin |
+| `GB_Codex` (Griefborn) | `main` and `claude/festive-wozniak-ar7khn` | `e2922d8`, `54dce7d` | the pin |
+| `Codex_mnb` | `claude/adoring-gates-cz0lak` (`main` holds only a README) | `c219ce4` | the pin; its own `GetId` is gone, the engine's is public |
+| `CyberFPS_Codex` | `main` and `claude/affectionate-heisenberg-ywginz` | `e2922d8`, `a662cb1` | the pin and the lock file; `main` also got the port to Vulkan from the other branch, without which it did not build |
+| `Tactical-prototype` | `claude/gracious-brown-i0erf4` (`master` is the Unity version: not touched) | `9491d9a` | the pin |
+| `Battle-Soccer` | `main` | `f7acd5a` | the pin |
+
+What of the games could still move or use an engine part: `Docs/GamesToEngine.md`, "Candidates left".
+
+Building Griefborn by hand needs `-r win-x64 --self-contained`. Publishing Griefborn and CyberFPS needs Windows with the C++ tools and was not tried.

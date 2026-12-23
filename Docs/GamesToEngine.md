@@ -67,3 +67,19 @@ Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the
 | JSON settings written whole | Griefborn `Profile`, CyberFPS `MenuPreferences`, PMC Sim `Settings` | They can call `SaveSlot.Write(path, bytes, backup: false)` now |
 | Inventory grid, map view with paint | Griefborn `InventoryGrid`, GTA-Like `CityMap` | Rules and drawing are mixed |
 | Anim Lab's use of `type.png` | GTA-Like `Client/View/AnimLab.cs` | Waits for the animation package, then `GridFont` |
+
+For what the later packages brought. Found by a brief search; nothing of these games was moved:
+
+| Engine part | Could take over |
+|---|---|
+| Asset import | CyberFPS `Editor/ContentBake.cs` (333 glTF files, the best fit), MnB `Tools/Blender/`, Soccer `Tools/Blender/build_models.py`, MassFrontier `Tools/Models/Convert.ps1` and Tactical `Tools/stage_art.py`, PMC Sim `Tools/bake_content.py`, Griefborn `Tools/World/stage.py` and `Tools/Surfaces/stage.py`, GTA-Like's weapon and vehicle preparation in `Tools/Bake` |
+| Animation | Griefborn `Client/Art.cs` and `ArticulatedSystem`, CyberFPS `CharacterIkRig` and `ArticulatedCorpse`, MnB `Model.cs`, Tactical `ModelArt.cs` |
+| Input actions | Griefborn `Client/Controls.cs`, MnB `Client/IronhostGame.cs`, Soccer `Client/SoccerGame.cs` |
+| Mixer and music | Griefborn `StreamVoice` in `Client/SceneAudio.cs`, MnB `Client/Audio/Sounds.cs`, CyberFPS `Client/View/MatchSounds.cs` |
+| Behaviour trees | CyberFPS `Brains/BehaviorTreeBrain.cs` |
+| Text and subtitles | MassFrontier `Client/Hud/UiFont.cs`, Soccer `PixelFont`, GTA-Like `Client/Ui/SpeechLabels.cs`, Griefborn `Client/Trial.cs` |
+| Timelines | MassFrontier `Client/Fx/FxView.Timelines.cs` |
+| Pausing and stepping (`PlayControl`) | CyberFPS `Client/Interface/FrontEnd.cs` |
+| Shader graphs, material effects | CyberFPS `MatchSurface.slang`, Griefborn `Fire.slang` and `BlackHole.slang`, Soccer `Field.slang` |
+| Flow field repair | MnB `Game/World/Field.cs` |
+| Terrain's hand layer | MassFrontier `Game/Map/MapBake.cs` |
