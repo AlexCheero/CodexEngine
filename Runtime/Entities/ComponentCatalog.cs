@@ -28,6 +28,10 @@ public abstract class ComponentType
     public abstract void Remove(EcsWorld world, int id);
     /// <summary>The value as a prefab's default, written without boxing at each spawn.</summary>
     public abstract IComponentDefault Prototype(object value);
+    /// <summary>Adds the component with its default where it is missing, without boxing.</summary>
+    internal abstract void Ensure(EcsWorld world, int id);
+    /// <summary>The first byte of the component in its pool, for <see cref="ComponentField"/>. Not for a tag.</summary>
+    internal abstract ref byte Bytes(EcsWorld world, int id);
 }
 
 sealed class ComponentType<T> : ComponentType where T : struct, IComponent
@@ -45,6 +49,8 @@ sealed class ComponentType<T> : ComponentType where T : struct, IComponent
     }
     public override void Remove(EcsWorld world, int id) { if (world.Have<T>(id)) world.Remove<T>(id); }
     public override IComponentDefault Prototype(object value) => new ComponentDefault<T>((T)value);
+    internal override void Ensure(EcsWorld world, int id) => world.TryAdd<T>(id);
+    internal override ref byte Bytes(EcsWorld world, int id) => ref Unsafe.As<T, byte>(ref world.Get<T>(id));
 }
 
 /// <summary>
