@@ -32,3 +32,19 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
   service set by the game, a backend stays behind the engine's own public types.
 - New parts are opt-in: a game that sets nothing up pays nothing and draws the same picture.
 - Tests go in `Tests/CodexEngine.Tests`, one file a feature.
+
+## The games on this engine
+
+Eight, all under `AlexCheero/` on GitHub (2026-12-23). Each is adapted on a branch `full-engine` of its own, then brought to the
+branches named here; the games' other branches are left alone. A game that cannot be made to build keeps its old pin, with the reason here.
+
+| Repository | Brought to | Engine pin before | State |
+| --- | --- | --- | --- |
+| `GTA-Like` | `main` | `8046216` | in work |
+| `Codex_RTS` (MassFrontier) | `main` | `e2922d8` | in work |
+| `PMC_Sim` | `claude/jolly-mayer-n0lkdj` (`main` holds only a README) | `855e8c2` | not started |
+| `GB_Codex` (Griefborn) | `main` and `claude/festive-wozniak-ar7khn` | `e2922d8`, `54dce7d` | not started |
+| `Codex_mnb` | `claude/adoring-gates-cz0lak` (`main` holds only a README) | `c219ce4` | not started |
+| `CyberFPS_Codex` | `main` and `claude/affectionate-heisenberg-ywginz` | `e2922d8`, `a662cb1` | not started |
+| `Tactical-prototype` | `claude/gracious-brown-i0erf4` (`master` is the Unity version: not touched) | `9491d9a` | not started |
+| `Battle-Soccer` | `main` | `f7acd5a` | not started |
