@@ -240,13 +240,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
 
     void DrawPart(Part part, ReadOnlySpan<Matrix> bones)
     {
-        for (int k = 0; k < part.Bones.Length; k++)
-        {
-            var m = part.Bind[k] * bones[part.Bones[k]];
-            palette[3*k] = new Vector4(m.M11, m.M21, m.M31, m.M41);
-            palette[3*k+1] = new Vector4(m.M12, m.M22, m.M32, m.M42);
-            palette[3*k+2] = new Vector4(m.M13, m.M23, m.M33, m.M43);
-        }
+        SkinnedPose.Palette(part.Bones, part.Bind, bones, palette);
         paletteParameter.SetValue(palette);
         mapParameter.SetValue(part.Map);
         normalParameter?.SetValue(part.Normal.Current);
