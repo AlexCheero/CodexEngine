@@ -17,6 +17,8 @@
   <ItemGroup>
     <ProjectReference Update="@(ProjectReference)">
       <OutputItemType Condition="'%(Filename)'=='CodexEngine.ShaderGraph'">_CodexShaderGraphOutput</OutputItemType>
+      <!-- (it runs on the machine that builds, whatever the game is built for) -->
+      <GlobalPropertiesToRemove Condition="'%(Filename)'=='CodexEngine.ShaderGraph'">%(ProjectReference.GlobalPropertiesToRemove);RuntimeIdentifier;SelfContained;PublishSingleFile;PublishAot;PublishTrimmed</GlobalPropertiesToRemove>
     </ProjectReference>
   </ItemGroup>
   <Target Name="CodexCompileGraphs" AfterTargets="ResolveProjectReferences" BeforeTargets="PrepareResources;AssignTargetPaths" Condition="Exists('$(ShaderGraphContent)')">
@@ -31,8 +33,11 @@
     <Exec Command="&quot;$(_CodexGraphDotNet)&quot; &quot;$(_CodexGraphTool)&quot; --content &quot;$(ShaderGraphContent.TrimEnd('/').TrimEnd('\'))&quot; --slang &quot;$(ShaderGraphSources)&quot; -I &quot;$(MSBuildThisFileDirectory)../../Rendering/Shaders&quot; -I &quot;$(MSBuildThisFileDirectory)../../Framework/Shaders&quot;" />
     <ItemGroup Condition="'$(ShaderGraphCopy)'=='true'">
       <_CodexGraph Include="$(ShaderGraphContent)/**/*.shadergraph.json" />
-      <_CodexGraphEffect Include="@(_CodexGraph->'%(RootDir)%(Directory)$([System.String]::Copy(`%(Filename)`).Replace(`.shadergraph`, ``)).cfx')" Kept="%(RecursiveDir)" />
-      <_CodexGraphEffect Include="@(_CodexGraph->'%(RootDir)%(Directory)$([System.String]::Copy(`%(Filename)`).Replace(`.shadergraph`, ``)).skinned.cfx')" Kept="%(RecursiveDir)" />
+      <!-- (lava.shadergraph is the name without its last ending: this takes the other off) -->
+      <_CodexGraph Update="@(_CodexGraph)">
+        <Stem>$([System.IO.Path]::GetFileNameWithoutExtension('%(Filename)'))</Stem>
+      </_CodexGraph>
+      <_CodexGraphEffect Include="@(_CodexGraph->'%(RootDir)%(Directory)%(Stem).cfx');@(_CodexGraph->'%(RootDir)%(Directory)%(Stem).skinned.cfx')" Kept="%(_CodexGraph.RecursiveDir)" />
       <_CodexGraphEffect Remove="@(_CodexGraphEffect)" Condition="!Exists('%(FullPath)')" />
       <None Remove="@(_CodexGraphEffect)" />
       <Content Remove="@(_CodexGraphEffect)" />
