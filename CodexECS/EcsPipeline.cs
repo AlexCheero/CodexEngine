@@ -51,6 +51,8 @@ namespace CodexECS
             public int ProfiledRuns { get; internal set; }
             /// <summary>Stopwatch ticks the sync point before this system spent finishing jobs and playing back commands.</summary>
             public long ProfiledSyncTicks { get; internal set; }
+            /// <summary>Bytes it allocated on the calling thread in those ticks: of a system that ticks there. Batch and job systems run on several threads and are not counted.</summary>
+            public long ProfiledBytes { get; internal set; }
             public IReadOnlyList<EcsFilter> Filters => _filters;
             /// <summary>
             /// What the system declared, with what follows from its order statements: a mark it needs is read; one it makes
@@ -282,6 +284,8 @@ namespace CodexECS
         public bool Profile { get; set; }
         /// <summary>Stopwatch ticks spent in the sync points that end groups, while Profile is on.</summary>
         public long ProfiledGroupSyncTicks { get; private set; }
+        /// <summary>Told around the tick of every system that ticks on the calling thread, while Profile is on: what times the GPU's part of a pass. Null: nothing is told.</summary>
+        public SystemProbe Probe { get; set; }
         public IReadOnlyList<Registration> Registrations => _registrations;
         /// <summary>What PipelineAsset.Build, or the host's last switch, found odd in the order and let pass.</summary>
         public IReadOnlyList<OrderProblem> OrderWarnings { get; internal set; } = Array.Empty<OrderProblem>();
@@ -580,7 +584,8 @@ namespace CodexECS
                     if (access != null && world.Jobs != null)
                         system.Dependency = world.Dependencies.Get(access);
 
-                    var started = Profile ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+                    long bytes = 0;
+                    var started = Profile ? ProfileBegin(system, out bytes) : 0L;
 #if PERFORMANCE_BENCHMARK
                     var benchmarkStart = SystemTicked != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
 #endif
@@ -609,10 +614,7 @@ namespace CodexECS
                             system.Dependency = default;
                         }
                         if (Profile)
-                        {
-                            registration.ProfiledTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
-                            registration.ProfiledRuns++;
-                        }
+                            ProfileEnd(registration, started, bytes);
 #if PERFORMANCE_BENCHMARK
                         SystemTicked?.Invoke(group, registration.System,
                             System.Diagnostics.Stopwatch.GetTimestamp() - benchmarkStart);
@@ -683,6 +685,25 @@ namespace CodexECS
             return last;
         }
 
+        // (the probe's own work is not in what is measured; Profile may be switched off by the system itself: then nothing is added)
+        private long ProfileBegin(EcsSystem system, out long bytes)
+        {
+            Probe?.Begin(system);
+            bytes = GC.GetAllocatedBytesForCurrentThread();
+            return System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        private void ProfileEnd(Registration registration, long started, long bytes)
+        {
+            if (started != 0)
+            {
+                registration.ProfiledTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                registration.ProfiledBytes += GC.GetAllocatedBytesForCurrentThread() - bytes;
+                registration.ProfiledRuns++;
+                Probe?.End(registration.System);
+            }
+        }
+
         public void ResetProfile()
         {
             ProfiledGroupSyncTicks = 0;
@@ -694,6 +715,7 @@ namespace CodexECS
                 _registrations[i].ProfiledTicks = 0;
                 _registrations[i].ProfiledRuns = 0;
                 _registrations[i].ProfiledSyncTicks = 0;
+                _registrations[i].ProfiledBytes = 0;
             }
         }
 
