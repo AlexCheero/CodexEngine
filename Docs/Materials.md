@@ -94,7 +94,7 @@ Files of version 1 are read as they looked. `MaterialFile.Load(content, name)` g
 
 ## An effect of its own
 
-`Shader` names a compiled effect in the content folder, `Parameters` its values. This is what a shader graph has to write: a `.slang` of this form, compiled to the `.cfx`, and a material that names both.
+`Shader` names a compiled effect in the content folder, `Parameters` its values. Put it together of nodes (`Docs/ShaderGraph.md`), or write a `.slang` of this form, compiled to the `.cfx`:
 
 ```hlsl
 #define MATERIAL_SURFACE LavaSurface
@@ -116,8 +116,8 @@ MaterialSurface LavaSurface(MaterialPoint p)
 {"Version": 2, "Name": "lava", "Shader": "Shaders/lava.cfx", "Parameters": {"Speed": 2.5, "Flow": "Textures/flow.btex"}}
 ```
 
-- The function answers with a `MaterialSurface` (`Rendering/Shaders/MaterialSurface.inc.slang`: colour, alpha, cut, normal, metalness, roughness, occlusion, glow, coat, scatter, shading); the engine lights it. `MaterialPoint` has the place, the normal, the way to the eye, uv, the mesh's colour and the entity's tweak.
-- `MATERIAL_CUT` (a function of the point, below 0 where there is nothing) gives the shadow its holes. `MATERIAL_OFFSET` moves vertices in the world, in the picture and the shadow alike. The top of `MaterialPasses.inc.slang` has their forms and how to get `Seconds`.
+- The function answers with a `MaterialSurface` (`Rendering/Shaders/MaterialSurface.inc.slang`: colour, alpha, cut, normal, metalness, roughness, occlusion, glow, coat, scatter, shading); the engine lights it. `MaterialPoint` has the place (in the world and in the mesh), the normal, the way to the eye, uv, the mesh's colour, the entity's tweak and place.
+- `MATERIAL_CUT` (a function of the point, below 0 where there is nothing) gives the shadow its holes. `MATERIAL_OFFSET` moves vertices in the world, in the picture and the shadow alike; `MATERIAL_MOVE` does too and is told the place in the mesh. The top of `MaterialPasses.inc.slang` has their forms and how to get `Seconds`.
 - For meshes with bones the same source compiled with `#define MATERIAL_SKINNED` as `lava.skinned.cfx` beside it. Without it they are drawn by the stock effect.
 - Parameters: every number and texture of the effect that the stock effect has not. `library.ParametersOf("Shaders/lava.cfx")` lists them with their defaults. In the file: a number, 2 to 4 numbers in brackets, `true`/`false`, or a texture's file.
 - It is compiled like any other effect of the game, with the engine's `Rendering/Shaders` and `Framework/Shaders` as include folders (`ShaderSource` items, `CompileShaders.targets`), into the content folder.
@@ -128,7 +128,7 @@ MaterialSurface LavaSurface(MaterialPoint p)
 
 ## The editor
 
-`MATERIALS` (I): `Docs/Editor.md`, "The materials".
+`MATERIALS` (I): `Docs/Editor.md`, "The materials". `GRAPHS` (G) makes effects of nodes: `Docs/ShaderGraph.md`.
 
 ## A game with a lit effect of its own
 
