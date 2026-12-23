@@ -91,6 +91,9 @@ namespace CodexECS
         // entities created with different component sets can share pages. Later Add/Remove never move it.
         public EntityType CreateWithComponents(in BitMask componentsMask, in BitMask groupMask)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.Create");
+#endif
 #if USE_DEBUG_TRACE_COMPONENT && DEBUG
             var destinationMask = componentsMask.Duplicate();
             destinationMask.Set(ComponentMeta<DebugTraceData>.Id);
@@ -294,6 +297,9 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref T AddMultiple<T>(EntityType eid, T component)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.AddMultiple");
+#endif
 #if DEBUG && !ECS_PERF_TEST
             if (ComponentMeta<T>.IsTag)
                 throw new EcsException("Tags are not assumed to be added multiple times, use component with counter instead");
@@ -322,6 +328,9 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RemoveMultiple<T>(EntityType eid, int removeAt = 0)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.RemoveMultiple");
+#endif
 #if DEBUG && !ECS_PERF_TEST
             if (!Have<T>(eid))
                 throw new EcsException($"entity has no components of type {typeof(T).Name}");
@@ -366,6 +375,9 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RemoveAllMultiple<T>(EntityType eid)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.RemoveAllMultiple");
+#endif
             if (HaveMultipleStorage<T>(eid))
                 RemoveInternal<MultipleComponents<T>>(eid);
             Remove<T>(eid);
@@ -381,7 +393,7 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HaveMultiple<T>(EntityType eid) =>
             Have<T>(eid) && HaveMultipleStorage<T>(eid) &&
-            Get<MultipleComponents<T>>(eid).components.Length > 0;
+            Raw<MultipleComponents<T>>(eid).components.Length > 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MultipleComponentCollection<T> GetMultiple<T>(EntityType eid)
@@ -419,6 +431,9 @@ namespace CodexECS
 #endif
             )
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.Add");
+#endif
 #if DEBUG && !ECS_PERF_TEST
             if (IsReactWrapperType<T>())
                 throw new EcsException("Cannot add reactive wrappers manually");
@@ -565,7 +580,7 @@ namespace CodexECS
                 return;
             }
 
-            ref var source = ref Get<T>(from);
+            ref readonly var source = ref Look<T>(from);
             if (!Have<T>(to))
             {
                 var copiedComponent = default(T);
@@ -652,6 +667,13 @@ namespace CodexECS
             return ref pool[eid];
         }
 
+        /// <summary>The same element to read only.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref readonly T Look<T>(EntityType eid) => ref ((ComponentsPool<T>)Storages[ComponentMeta<T>.Id]).Peek(eid);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref T Raw<T>(EntityType eid) => ref ((ComponentsPool<T>)Storages[ComponentMeta<T>.Id]).Raw(eid);
+
         // The component of the lowest owning id.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref T GetFirst<T>()
@@ -682,6 +704,9 @@ namespace CodexECS
 #endif
             )
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.TryAdd");
+#endif
             if (Have<T>(eid))
                 return false;
 
@@ -704,6 +729,9 @@ namespace CodexECS
 #endif
             )
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.GetOrAddComponent");
+#endif
             if (!Have<T>(eid))
             {
                 Add<T>(eid);
@@ -725,6 +753,9 @@ namespace CodexECS
 #endif
             )
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.Remove");
+#endif
 #if DEBUG && !ECS_PERF_TEST
             if (IsReactWrapperType<T>())
                 throw new EcsException("Cannot remove reactive wrappers manually");
@@ -762,6 +793,9 @@ namespace CodexECS
 
         public void RemoveAll(int componentId)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, ComponentMapping.GetTypeForId(componentId), "world.RemoveAll");
+#endif
 #if DEBUG && !ECS_PERF_TEST
             if (IsReactWrapperType(componentId))
                 throw new EcsException("Cannot remove reactive wrappers manually");
@@ -839,6 +873,9 @@ namespace CodexECS
 #endif
             )
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, typeof(T), "world.TryRemove");
+#endif
             if (!Have<T>(eid))
                 return false;
 
@@ -918,7 +955,13 @@ namespace CodexECS
         public bool IsLocked => _lockCounter != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Lock() { _lockCounter++; }
+        public void Lock()
+        {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.OwningThread(this, "locks the world (a foreach over a filter, rows or chunks does): iterate with filter.All or the batch");
+#endif
+            _lockCounter++;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlock()
@@ -1099,6 +1142,9 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Delete(EntityType eid)
         {
+#if CODEX_ACCESS_CHECKS
+            AccessCheck.Structure(this, null, "world.Delete");
+#endif
             if (_lockCounter > 0)
             {
                 _delayedDeleteList.Set(eid);

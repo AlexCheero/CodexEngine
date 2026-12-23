@@ -1,0 +1,17 @@
+<Project>
+  <!-- The checked build: `-c Checked` is Release with the trap for undeclared component access compiled in
+       (Docs/EcsFirstPlaybook.md, 8). A game built that way passes the configuration on to the engine projects it references;
+       -p:CodexAccessChecks=true turns the trap on in any other configuration. Nothing here applies to Release or Debug.
+       ThirdParty keeps its own settings: there a Checked build is only optimized. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Checked'">
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition="('$(Configuration)' == 'Checked' Or '$(CodexAccessChecks)' == 'true') And !$(MSBuildProjectDirectory.Replace('\', '/').Contains('/ThirdParty/'))">
+    <DefineConstants>$(DefineConstants);CODEX_ACCESS_CHECKS</DefineConstants>
+  </PropertyGroup>
+  <!-- A game that has such a file above its engine folder keeps reaching the engine's projects with it. -->
+  <PropertyGroup>
+    <CodexOuterBuildProps>$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))</CodexOuterBuildProps>
+  </PropertyGroup>
+  <Import Project="$(CodexOuterBuildProps)" Condition="'$(CodexOuterBuildProps)' != ''" />
+</Project>

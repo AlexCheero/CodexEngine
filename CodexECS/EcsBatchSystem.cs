@@ -63,6 +63,13 @@ namespace CodexECS
         private EntityCommandBuffer _commands;
         private int _count, _pages, _pagesPerBatch;
         private bool _timed;
+#if CODEX_ACCESS_CHECKS
+        /// <summary>Set by a pipeline: its members are held to their declarations when all of them have one.</summary>
+        public bool Checks;
+        private bool _scoped;
+        private EcsWorld _world;
+        private readonly ComponentAccess _access = new ComponentAccess();
+#endif
 
         public BatchGroup() => _runBatches = RunBatches;
 
@@ -81,13 +88,29 @@ namespace CodexECS
             }
             _timed = ticks != null;
             _count = 0;
+#if CODEX_ACCESS_CHECKS
+            _world = world;
+            _scoped = Checks && systems.TrueForAll(static system => system.Access != null);
+            if (_scoped)
+            {
+                _access.Clear();
+                foreach (var system in systems) _access.Include(system.Access);
+            }
+#endif
             world.Lock();
             try
             {
                 for (int i = 0; i < systems.Count; i++)
                 {
                     long started = _timed ? Stopwatch.GetTimestamp() : 0;
+#if CODEX_ACCESS_CHECKS
+                    var scope = Enter(systems[i]);
+                    bool runs;
+                    try { runs = systems[i].Begin(world); }
+                    finally { AccessCheck.Leave(in scope); }
+#else
                     bool runs = systems[i].Begin(world);
+#endif
                     if (_timed) ticks[i] += Stopwatch.GetTimestamp() - started;
                     if (!runs) continue;
                     _slot[_count] = i;
@@ -127,7 +150,13 @@ namespace CodexECS
                 for (int i = 0; i < _count; i++)
                 {
                     long started = _timed ? Stopwatch.GetTimestamp() : 0;
+#if CODEX_ACCESS_CHECKS
+                    var scope = Enter(_running[i]);
+                    try { _running[i].End(world); }
+                    finally { AccessCheck.Leave(in scope); }
+#else
                     _running[i].End(world);
+#endif
                     if (_timed) ticks[_slot[i]] += Stopwatch.GetTimestamp() - started;
                 }
             }
@@ -139,6 +168,12 @@ namespace CodexECS
             }
         }
 
+#if CODEX_ACCESS_CHECKS
+        // The scope of a member's Begin or End; what was there stays when the group is not held to its declarations.
+        private AccessScope Enter(EcsSystem system) =>
+            _scoped ? AccessCheck.Enter(_world, system, ScopeKind.GroupEdge) : AccessCheck.Current;
+#endif
+
         private void RunBatches(int first, int end)
         {
             for (int batch = first; batch < end; batch++)
@@ -148,7 +183,17 @@ namespace CodexECS
                 {
                     var system = _running[i];
                     long started = _timed ? Stopwatch.GetTimestamp() : 0;
+#if CODEX_ACCESS_CHECKS
+                    var scope = !_scoped ? AccessCheck.Current : AccessCheck.Enter(new AccessScope
+                    {
+                        World = _world, System = system, Access = system.Access, Kind = ScopeKind.Batch,
+                        FirstId = firstPage << Layout.PageShift, EndId = endPage << Layout.PageShift, Group = _access
+                    });
+                    try { system.Run(new EcsFilter.Batch(system.Entities, firstPage, endPage, batch), _commands); }
+                    finally { AccessCheck.Leave(in scope); }
+#else
                     system.Run(new EcsFilter.Batch(system.Entities, firstPage, endPage, batch), _commands);
+#endif
                     if (_timed) Interlocked.Add(ref _spent[i], Stopwatch.GetTimestamp() - started);
                 }
             }

@@ -122,6 +122,16 @@ namespace CodexECS
             return false;
         }
 
+#if CODEX_ACCESS_CHECKS
+        internal void Clear()
+        {
+            Reads.Clear();
+            Writes.Clear();
+            ResourceReads.Clear();
+            ResourceWrites.Clear();
+        }
+#endif
+
         /// <summary>Adds everything another access has: a group's is that of its members together.</summary>
         internal void Include(ComponentAccess other)
         {

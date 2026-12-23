@@ -260,6 +260,9 @@ namespace CodexECS
         public IReadOnlyList<Registration> Registrations => _registrations;
         /// <summary>What PipelineAsset.Build, or the host's last switch, found odd in the order and let pass.</summary>
         public IReadOnlyList<OrderProblem> OrderWarnings { get; internal set; } = Array.Empty<OrderProblem>();
+        private readonly List<string> _accessWarnings = new();
+        /// <summary>What a checked build found odd in the declarations as systems were registered; empty in any other build.</summary>
+        public IReadOnlyList<string> AccessWarnings => _accessWarnings;
 #if PERFORMANCE_BENCHMARK
         public Action<TGroup, EcsSystem, long> SystemTicked;
 #endif
@@ -267,6 +270,9 @@ namespace CodexECS
         public EcsPipeline(EcsWorld world, params TGroup[] groups)
         {
             World = world ?? throw new ArgumentNullException(nameof(world));
+#if CODEX_ACCESS_CHECKS
+            _batchGroup.Checks = true;
+#endif
             if (groups == null)
                 throw new ArgumentNullException(nameof(groups));
 
@@ -352,6 +358,10 @@ namespace CodexECS
 
             EcsSystem system;
             World.FilterResolved += CaptureFilter;
+#if CODEX_ACCESS_CHECKS
+            var takenServices = new List<Type>();
+            World.ServiceTaken += takenServices.Add;
+#endif
             try
             {
                 system = factory(World);
@@ -359,6 +369,9 @@ namespace CodexECS
             finally
             {
                 World.FilterResolved -= CaptureFilter;
+#if CODEX_ACCESS_CHECKS
+                World.ServiceTaken -= takenServices.Add;
+#endif
             }
 
             if (system == null)
@@ -374,6 +387,9 @@ namespace CodexECS
                 filters[i] = capturedFilters[i].Filter;
 
             system.Access?.IncludeOrder(system);
+#if CODEX_ACCESS_CHECKS
+            CheckServices(system, takenServices);
+#endif
             var registration = new Registration(system, state.Current, active, nonPausable, filters);
             var systemIndex = state.Registrations.Count;
             state.Registrations.Add(registration);
@@ -383,6 +399,20 @@ namespace CodexECS
             _registrations.Add(registration);
             return registration;
         }
+
+#if CODEX_ACCESS_CHECKS
+        // What a system does with a service it holds is not seen, so it is asked about where it takes it.
+        private void CheckServices(EcsSystem system, List<Type> taken)
+        {
+            if (system.Access == null || AccessCheck.Undeclared(system, taken) is not { } service)
+                return;
+            string name = system.GetType().Name,
+                said = $"{name} takes {service.Name} with world.Service and does not declare it: use ReadService or WriteService.";
+            if (system.Access.IsDetached)
+                throw new EcsAccessException(system.GetType(), service, AccessProblem.UndeclaredService, said);
+            _accessWarnings.Add(said);
+        }
+#endif
 
         public Registration GetRegistration<TSystem>(TGroup group) where TSystem : EcsSystem
         {
@@ -521,7 +551,14 @@ namespace CodexECS
                     world.Lock();
                     try
                     {
+#if CODEX_ACCESS_CHECKS
+                        // (an exclusive system runs in whatever scope the pipeline is ticked in: none, as a rule)
+                        var scope = access == null ? AccessCheck.Current : AccessCheck.Enter(world, system, ScopeKind.InTurn);
+                        try { system.Tick(world); }
+                        finally { AccessCheck.Leave(in scope); }
+#else
                         system.Tick(world);
+#endif
                     }
                     finally
                     {

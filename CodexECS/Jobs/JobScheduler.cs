@@ -79,6 +79,10 @@ namespace CodexECS
             // at the thread's last touch.
             internal int Users;
             internal ExceptionDispatchInfo Error;
+#if CODEX_ACCESS_CHECKS
+            // What the code that scheduled it may touch, which is what the job may.
+            internal AccessScope Scope;
+#endif
 
             internal void Execute(int batch)
             {
@@ -321,6 +325,9 @@ namespace CodexECS
                 _free.Add(job);
                 throw new ObjectDisposedException(nameof(JobScheduler));
             }
+#if CODEX_ACCESS_CHECKS
+            job.Scope = AccessCheck.ForJob();
+#endif
             var handle = new JobHandle(job, job.Version);
             _outstanding++;
             Depend(job, dependsOn);
@@ -389,6 +396,9 @@ namespace CodexECS
                 job.Filter = null;
                 job.Count = job.Batches = job.PagesPerBatch = 0;
                 job.Background = false;
+#if CODEX_ACCESS_CHECKS
+                job.Scope = default;
+#endif
                 job.NextBatch = job.Finished = job.Pending = 0;
                 job.Dependents.Clear();
                 Volatile.Write(ref job.Version, job.Version + 1);
@@ -477,6 +487,10 @@ namespace CodexECS
                 int batch = Interlocked.Increment(ref job.NextBatch) - 1;
                 if (batch >= job.Batches)
                     break;
+#if CODEX_ACCESS_CHECKS
+                // (put back whatever was there: a thread that waits runs this in the middle of a system)
+                var scope = AccessCheck.Enter(in job.Scope);
+#endif
                 try
                 {
                     job.Execute(batch);
@@ -485,6 +499,9 @@ namespace CodexECS
                 {
                     Interlocked.CompareExchange(ref job.Error, ExceptionDispatchInfo.Capture(e), null);
                 }
+#if CODEX_ACCESS_CHECKS
+                AccessCheck.Leave(in scope);
+#endif
                 if (Interlocked.Increment(ref job.Finished) == job.Batches)
                 {
                     Finish(job, true);
