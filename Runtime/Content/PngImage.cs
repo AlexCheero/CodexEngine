@@ -20,18 +20,19 @@ public sealed class PngImage
     public byte[] Data;
 
     /// <summary>Reads a file, or throws an <see cref="InvalidDataException"/> that names it.</summary>
-    public static PngImage Load(string path)
+    /// <param name="into">Where its bytes go, if they are just as many; null, or one of another length: a new array.</param>
+    public static PngImage Load(string path, byte[] into = null)
     {
         try
         {
-            return TryDecode(File.ReadAllBytes(path), out var image) ? image
+            return TryDecode(File.ReadAllBytes(path), out var image, into) ? image
                 : throw new InvalidDataException("not a PNG of 8 or 16 bits a channel without palette, transparent colour or interlacing");
         }
         catch (InvalidDataException e) { throw new InvalidDataException($"{path}: {e.Message}", e); }
     }
 
     /// <summary>False when it is no PNG, or one of a kind this does not read. A damaged one throws an <see cref="InvalidDataException"/>.</summary>
-    public static bool TryDecode(byte[] file, out PngImage image)
+    public static bool TryDecode(byte[] file, out PngImage image, byte[] into = null)
     {
         image = null;
         if (file.Length < 33 || !file.AsSpan(0, 8).SequenceEqual(Signature)) return false;
@@ -61,7 +62,7 @@ public sealed class PngImage
         if (channels == 0) return false;
 
         int pixel = channels * depth / 8, stride = width * pixel;
-        var data = new byte[stride * height];
+        var data = into?.Length == stride * height ? into : new byte[stride * height];
         packed.Position = 0;
         using var inflate = new ZLibStream(packed, CompressionMode.Decompress);
         ReadOnlySpan<byte> above = new byte[stride];

@@ -30,6 +30,8 @@ public sealed class TerrainTile
     /// <summary>What each cell is (<see cref="GroundCell"/>), row after row; empty: all 0. As of when the tile was added or a layer that shapes the ground changed.</summary>
     public ReadOnlySpan<byte> Cells => Cut;
     internal byte[] Cut;
+    /// <summary><see cref="Cut"/> is as its layers say (<see cref="Terrain.Prepare"/>).</summary>
+    internal bool Prepared;
     internal int[] DetailRevisions;
     /// <summary>Another number after each change to the heights.</summary>
     internal int Revision;
@@ -91,13 +93,31 @@ public sealed class Terrain
     /// </summary>
     public void Add(TerrainTile tile)
     {
-        CheckSizes(Settings, tile);
+        if (!tile.Prepared) CheckSizes(Settings, tile);
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
                 if ((dx | dz) != 0 && Tile(tile.X + dx, tile.Z + dz) is { } beside) CheckEdge(tile, beside, dx, dz);
+        Put(tile);
+    }
+
+    /// <summary>
+    /// Works out beforehand what <see cref="Add(TerrainTile)"/> needs to know of a tile, on any thread: there it costs next to nothing then. Its layers must not
+    /// change between the two.
+    /// </summary>
+    public void Prepare(TerrainTile tile, TerrainBuffers buffers = null)
+    {
+        CheckSizes(Settings, tile);
+        tile.Cut = CutOf(Settings, tile, buffers);
+        tile.Prepared = true;
+    }
+
+    /// <summary>Adds a tile without a look at its edges.</summary>
+    internal void Put(TerrainTile tile)
+    {
         tile.Layers ??= new byte[layers.Length][];
         tile.LayerRevisions ??= new int[layers.Length];
-        tile.Cut = CutOf(Settings, tile);
+        if (!tile.Prepared) tile.Cut = CutOf(Settings, tile);
+        tile.Prepared = false;
         tile.Revision = tile.MaterialRevision = ++changes;
         Array.Fill(tile.LayerRevisions, changes);
         if (tile.Detail != null) Array.Fill(tile.DetailRevisions ??= new int[tile.Detail.Length], changes);
@@ -395,13 +415,13 @@ public sealed class Terrain
 
     // ---------------------------------------------------------------- how the cells are cut
     /// <summary>What the layers that shape the ground make of a tile's cells; null: all 0.</summary>
-    internal static byte[] CutOf(TerrainSettings settings, TerrainTile tile)
+    internal static byte[] CutOf(TerrainSettings settings, TerrainTile tile, TerrainBuffers buffers = null)
     {
         bool any = settings.Turned;
         for (int l = 0; l < settings.Layers.Length; l++) any |= settings.Layers[l].Shape != null && tile.Layers?[l] != null;
         if (!any) return null;
         int side = settings.TileSamples - 1;
-        var cut = new byte[side * side];
+        var cut = buffers?.Bytes(side * side) ?? new byte[side * side];
         for (int i = 0; i < cut.Length; i++) cut[i] = CutOf(settings, tile, i);
         return cut;
     }
