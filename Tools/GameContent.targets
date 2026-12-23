@@ -12,8 +12,8 @@
     <CodexGameContent Condition="'$(CodexGameContent)' == ''">true</CodexGameContent>
   </PropertyGroup>
   <ItemGroup Condition="'$(CodexGameContent)' == 'true'">
-    <ProjectReference Include="$(MSBuildThisFileDirectory)AssetImport/CodexEngine.AssetImport.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexImportTool" PrivateAssets="all" />
-    <ProjectReference Include="$(MSBuildThisFileDirectory)SceneBake/CodexEngine.SceneBakeTool.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexBakeTool" PrivateAssets="all" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)AssetImport/CodexEngine.AssetImport.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexImportTool" Private="false" PrivateAssets="all" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)SceneBake/CodexEngine.SceneBakeTool.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexBakeTool" Private="false" PrivateAssets="all" />
   </ItemGroup>
   <Target Name="CodexMakeGameContent" AfterTargets="Build" Condition="'$(CodexGameContent)' == 'true' And '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(CodexGameRoot)' == ''" Text="$(MSBuildProjectName) makes a game's content, but there is no codex.project.json above it." />

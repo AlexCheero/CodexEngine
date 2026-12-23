@@ -271,7 +271,7 @@ public sealed class GameExport
     {
         symbols = settings.Symbols ? new() : null;
         // (the shader compiler comes along with games that make their effects themselves; the logs with those that were run where they are built)
-        var remove = new FilePatterns([.. settings.Remove, "CodexEngine.ShaderCompiler.*", "*.lib", "*.exp", "crash.log", "vulkan-validation.log", "createdump.exe"]);
+        var remove = new FilePatterns([.. settings.Remove, "CodexEngine.ShaderCompiler", "CodexEngine.ShaderCompiler.*", "codex-*.dll", "codex-*.exe", "codex-*.deps.json", "codex-*.runtimeconfig.json", "codex-import", "codex-bake", "*.lib", "*.exp", "crash.log", "vulkan-validation.log", "createdump.exe"]);
         foreach (string file in Directory.GetFiles(part, "*", SearchOption.AllDirectories))
         {
             string path = Path.GetRelativePath(part, file).Replace('\\', '/');

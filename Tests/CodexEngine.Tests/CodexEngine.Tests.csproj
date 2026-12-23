@@ -16,9 +16,11 @@
     <ProjectReference Include="../../Rendering/CodexEngine.Rendering.csproj" />
     <ProjectReference Include="../../Import/CodexEngine.Import.csproj" />
     <ProjectReference Include="../../Devices/CodexEngine.Devices.csproj" />
+    <ProjectReference Include="../../Export/CodexEngine.Export.csproj" />
+    <ProjectReference Include="../../EditorApi/CodexEngine.EditorApi.csproj" />
   </ItemGroup>
   <!-- The editor's documents without its window: these files need only the runtime. -->
   <ItemGroup>
-    <Compile Include="../../Editor/EditorProject.cs;../../Editor/MaterialDocument.cs;../../Editor/MaterialUsers.cs;../../Editor/PreviewShapes.cs;../../Editor/ProjectCommand.cs;../../Editor/BakeTools.cs;../../Editor/PipelineCatalog.cs;../../Editor/PipelineDocument.cs;../../Editor/PipelineProfile.cs;../../Editor/PipelineRows.cs;../../Editor/EntityDocument.cs;../../Editor/PrefabDocument.cs;../../Editor/SceneDocument.cs;../../Editor/SceneLoading.cs;../../Editor/ScenePlacing.cs;../../Editor/SceneFinder.cs;../../Editor/PrefabFiles.cs;../../Editor/Symmetry.cs;../../Editor/TerrainDocument.cs;../../Editor/TerrainStep.cs;../../Editor/TerrainStroke.cs;../../Editor/LayoutDocument.cs;../../Editor/LayoutProject.cs;../../Editor/LayoutUnits.cs;../../Editor/TimelineDocument.cs" LinkBase="Editor" />
+    <Compile Include="../../Editor/EditorProject.cs;../../Editor/MaterialDocument.cs;../../Editor/MaterialUsers.cs;../../Editor/PreviewShapes.cs;../../Editor/ProjectCommand.cs;../../Editor/BakeTools.cs;../../Editor/PipelineCatalog.cs;../../Editor/PipelineDocument.cs;../../Editor/PipelineProfile.cs;../../Editor/PipelineRows.cs;../../Editor/EntityDocument.cs;../../Editor/PrefabDocument.cs;../../Editor/SceneDocument.cs;../../Editor/SceneLoading.cs;../../Editor/ScenePlacing.cs;../../Editor/SceneFinder.cs;../../Editor/PrefabFiles.cs;../../Editor/Symmetry.cs;../../Editor/TerrainDocument.cs;../../Editor/TerrainStep.cs;../../Editor/TerrainStroke.cs;../../Editor/LayoutDocument.cs;../../Editor/LayoutProject.cs;../../Editor/LayoutUnits.cs;../../Editor/TimelineDocument.cs;../../Editor/ExtensionCatalog.cs" LinkBase="Editor" />
   </ItemGroup>
 </Project>
