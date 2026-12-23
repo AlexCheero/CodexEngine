@@ -35,8 +35,13 @@ public sealed class ConsoleSession
 
     void Said() { Changes++; if (output.Count > Most) output.RemoveRange(0, output.Count - Most); }
 
+    /// <summary>Told every line said, as it is said: the editor's link shows them (Docs/PlayInEditor.md).</summary>
+    public Action<string> Listener;
+
+    void Put(string line) { output.Add(line); Listener?.Invoke(line); }
+
     /// <summary>A line of the game's own.</summary>
-    public void Say(string line) { output.Add(line); Said(); }
+    public void Say(string line) { Put(line); Said(); }
 
     /// <summary>Lines run as if typed, for a run nobody types in: each and its answers also go to <paramref name="echo"/>, a waiting
     /// answer when its tick has run. Once a session.</summary>
@@ -64,7 +69,7 @@ public sealed class ConsoleSession
         replies.Clear();
         Commands.Collect(replies);
         if (replies.Count == 0) return;
-        foreach (var r in replies) { output.Add(r); echo?.Invoke("  " + r); }
+        foreach (var r in replies) { Put(r); echo?.Invoke("  " + r); }
         Said();
     }
 
@@ -77,15 +82,21 @@ public sealed class ConsoleSession
         var text = Line.Trim();
         Line = ""; completions = null; Scroll = 0;
         if (text.Length == 0) return;
-        output.Add("> " + text);
         if (history.Count == 0 || history[^1] != text) history.Add(text);
         historyAt = history.Count;
+        Run(text);
+    }
+
+    /// <summary>Runs a line that was not typed here (the editor's): said and answered as the others; the one being typed and the history stay.</summary>
+    public void Run(string text)
+    {
+        Put("> " + text);
         if (text is "clear" or "cls") output.Clear();
         else
         {
             int before = Commands.Pending;
-            output.AddRange(Commands.Run(text));
-            if (Paused && Commands.Pending > before) output.Add(PausedNote);
+            foreach (string line in Commands.Run(text)) Put(line);
+            if (Paused && Commands.Pending > before) Put(PausedNote);
         }
         Said();
     }
