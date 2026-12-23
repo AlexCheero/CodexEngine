@@ -88,8 +88,10 @@ public sealed class EntityPicture : IDisposable
     /// <summary>Draws the document into the view's area of the back buffer, with the lines gathered for among its meshes.</summary>
     /// <param name="layer">A layer of the terrain to lay over the ground in colours, or null.</param>
     /// <param name="together">The scenes shown, the document among them; null: it alone.</param>
-    public void Draw(EntityDocument document, string layer = null, IReadOnlyList<SceneDocument> together = null)
+    /// <param name="moved">Its entities stand elsewhere than its last change left them, for this picture only.</param>
+    public void Draw(EntityDocument document, string layer = null, IReadOnlyList<SceneDocument> together = null, bool moved = false)
     {
+        if (moved && copies.TryGetValue(document, out var before)) before.Revision = -1;
         shown.Clear();
         shown.Add(document);
         if (together != null) foreach (var other in together) if (other != document) shown.Add(other);
@@ -100,6 +102,7 @@ public sealed class EntityPicture : IDisposable
         frame.Area = view.Area;
         host.Tick(ESystemCategory.LateUpdate);
         host.Tick(ESystemCategory.Draw);
+        if (moved) copies[document].Revision = -1;
     }
 
     /// <summary>Meshes or textures changed: every mesh is made anew from the cache when it is next drawn.</summary>

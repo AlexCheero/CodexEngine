@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CodexEngine.Runtime.Entities;
+using CodexEngine.Timelines;
 
 namespace CodexEngine.Runtime.Animation;
 
@@ -292,6 +293,33 @@ public sealed class AnimatorRun
             if (weight > 0) { if (layer.Blend == LayerBlend.Additive) into.Add(pose, weight, layer.Mask); else into.Blend(pose, weight, layer.Mask); }
             pool.Give(pose);
         }
+    }
+
+    /// <summary>Lays what a timeline's track says over a pose. A clip the set does not have is left out.</summary>
+    public void Overlay(AnimationSet set, in TimelineAnimation track, Pose into)
+    {
+        var clip = track.Weight > 0 ? set.Find(track.Clip.ToString()) : null;
+        if (clip == null) return;
+        var pose = pool.Take(into.Count);
+        clip.Sample(Within(clip, track.Time, track.Loop), pose, set.Skeleton.Rest);
+        if (track.Blend < 1 && set.Find(track.From.ToString()) is { } from)
+        {
+            var before = pool.Take(into.Count);
+            from.Sample(Within(from, track.FromTime, track.FromLoop), before, set.Skeleton.Rest);
+            pose.Blend(before, 1 - track.Blend);
+            pool.Give(before);
+        }
+        into.Blend(pose, track.Weight);
+        pool.Give(pose);
+    }
+
+    static float Within(AnimationClip clip, float time, bool loop)
+    {
+        float length = clip.Duration;
+        if (length <= 0) return 0;
+        if (!loop) return Math.Clamp(time, 0, length);
+        time %= length;
+        return time < 0 ? time + length : time;
     }
 
     /// <summary>What a layer shows; returns how much of it there is (a state without a clip lets through what is under).</summary>

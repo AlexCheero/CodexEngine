@@ -237,7 +237,7 @@ public sealed partial class AnimationView
             bool current = !any && program != null && layerAt < program.LayerCount && program.StateName(layerAt, layers[layerAt].State) == name;
             bool over = ui.Hovers(box, any ? "Right click, then a state: a transition from whichever it is in" : "drag: move it   right click, then another: a transition to that one");
             if (over) taken = -1;
-            if (over && ui.RightPressed) { Commit(); linking = any ? "*" : name; }
+            if (over && ui.RightPress) { Commit(); linking = any ? "*" : name; }
             var (pressed, held) = ui.Drag("state " + i, over);
             if (pressed)
             {

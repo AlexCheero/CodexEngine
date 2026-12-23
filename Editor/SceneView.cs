@@ -51,6 +51,8 @@ public sealed class SceneView
 
     public string Title => document == null ? "no scene" : document.Key + (document.Dirty ? " *" : "") + (shown.Count > 1 ? $" + {shown.Count - 1}" : "");
     public bool Any => document != null;
+    /// <summary>The open scene, or null.</summary>
+    public SceneDocument Current => document;
     /// <summary>The mouse is a terrain brush's.</summary>
     public bool OnTerrain => ground.On;
     /// <summary>Keys and clicks elsewhere would disturb what is held.</summary>
@@ -231,6 +233,31 @@ public sealed class SceneView
         if (Loading) view.Corner("loading cells");
         if (through != null) view.Corner($"through {document.Title(camera)}   Esc: back");
         picture.Draw(document, ground.Overlay, shown);
+    }
+
+    /// <summary>
+    /// The picture alone, for one that shows the scene otherwise than it is: nothing in it can be taken hold of.
+    /// <paramref name="before"/> changes the open scene's entities and says through which camera it is seen (null: the
+    /// view's own); <paramref name="after"/> puts back what it changed, whatever happened between.
+    /// </summary>
+    public void Watch(Rectangle area, bool inView, float dt, Func<SceneDocument, (Camera, WorldTransform)?> before, Action<SceneDocument> after)
+    {
+        foreach (var d in shown)
+        {
+            if (d.Stale) { d.Stale = false; Try(d.Refresh); }
+            if (!ui.Holding && !ui.Typing) d.Stream(view.Eye, view.Orthographic || view.Distance < d.Reach * 4 ? view.Target : view.Eye);
+        }
+        if (document == null) { view.Through = null; view.Begin(area); return; }
+        try
+        {
+            view.Through = before(document);
+            if (view.Through == null) Fly(inView, dt); else moving = 0;
+            view.Begin(area);
+            if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
+            if (Loading) view.Corner("loading cells");
+            picture.Draw(document, null, shown, moved: true);
+        }
+        finally { after(document); view.Through = null; }
     }
 
     /// <summary>The cells' borders: blue loaded, grey not, amber with changes not saved, red when it could not be read. Those of scenes beside the open one are darker.</summary>

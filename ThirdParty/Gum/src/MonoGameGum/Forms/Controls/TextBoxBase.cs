@@ -626,6 +626,10 @@ public abstract class TextBoxBase :
 
         coreTextObject = textComponent.RenderableComponent as IFormsText
             ?? throw new Exception("The Text instance must be of type Text");
+#if XNALIKE
+        // CodexEngine: its characters are counted, so they are not joined or reordered.
+        if (coreTextObject is global::RenderingLibrary.Graphics.Text edited) { edited.IsEdited = true; }
+#endif
         placeholderTextObject = placeholderComponent?.RenderableComponent as IFormsText;
         OnCoreTextObjectAssigned();
 

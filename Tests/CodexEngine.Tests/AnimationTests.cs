@@ -402,6 +402,33 @@ static class AnimatorTests
         system.Tick(world);
         Check.That(poses.Of(world.GetById(id)) == null, "without the component it has none");
     }
+
+    [Test]
+    public static void ATimelineSetsParametersAndLaysItsClipOver()
+    {
+        var world = new EcsWorld();
+        var library = new AnimatorLibrary();
+        library.Set("body", Set());
+        library.Put("walker", AnimatorFile.Parse(Machine));
+        var poses = new AnimatedPoses();
+        world.SetService(library); world.SetService(poses); world.SetService(new AnimationClock());
+        var system = new AnimatorSystem(world);
+        int id = world.Create();
+        world.Add(id, new Animator { Controller = "walker", Speed = 1, Posed = true });
+        world.Add(id, new CodexEngine.Timelines.TimelineAnimation { Clip = "aim", Blend = 1, Weight = 1 });
+        system.Tick(world);
+        var pose = poses.Of(world.GetById(id)).Local;
+        var aim = library[library.Find("walker")].Set.Find("aim");
+        var wanted = new Pose(pose.Count);
+        aim.Sample(0, wanted, AnimationBody.Make().Rest);
+        AnimationBody.Same(pose.Rotations[8], wanted.Rotations[8], 1e-5f, "the timeline's clip is what shows");
+        world.Remove<CodexEngine.Timelines.TimelineAnimation>(id);
+        system.Tick(world);
+        AnimationBody.Same(poses.Of(world.GetById(id)).Local.Rotations[2], Quaternion.Identity, 1e-3f, "without it the machine's own pose");
+        library.SetParameter(world, id, "speed", 1.5f);
+        library.SetParameter(world, id, "nothing", 1);
+        Check.Near(world.Get<Animator>(id)[0], 1.5f, 1e-6f, "a parameter by name, and an unknown one left alone");
+    }
 }
 
 static class AnimationIkTests

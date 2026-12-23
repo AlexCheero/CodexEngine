@@ -11,7 +11,7 @@ public sealed partial class EditorUi
     /// <summary>How far the mouse went since the last frame.</summary>
     public Point PointerMoved => new(mouse.X - lastMouse.X, mouse.Y - lastMouse.Y);
     /// <summary>The right button went down on this frame, and nothing is being dragged.</summary>
-    public bool RightPressed => RightClicked && held == null;
+    public bool RightPress => RightClicked && held == null;
 
     /// <summary>A place <paramref name="high"/> pixels high among the panel's rows, as wide as they are, to draw in.</summary>
     public Rectangle Field(int high)

@@ -38,9 +38,3 @@ public static class EntityPath
         return 0;
     }
 }
-
-static class EntityIds
-{
-    /// <summary>The slot an entity handle names: check it with IsEntityValid first.</summary>
-    internal static int Slot(this in Entity entity) => (int)(uint)entity.Val;
-}

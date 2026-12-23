@@ -8,16 +8,18 @@ using N = System.Numerics;
 namespace CodexEngine.Editor;
 
 public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null, bool Particles = false, string Particle = null,
-    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null, bool Assets = false, string Profile = null, bool Animations = false, string Animation = null);
+    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null, bool Assets = false, string Profile = null, bool Animations = false, string Animation = null,
+    bool Layouts = false, string Layout = null, bool Timelines = false, string Timeline = null);
 
 /// <summary>What the window shows.</summary>
-enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Assets, Animations, Live, Profiler }
+enum EditorMode { Prefabs, Scenes, Particles, Pipelines, Assets, Animations, Layouts, Timelines, Live, Profiler }
 
 /// <summary>
 /// The editor's window: the project's prefabs and the open one's tree of entities on the left, the entities in 3D in the
 /// middle, the selected one's components on the right; or in their place the project's scenes (<see cref="SceneView"/>), its
-/// pipelines (<see cref="PipelineView"/>) its particle effects (<see cref="ParticleView"/>), its
-/// animation (<see cref="AnimationView"/>) or its files (<see cref="AssetBrowser"/>).
+/// pipelines (<see cref="PipelineView"/>), its particle effects (<see cref="ParticleView"/>), its animation
+/// (<see cref="AnimationView"/>), its timelines (<see cref="TimelineView"/>), its interface's screens
+/// (<see cref="LayoutView"/>) or its files (<see cref="AssetBrowser"/>).
 /// A tool: it allocates where that is simpler.
 /// </summary>
 public sealed class EditorApp : Game
@@ -46,6 +48,8 @@ public sealed class EditorApp : Game
     PlayTools play;
     /// <summary>The scenes were edited last, not the prefabs: where an asset is placed.</summary>
     bool scenesLast;
+    LayoutView layouts;
+    TimelineView timelines;
     /// <summary>Where the camera was left in each of those that have one.</summary>
     readonly Dictionary<EditorMode, (N.Vector3 Target, float Yaw, float Pitch, float Distance, bool Flat)> cameras = new();
 
@@ -102,6 +106,8 @@ public sealed class EditorApp : Game
             foreach (int id in document.All()) if (document.Title(id) == options.Select) { document.Selected = document.NodeOf(id).Path; break; }
         if (options.Pipelines) Switch(EditorMode.Pipelines);
         else if (options.Particles) Switch(EditorMode.Particles);
+        else if (options.Layouts) Switch(EditorMode.Layouts);
+        else if (options.Timelines) Switch(EditorMode.Timelines);
         else if (options.Scenes) Switch(EditorMode.Scenes);
         else if (options.Animations) Switch(EditorMode.Animations);
         else if (options.Assets) Switch(EditorMode.Assets);
@@ -142,19 +148,23 @@ public sealed class EditorApp : Game
     {
         if (to == mode) to = EditorMode.Prefabs;
         cameras[mode] = (view.Target, view.Yaw, view.Pitch, view.Distance, view.Orthographic);
-        if (mode == EditorMode.Scenes) scenes.Leave();
+        if (mode is EditorMode.Scenes or EditorMode.Timelines) scenes.Leave();
+        // (a timeline is seen in the scene, from where that is)
+        if (mode is EditorMode.Scenes or EditorMode.Timelines) cameras[mode == EditorMode.Scenes ? EditorMode.Timelines : EditorMode.Scenes] = cameras[mode];
         if (mode is EditorMode.Scenes or EditorMode.Prefabs) scenesLast = mode == EditorMode.Scenes;
         mode = to;
         moving = 0;
         entities.Cancel();
         entities.Nesting = false;
-        view.Wide = to == EditorMode.Scenes;
+        view.Wide = to is EditorMode.Scenes or EditorMode.Timelines;
         if (cameras.TryGetValue(to, out var at)) (view.Target, view.Yaw, view.Pitch, view.Distance, view.Orthographic) = at;
         switch (to)
         {
             case EditorMode.Scenes:
+            case EditorMode.Timelines:
                 scenes ??= new SceneView(project, ui, view, input, meshes, inspector, Picture, (line, bad) => Say(line, bad),
                     key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place) { Starter = play.Start };
+                if (to == EditorMode.Timelines) timelines ??= new TimelineView(project, ui, view, input, scenes, (line, bad) => Say(line, bad), options.Timeline);
                 break;
             case EditorMode.Pipelines:
                 pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline, options.Select, options.Profile);
@@ -166,6 +176,9 @@ public sealed class EditorApp : Game
             case EditorMode.Animations:
                 view.Orthographic = false;
                 animations ??= new AnimationView(GraphicsDevice, project, ui, view, (line, bad) => Say(line, bad), options.Animation);
+                break;
+            case EditorMode.Layouts:
+                layouts ??= new LayoutView(this, project, ui, (line, bad) => Say(line, bad), options.Layout);
                 break;
         }
     }
@@ -248,6 +261,8 @@ public sealed class EditorApp : Game
             if (input.Pressed(Keys.N)) Switch(EditorMode.Scenes);
             if (input.Pressed(Keys.B)) Switch(EditorMode.Assets);
             if (input.Pressed(Keys.M)) Switch(EditorMode.Animations);
+            if (input.Pressed(Keys.U)) Switch(EditorMode.Layouts);
+            if (input.Pressed(Keys.L)) Switch(EditorMode.Timelines);
         }
         LiveKeys();
         switch (mode)
@@ -255,6 +270,8 @@ public sealed class EditorApp : Game
             case EditorMode.Live: case EditorMode.Profiler: DrawLive(screen, area, bar); break;
             case EditorMode.Pipelines: DrawPipelines(screen, area, bar); break;
             case EditorMode.Particles: DrawParticles(screen, area, bar, dt); break;
+            case EditorMode.Layouts: DrawLayouts(screen, area, bar, dt); break;
+            case EditorMode.Timelines: DrawTimelines(screen, area, bar, dt); break;
             case EditorMode.Scenes: DrawScenes(screen, area, bar, dt); break;
             case EditorMode.Assets: DrawAssets(screen, area, bar); break;
             case EditorMode.Animations: DrawAnimations(screen, area, bar, dt); break;
@@ -263,10 +280,11 @@ public sealed class EditorApp : Game
 
         // A change is one step of undo once the hand lets go.
         if (document != null && !ui.Holding && !ui.Typing && !entities.Busy) document.Settle();
-        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); animations?.Settle(); pipelines?.Settle(); }
+        if (!ui.Holding && !ui.Typing) { if (scenes?.Busy != true) scenes?.Settle(); particles?.Settle(); animations?.Settle(); pipelines?.Settle(); layouts?.Settle(); timelines?.Settle(); }
         var shown = mode switch
         {
             EditorMode.Pipelines => pipelines.Title, EditorMode.Particles => particles.Title, EditorMode.Scenes => scenes.Title, EditorMode.Assets => assets.Title, EditorMode.Animations => animations.Title,
+            EditorMode.Layouts => layouts.Title, EditorMode.Timelines => timelines.Title,
             EditorMode.Live => play.Live.Title, EditorMode.Profiler => play.Profiler.Title,
             _ => (document?.Key ?? "no prefab") + (document?.Dirty == true ? " *" : ""),
         };
@@ -275,7 +293,7 @@ public sealed class EditorApp : Game
         base.Draw(gameTime);
         if (options.Capture == null) return;
         // (a scene is there once the cells near the view are)
-        if (mode == EditorMode.Scenes && scenes.Loading) return;
+        if (mode is EditorMode.Scenes or EditorMode.Timelines && scenes.Loading) return;
         if (mode == EditorMode.Assets && frames >= 2 && assets.Loading) return;
         frames++;
         if (mode != EditorMode.Particles || options.At == null) { if (frames == 5) { Capture(options.Capture); Exit(); } return; }
@@ -358,6 +376,30 @@ public sealed class EditorApp : Game
         GraphicsDevice.Clear(EditorUi.Edge);
         TopBar(new Rectangle(0, 0, screen.Width, bar));
         assets.Draw(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X, bar, area.Width, area.Height), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawLayouts(Rectangle screen, Rectangle area, int bar, float dt)
+    {
+        if (!ui.Typing && !ui.Holding) layouts.Shortcuts(input);
+        // (into a picture of its own: before the frame's first drawing)
+        layouts.Update(area, dt);
+        GraphicsDevice.Clear(EditorUi.Edge);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        layouts.Draw(new Rectangle(0, bar, area.X, area.Height), area, new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height), input);
+        StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
+    }
+
+    void DrawTimelines(Rectangle screen, Rectangle area, int bar, float dt)
+    {
+        int strip = TimelineView.StripHeight(area);
+        var picture = new Rectangle(area.X, area.Y, area.Width, area.Height - strip);
+        if (!ui.Typing && !ui.Holding) timelines.Shortcuts();
+        GraphicsDevice.Clear(EditorUi.Edge);
+        timelines.Frame(picture, picture.Contains(input.Mouse.X, input.Mouse.Y) && !ui.Holding, dt);
+        Over(scenes.Any);
+        TopBar(new Rectangle(0, 0, screen.Width, bar));
+        timelines.Panels(new Rectangle(0, bar, area.X, area.Height), new Rectangle(area.X, picture.Bottom, area.Width, strip), new Rectangle(area.Right, bar, screen.Width - area.Right, area.Height));
         StatusBar(new Rectangle(0, screen.Height - bar, screen.Width, bar));
     }
 
@@ -641,9 +683,9 @@ public sealed class EditorApp : Game
     void TopBar(Rectangle at)
     {
         // (its own width: the word is longer than a column of the others)
-        int first = ui.Letter * 54;
+        int first = ui.Letter * 74;
         ui.BeginPanel("top first", new Rectangle(at.X, at.Y, first, at.Height), EditorUi.Edge);
-        ui.Columns(5);
+        ui.Columns(7);
         EditorMode? to = null;
         void Choice(string label, EditorMode its, string key, string what)
         {
@@ -654,6 +696,8 @@ public sealed class EditorApp : Game
         Choice("ANIMATION", EditorMode.Animations, "M", "The game's sets of clips and state machines");
         Choice("PIPELINES", EditorMode.Pipelines, "P", "The game's systems in the order they tick");
         Choice("ASSETS", EditorMode.Assets, "B", "The project's files and what they are imported from");
+        Choice("TIMELINES", EditorMode.Timelines, "L", "The game's cutscenes, in the open scene");
+        Choice("LAYOUTS", EditorMode.Layouts, "U", "The screens and components of the game's interface");
         ui.EndPanel();
         var rest = new Rectangle(at.X + first, at.Y, at.Width - first, at.Height);
         switch (mode)
@@ -665,6 +709,8 @@ public sealed class EditorApp : Game
             case EditorMode.Animations: animations.TopBar(rest); break;
             case EditorMode.Live: play.Live.TopBar(rest, project.Play != null, play.Watch, play.Reload); break;
             case EditorMode.Profiler: play.Profiler.TopBar(rest); break;
+            case EditorMode.Layouts: layouts.TopBar(rest); break;
+            case EditorMode.Timelines: timelines.TopBar(rest); break;
             default: PrefabBar(rest); break;
         }
         // (last: what is drawn after it belongs to what was shown)
@@ -741,6 +787,8 @@ public sealed class EditorApp : Game
         else if (mode == EditorMode.Pipelines) ui.Label("P: back to the prefabs   click a component: marks its systems   bar: one parallel group   Ctrl, Shift+click: several   drag, Alt+up, down: move   Del: delete");
         else if (mode == EditorMode.Animations) ui.Label("M: back to the prefabs   space: pause   R: restart   F: frame   left, right: a frame   up, down: clips   E: an event here   Del: delete   right click a state, then another: a transition   right drag: look round   middle: slide   wheel: nearer");
         else if (mode == EditorMode.Assets) ui.Label("B: back to the prefabs   click: what it is and how it is imported   twice: open a prefab or an effect, place a mesh   right click on a setting: as the folder has it");
+        else if (mode == EditorMode.Timelines) ui.Label("L: back to the prefabs   space: play   drag the ruler: the time   drag keys and clips (Shift: freely)   K: key here   Ctrl+D: copy here   Del: delete   wheel on the ruler or with Ctrl: nearer   arrows, Home, End: the time   right drag in the picture: look round, with WASD QE: fly");
+        else if (mode == EditorMode.Layouts) ui.Label("U: back to the prefabs   click: select, again: what is below   drag: move (Shift: one way, Ctrl: tens)   corners and sides: size   arrows: nudge   Esc: what it hangs on   middle or right drag: slide   wheel: nearer   F: all   right click on a value: take it out");
         else if (mode == EditorMode.Scenes && scenes.OnTerrain) ui.Label("T: back to the entities   left drag: the brush   [ ]: its size   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   7: plan   Ctrl+Z: undo a stroke");
         else if (mode == EditorMode.Scenes && scenes.Placing) ui.Label("click: one   drag: a row   Ctrl: on the grid   [ ]: turn it   Esc: out of the hand   right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   Ctrl+Z: undo");
         else if (mode == EditorMode.Scenes) ui.Label("right drag: look round, with WASD QE: fly   middle: slide   wheel: nearer   F: frame   7: plan   W E R: move, turn, size   click: a prefab, again: inside it   T: terrain   Ctrl+click: several   Alt+click: put on the surface");
@@ -782,11 +830,13 @@ public sealed class EditorApp : Game
         particles?.KeepUnsaved();
         animations?.KeepUnsaved();
         pipelines?.KeepUnsaved();
+        layouts?.KeepUnsaved();
+        timelines?.KeepUnsaved();
     }
 
     protected override void UnloadContent()
     {
-        play?.Dispose(); assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); animations?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
+        play?.Dispose(); assets?.Dispose(); assetPictures?.Dispose(); picture?.Dispose(); particles?.Dispose(); animations?.Dispose(); layouts?.Dispose(); meshes?.Dispose(); view?.Dispose(); ui?.Dispose();
         base.UnloadContent();
     }
 }

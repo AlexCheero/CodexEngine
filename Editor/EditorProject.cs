@@ -26,6 +26,8 @@ public sealed class EditorProject
         public string Scenes { get; set; } = "Content/Scenes";
         /// <summary>The folder of its particle effects.</summary>
         public string Particles { get; set; } = "Content/Particles";
+        /// <summary>Its Gum project (.gumx). None: the first under the content folder.</summary>
+        public string Ui { get; set; }
         /// <summary>The command that bakes a scene, run in the project's folder with {scene} and {at} filled in. None: the stock bake.</summary>
         public string Bake { get; set; }
         /// <summary>The command that starts the game in a scene at a place, the same way.</summary>
@@ -41,6 +43,8 @@ public sealed class EditorProject
     }
 
     public readonly string Root, Name, Content, Particles, Scenes;
+    /// <summary>The Gum project of its screens, or null.</summary>
+    public readonly string Layouts;
     public readonly string[] Textures;
     readonly string ImportTextures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
@@ -64,6 +68,7 @@ public sealed class EditorProject
         Scenes = Path.Combine(Root, file.Scenes);
         ImportTextures = Path.Combine(Content, file.ImportTextures);
         Bake = file.Bake; Play = file.Play; Rebuild = file.Rebuild; Watch = file.Watch;
+        Layouts = file.Ui != null ? Path.Combine(Root, file.Ui) : Assets(".gumx").FirstOrDefault() is { } gum ? Path.Combine(Content, gum) : null;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 
         // Read from memory, so the game can be built again while the editor is open.
@@ -133,6 +138,12 @@ public sealed class EditorProject
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
 
+    /// <summary>Where timelines not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedTimelines => Path.Combine(Root, ".codex", "unsaved-timelines");
+
+    /// <summary>Where screens not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedLayouts => Path.Combine(Root, ".codex", "unsaved-ui");
+
     /// <summary>Where the files of prefabs deleted in the editor go.</summary>
     public string Deleted => Path.Combine(Root, ".codex", "deleted");
 
@@ -163,4 +174,7 @@ public sealed class EditorProject
                 if (Path.Combine(folder, stem + ending) is var path && File.Exists(path)) return path;
         return null;
     }
+
+    /// <summary>A file of that ending was made or deleted: they are looked for again.</summary>
+    public void AssetsChanged(string extension) => assets.Remove(extension);
 }
