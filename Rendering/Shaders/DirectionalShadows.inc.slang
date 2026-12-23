@@ -125,3 +125,22 @@ float SunVisibility(float3 position, float3 normal) {
     }
     return lit;
 }
+
+// The sun's shadow at a point in the air: one look in the smallest cascade that holds it. No filter and no slope, so no
+// derivatives; a march through the air scatters its steps, which softens it.
+float SunInAir(float3 position) {
+    if (ShadowMetrics.w <= 0) return 1;
+    float3 l = mul(float4(position,1),ShadowBasis).xyz;
+    [unroll] for (int i=0; i<4; i++) {
+        float4 c = ShadowCascades[i];
+        float2 e = abs((l.xy-c.xy)*c.w);
+        if (i < ShadowMetrics.z && max(e.x,e.y) < .98) {
+            float3 d = l-c.xyz;
+            float depth = -d.z*ShadowMetrics.y;
+            float2 at = (d.xy*c.w*float2(.5,-.5)+.5)/ShadowMetrics.x;
+            float2 uv = float2((at.x*ShadowMetrics.x+i)/ShadowMetrics.z, at.y*ShadowMetrics.x);
+            return depth<=0 || depth>=1 ? 1 : step(depth,tex2Dlod(ShadowSampler,float4(uv,0,0)).r);
+        }
+    }
+    return 1;
+}
