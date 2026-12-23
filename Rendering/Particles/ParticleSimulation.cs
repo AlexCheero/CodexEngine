@@ -12,7 +12,7 @@ public struct ParticleCard
 {
     /// <summary>Where, and its size (0: none).</summary>
     public Vector4 Place;
-    public Vector4 Tail, Color, Look, Light;
+    public Vector4 Tail, Color, Look, Light, Page;
 }
 
 /// <summary>
@@ -37,6 +37,12 @@ public sealed class ParticleSimulation
     Particle[] particles = new Particle[256];
     ParticleCard[] cards = new ParticleCard[256];
     ParticleLanding[] landings = new ParticleLanding[32];
+    /// <summary>Where each particle of a trail was, <see cref="WaySlots"/> places a particle (ParticleWays in ParticleCard.inc.slang); empty while no effect leaves trails.</summary>
+    Vector4[] ways = [];
+    internal const int WaySlots = 12;
+    readonly Plane[] planes = new Plane[MostPlanes];
+    int planeCount;
+    internal const int MostPlanes = 4;
     int count, landed, rows;
     double clock;
     uint seed;
@@ -49,6 +55,7 @@ public sealed class ParticleSimulation
     /// <summary>The live ones as the last <see cref="Step"/> left them, oldest first.</summary>
     public ReadOnlySpan<ParticleCard> Cards => cards.AsSpan(0, count);
     internal ParticleCard[] CardArray => cards;
+    internal ReadOnlySpan<Vector4> Ways => ways.AsSpan(0, Math.Min(ways.Length, count * WaySlots));
     /// <summary>Those that met the ground in the last <see cref="Step"/>.</summary>
     public ReadOnlySpan<ParticleLanding> Landings => landings.AsSpan(0, landed);
 
@@ -60,6 +67,13 @@ public sealed class ParticleSimulation
     }
 
     public void Clear() { count = landed = 0; }
+
+    /// <summary>What emitters with <see cref="ParticleEmitter.HitScene"/> bounce off, their normals outward: at most four, until it is called again.</summary>
+    public void SetPlanes(ReadOnlySpan<Plane> planes)
+    {
+        planeCount = Math.Min(planes.Length, MostPlanes);
+        planes[..planeCount].CopyTo(this.planes);
+    }
 
     float Next()
     {
@@ -137,7 +151,7 @@ public sealed class ParticleSimulation
             {
                 Velocity = v * s.Speed + s.Velocity * e[1].W, Life = Math.Max(.001f, Between(e[5].X, e[5].Y) * s.Life),
                 Place = s.Position + at, Age = -(e[6].Z + e[6].W * Next() + spread * Next()),
-                Size = Between(e[5].Z, e[5].W) * s.Size, Grow = Between(e[6].X, e[6].Y) * s.Size, Ground = s.Ground, Phase = Next() * MathF.Tau,
+                Size = Between(e[5].Z, e[5].W) * s.Size, Grow = Between(e[6].X, e[6].Y) * s.Size, Ground = s.Ground, Phase = Next() * MathF.Tau * (e[36].W > .5f ? 1 : 0),
                 Spin = Between(e[9].X, e[9].Y), Mix = Next(), Emitter = row, Effect = effect, Tint = s.Tint,
             };
         }
@@ -163,6 +177,8 @@ public sealed class ParticleSimulation
         clock += dt;
         float time = (float)(clock % 3600) * .35f;
         var table = library.Table;
+        bool trails = library.HasTrails;
+        if (trails && ways.Length < particles.Length * WaySlots) Array.Resize(ref ways, particles.Length * WaySlots);
         int write = 0;
         for (int i = 0; i < count; i++)
         {
@@ -174,9 +190,16 @@ public sealed class ParticleSimulation
             {
                 // (one born within this step moves for the part of it since)
                 float step = Math.Min(p.Age, dt);
+                var was = p.Place;
                 if (p.Bounces < Still && step > 0) Move(ref p, e, step, time);
                 if (p.Age >= p.Life) continue;
                 Card(in p, e, out cards[write]);
+                if (e[10].X > 3.5f)
+                {
+                    if (write != i) ways.AsSpan(i * WaySlots, WaySlots).CopyTo(ways.AsSpan(write * WaySlots));
+                    float each = Trail(in p, e, was, step, ways.AsSpan(write * WaySlots, WaySlots));
+                    cards[write].Tail = new Vector4(write, p.Age / each, 0, p.Phase);
+                }
             }
             else cards[write] = default;
             if (write != i) particles[write] = p;
@@ -197,12 +220,7 @@ public sealed class ParticleSimulation
         if (e[8].X > .5f && p.Place.Y <= p.Ground && v.Y <= 0)
         {
             p.Place.Y = p.Ground;
-            if (!p.Landed)
-            {
-                p.Landed = true;
-                if (landed == landings.Length) Array.Resize(ref landings, landed * 2);
-                landings[landed++] = new ParticleLanding(p.Effect, p.Place, v, p.Size);
-            }
+            Land(ref p, v);
             if (e[8].W >= 0) p.Life = Math.Min(p.Life, p.Age + e[8].W);
             if (p.Bounces < e[9].W && -v.Y > .5f)
             {
@@ -211,7 +229,49 @@ public sealed class ParticleSimulation
             }
             else { p.Bounces = Still; v = Vector3.Zero; }
         }
+        if (e[37].X > .5f)
+            for (int k = 0; k < planeCount && p.Bounces < Still; k++)
+            {
+                float over = planes[k].DotCoordinate(p.Place);
+                if (over >= 0) continue;
+                var fell = v;
+                Meet(ref p, ref v, e, planes[k].Normal, -over);
+                Land(ref p, fell);
+            }
         p.Velocity = v;
+    }
+
+    /// <summary>Keeps the places passed since the last step, one every so many seconds of its life, which it returns.</summary>
+    static float Trail(in Particle p, ReadOnlySpan<Vector4> e, Vector3 was, float dt, Span<Vector4> ways)
+    {
+        float each = Math.Max(e[2].W, .01f) / (WaySlots - 2), before = p.Age - dt;
+        if (dt <= 0 && p.Age > 0) return each;
+        int last = (int)(p.Age / each), first = before <= 0 ? 0 : (int)MathF.Floor(before / each - .01f) + 1;
+        for (int k = Math.Max(first, last - WaySlots + 1); k <= last; k++)
+            ways[k % WaySlots] = new Vector4(Vector3.Lerp(was, p.Place, Math.Clamp((k * each - before) / Math.Max(dt, 1e-6f), 0, 1)), 1);
+        return each;
+    }
+
+    /// <summary>Meet in Particles.slang: true when it lies still.</summary>
+    static bool Meet(ref Particle p, ref Vector3 v, ReadOnlySpan<Vector4> e, Vector3 outward, float deep)
+    {
+        p.Place += outward * deep;
+        float into = -Vector3.Dot(v, outward);
+        if (into <= 0) return false;
+        if (e[8].W >= 0) p.Life = Math.Min(p.Life, p.Age + e[8].W);
+        bool bounces = p.Bounces < e[9].W && into > .5f;
+        if (!bounces && outward.Y > .5f) { p.Bounces = Still; v = Vector3.Zero; return true; }
+        if (bounces) { p.Bounces++; p.Spin *= .5f; }
+        v = (v + outward * into) * (bounces ? e[8].Z : 1) + outward * (bounces ? into * e[8].Y : 0);
+        return false;
+    }
+
+    void Land(ref Particle p, Vector3 v)
+    {
+        if (p.Landed) return;
+        p.Landed = true;
+        if (landed == landings.Length) Array.Resize(ref landings, landed * 2);
+        landings[landed++] = new ParticleLanding(p.Effect, p.Place, v, p.Size);
     }
 
     static float Part(in Vector4 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : i == 2 ? v.Z : v.W;
@@ -233,5 +293,15 @@ public sealed class ParticleSimulation
         card.Look = e[10];
         if (lying) card.Look.X += 8;
         card.Light = e[11];
+        float picture = 0;
+        if (e[35].X > .5f)
+        {
+            int sheet = (int)(e[35].Y + .5f);
+            float pictures = (sheet & 63) * (sheet >> 6), any = p.Mix * 61.7f, t = Math.Clamp(p.Age / p.Life, 0, 1);
+            any -= MathF.Floor(any);
+            picture = e[35].Z < .5f ? Math.Min(t * pictures, pictures - 1) : e[35].Z < 1.5f ? any * pictures + p.Age * e[35].W : MathF.Floor(any * pictures);
+            if (!(e[36].X > .5f && e[35].Z < 1.5f)) picture = MathF.Floor(picture);
+        }
+        card.Page = new Vector4(e[35].X, picture, e[35].Y + 4096 * MathF.Round(Math.Clamp(e[36].Z, 0, 1) * 100), e[36].Y);
     }
 }

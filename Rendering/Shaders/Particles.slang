@@ -12,11 +12,35 @@
 //!   pass P0 vertex=ParticleVS fragment=AlphaPS
 //! technique Additive
 //!   pass P0 vertex=ParticleVS fragment=AdditivePS
+//! technique AlphaPages
+//!   pass P0 vertex=ParticleVS fragment=AlphaPagesPS
+//! technique AdditivePages
+//!   pass P0 vertex=ParticleVS fragment=AdditivePagesPS
+//! technique AlphaTrail
+//!   pass P0 vertex=ParticleTrailVS fragment=AlphaPS
+//! technique AdditiveTrail
+//!   pass P0 vertex=ParticleTrailVS fragment=AdditivePS
+//! technique AlphaTrailPages
+//!   pass P0 vertex=ParticleTrailVS fragment=AlphaPagesPS
+//! technique AdditiveTrailPages
+//!   pass P0 vertex=ParticleTrailVS fragment=AdditivePagesPS
+//! technique SortKeys
+//!   pass P0 compute=SortKeys
+//! technique SortNear
+//!   pass P0 compute=SortNear
+//! technique SortFar
+//!   pass P0 compute=SortFar
+//! technique SortGather
+//!   pass P0 compute=SortGather
 
 #include "ColorSpace.inc.slang"
+[[vk::binding(0, 1)]] Sampler2D ParticleTextures[];
+#define PARTICLE_TABLE ParticleTextures
+#define PARTICLE_TRAILS
 float4x4 ViewProjection;
 float3 EyePosition;
 #include "ParticleCard.inc.slang"
+#include "ViewRays.inc.slang"
 
 // ParticleLibrary.Row
 struct Emitter
@@ -38,6 +62,9 @@ struct Emitter
     float4 colorB;
     float4 sizes[4];   // 16 samples over the life
     float4 colors[16];
+    float4 sheet;      // texture (0: none), columns + 64*rows, ParticleFrames, pictures a second
+    float4 more;       // blends pictures, soft, lit, born turned any way
+    float4 meets;      // the scene
 };
 // ParticleSystem.Spawn
 struct Spawn
@@ -66,15 +93,23 @@ struct Card
     float4 color;
     float4 look;
     float4 light;
+    float4 page;
 };
 
 [[vk::binding(5, 0)]] RWStructuredBuffer<Particle> Particles;
 [[vk::binding(6, 0)]] StructuredBuffer<Emitter> Emitters;
 [[vk::binding(7, 0)]] StructuredBuffer<Spawn> Spawns;
 [[vk::binding(8, 0)]] RWStructuredBuffer<Card> Cards;
+[[vk::binding(13, 0)]] RWStructuredBuffer<float4> Ways;   // ParticleWays, being written; only when an emitter leaves trails
 
 float4 ParticleRun;    // the run's first particle in the ring, how many, the ring's size, spawns
 float4 ParticleTime;   // the step (s), seconds (wrapped)
+//! sampler MetDepths filter=Point address=Clamp
+[[vk::binding(16, 0)]] Sampler2D MetDepths;   // the last picture's eye depth in alpha
+float4x4 MetClip;      // from the world to that picture
+float4 MetEye;         // its eye, 1 when there is one
+float4 MetPlanes[4];   // the game's planes: outward, and where: dot(xyz, p) + w is the height over it
+float MetPlaneCount;
 
 uint Pcg(uint v)
 {
@@ -151,7 +186,7 @@ void EmitParticles(uint3 id : SV_DispatchThreadID)
     p.body.x = Between(r, e.life.zw) * s.extent.w;
     p.body.y = Between(r, e.growth.xy) * s.extent.w;
     p.body.z = s.place.w;
-    p.body.w = Next(r) * 6.2831853;
+    p.body.w = Next(r) * 6.2831853 * (e.more.w > .5 ? 1 : 0);
     p.state.x = Between(r, e.spin.xy);
     p.state.y = Next(r);
     p.state.z = 0;
@@ -164,6 +199,20 @@ void EmitParticles(uint3 id : SV_DispatchThreadID)
 float3 Eddies(float3 q)
 {
     return float3(sin(q.y * 1.9 + .4) + cos(q.z * 1.3 + 1.7), sin(q.z * 1.7 + .6) + cos(q.x * 1.4 + 2.1), sin(q.x * 1.6 + 1.1) + cos(q.y * 1.2 + .3)) * .5;
+}
+
+// Meets a surface: put back onto it by `deep`, and sent off again or, on one level enough, left lying (true).
+bool Meet(inout Particle p, inout float3 v, inout float life, Emitter e, float3 outward, float deep, float age)
+{
+    p.place.xyz += outward * deep;
+    float into = -dot(v, outward);
+    if (into <= 0) return false;
+    if (e.ground.w >= 0) life = min(life, age + e.ground.w);
+    bool bounces = p.state.z < e.spin.w && into > .5;
+    if (!bounces && outward.y > .5) { p.state.z = 100; v = float3(0, 0, 0); return true; }
+    if (bounces) { p.state.z += 1; p.state.x *= .5; }
+    v = (v + outward * into) * (bounces ? e.ground.z : 1) + outward * (bounces ? into * e.ground.y : 0);
+    return false;
 }
 
 [shader("compute")]
@@ -181,6 +230,7 @@ void SimulateParticles(uint3 id : SV_DispatchThreadID)
     if (age < 0 || age >= life) { Particles[i] = p; Cards[i] = card; return; }
     Emitter e = Emitters[(uint)(p.state.w + .5)];
 
+    float3 was = p.place.xyz;
     if (p.state.z < 100 && dt > 0)
     {
         float3 v = p.velocity.xyz;
@@ -201,10 +251,45 @@ void SimulateParticles(uint3 id : SV_DispatchThreadID)
             }
             else { p.state.z = 100; v = float3(0, 0, 0); }
         }
+        if (e.meets.x > .5 && p.state.z < 100)
+        {
+            bool lies = false;
+            for (int k = 0; k < (int)MetPlaneCount && !lies; k++)
+            {
+                float over = dot(MetPlanes[k].xyz, p.place.xyz) + MetPlanes[k].w;
+                if (over < 0) lies = Meet(p, v, life, e, MetPlanes[k].xyz, -over, age);
+            }
+            if (!lies && MetEye.w > 0)
+            {
+                float4 clip = mul(float4(p.place.xyz, 1), MetClip);
+                float2 uv = float2(clip.x, -clip.y) / max(clip.w, 1e-4) * .5 + .5;
+                if (clip.w > .05 && all(abs(uv - .5) < .5))
+                {
+                    int2 pixel = min((int2)(uv * RayScreen.zw), (int2)RayScreen.zw - 1);
+                    float seen = MetDepths.Load(int3(pixel, 0)).a, behind = clip.w - seen;
+                    // Only just behind it: what is farther back flies past behind the thing.
+                    if (behind > 0 && seen < NoSurfaceDepth && behind < max(.3, length(v) * dt * 1.5))
+                    {
+                        float3 there = FromEye((pixel + .5) * RayScreen.xy, seen), outward = FacingAt(MetDepths, pixel, there, seen);
+                        Meet(p, v, life, e, outward, max(0, dot(there + MetEye.xyz - p.place.xyz, outward)), age);
+                    }
+                }
+            }
+        }
         p.velocity = float4(v, life);
     }
     Particles[i] = p;
     if (age >= life) { Cards[i] = card; return; }
+    float each = max(e.offset.w, .01) / (ParticleWaySlots - 2);
+    bool trail = e.look.x > 3.5;
+    if (trail && (dt > 0 || age <= 0))
+    {
+        // The places passed since the last step, one every `each` seconds of its life. (.01: rather one again than one never)
+        float before = age - dt;
+        int last = (int)(age / each), first = before <= 0 ? 0 : (int)floor(before / each - .01) + 1;
+        for (int k = max(first, last - (int)ParticleWaySlots + 1); k <= last; k++)
+            Ways[i * ParticleWaySlots + (uint)k % ParticleWaySlots] = float4(lerp(was, p.place.xyz, saturate((k * each - before) / max(dt, 1e-6))), 1);
+    }
 
     float t = saturate(age / life);
     float at = t * 15;
@@ -218,12 +303,107 @@ void SimulateParticles(uint3 id : SV_DispatchThreadID)
     bool lying = p.state.z >= 100;
     card.place = float4(p.place.xyz, max(0, p.body.x * grown + p.body.y * age));
     card.tail = float4(lying ? float3(0, .002, 0) : p.velocity.xyz * e.offset.w, p.body.w);
+    if (trail) card.tail.xyz = float3(i, age / each, 0);
     card.color = saturate(color);
     card.look = float4(e.look.x + (lying ? 8 : 0), e.look.yzw);
     card.light = e.light;
+    if (e.sheet.x > .5)
+    {
+        uint sheet = (uint)(e.sheet.y + .5);
+        float pictures = float((sheet & 63) * (sheet >> 6)), any = frac(p.state.y * 61.7);
+        float picture = e.sheet.z < .5 ? min(t * pictures, pictures - 1) : e.sheet.z < 1.5 ? any * pictures + age * e.sheet.w : floor(any * pictures);
+        card.page.y = e.more.x > .5 && e.sheet.z < 1.5 ? picture : floor(picture);
+    }
+    card.page.x = e.sheet.x;
+    card.page.z = e.sheet.y + 4096 * round(saturate(e.more.z) * 100);
+    card.page.w = e.more.y;
     Cards[i] = card;
 }
 
+// The alpha ones from the back to the front, for a view: SortKeys gives every place its depth, SortNear and SortFar are the
+// steps of a bitonic sort (runs of SortRun in one group's memory, longer ones place by place), SortGather writes the cards out in order. Equal
+// depths go by age, so nothing swaps to and fro.
+static const uint SortRun = 256;
+struct SortKey { float depth; uint at; };
+[[vk::binding(10, 0)]] RWStructuredBuffer<SortKey> Keys;
+[[vk::binding(11, 0)]] RWStructuredBuffer<Card> Sorted;
+float4 ParticleSort;   // the held being merged, 1 for its first step, keys
+groupshared SortKey held[SortRun];
+
+bool Later(SortKey a, SortKey b) { return a.depth < b.depth || (a.depth == b.depth && a.at > b.at); }   // a is to be drawn after b
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void SortKeys(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)ParticleSort.z) return;
+    SortKey k;
+    k.depth = -1e30; k.at = id.x;
+    if (id.x < (uint)ParticleRun.y)
+    {
+        Card c = Cards[((uint)ParticleRun.x + id.x) % (uint)ParticleRun.z];
+        if (c.place.w > 0 && c.light.w < .5) k.depth = dot(ParticleDepth.xyz, c.place.xyz) + ParticleDepth.w;
+    }
+    Keys[id.x] = k;
+}
+void NearStep(uint pair, uint size, bool first)
+{
+    uint part = size / 2, home = pair / part * size, within = pair % part;
+    uint a = home + within, b = first ? home + size - 1 - within : a + part;
+    SortKey x = held[a], y = held[b];
+    if (Later(x, y)) { held[a] = y; held[b] = x; }
+}
+[shader("compute")]
+[numthreads(128, 1, 1)]
+void SortNear(uint3 group : SV_GroupID, uint index : SV_GroupIndex)
+{
+    uint home = group.x * SortRun;
+    if (home >= (uint)ParticleSort.z) return;
+    held[index] = Keys[home + index]; held[index + 128] = Keys[home + index + 128];
+    GroupMemoryBarrierWithGroupSync();
+    if (ParticleSort.y > .5)
+        for (uint size = 2; size <= SortRun; size *= 2)
+        {
+            NearStep(index, size, true);
+            GroupMemoryBarrierWithGroupSync();
+            for (uint less = size / 2; less > 1; less /= 2) { NearStep(index, less, false); GroupMemoryBarrierWithGroupSync(); }
+        }
+    else for (uint less = SortRun; less > 1; less /= 2) { NearStep(index, less, false); GroupMemoryBarrierWithGroupSync(); }
+    Keys[home + index] = held[index]; Keys[home + index + 128] = held[index + 128];
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void SortFar(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)ParticleSort.z / 2) return;
+    uint size = (uint)ParticleSort.x, part = size / 2, home = id.x / part * size, within = id.x % part;
+    uint a = home + within, b = ParticleSort.y > .5 ? home + size - 1 - within : a + part;
+    SortKey x = Keys[a], y = Keys[b];
+    if (Later(x, y)) { Keys[a] = y; Keys[b] = x; }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void SortGather(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)ParticleRun.y) return;
+    Card c = (Card)0;
+    SortKey k = Keys[id.x];
+    if (k.depth > -1e29) c = Cards[((uint)ParticleRun.x + k.at) % (uint)ParticleRun.z];
+    Sorted[id.x] = c;
+}
+
+[shader("fragment")]
+float4 AlphaPagesPS(ParticleLit v) : SV_Target0
+{
+    float4 c = ParticlePictured(v);
+    return float4(c.rgb * v.at.w, c.a);
+}
+[shader("fragment")]
+float4 AdditivePagesPS(ParticleLit v) : SV_Target0
+{
+    float4 c = ParticlePictured(v);
+    return float4(Encode(min(ParticleGlowPictured(v, c, Linear(c.rgb)), 1)), 1);
+}
 [shader("fragment")]
 float4 AlphaPS(ParticleLit v) : SV_Target0
 {

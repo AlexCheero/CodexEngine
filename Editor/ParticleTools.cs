@@ -47,6 +47,8 @@ static class ParticleTools
             try
             {
                 var effect = ParticleJson.Parse(File.ReadAllText(ParticleLibrary.PathOf(folder, key)), key);
+                foreach (var e in effect.Emitters)
+                    if (e.Texture.Length > 0 && !File.Exists(Path.Combine(folder, e.Texture))) throw new InvalidDataException($"{e.Name}: no texture {e.Texture} in {folder}");
                 var library = new ParticleLibrary();
                 int number = library.Set(key, effect);
                 var simulation = new ParticleSimulation(library, 65536);

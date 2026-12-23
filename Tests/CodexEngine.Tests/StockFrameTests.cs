@@ -51,6 +51,18 @@ static class StockFrameTests
     }
 
     [Test]
+    public static void TheExtrasStandWhereTheirPicturesBelong()
+    {
+        using var host = Host(StockFrame.Default(FrameExtras.All), out _);
+        var order = host.Pipeline.Registrations.Select(r => r.System).OfType<FramePass>().Select(p => p.GetType()).ToArray();
+        Type[] wanted = [typeof(FrameBeginPass), typeof(MotionPass), typeof(ParticleStepPass), typeof(LightClusterPass), typeof(SunShadowPass), typeof(LocalShadowPass), typeof(SkyPass),
+            typeof(TerrainPass), typeof(OpaquePass), typeof(OcclusionPass), typeof(DecalPass), typeof(WaterPass), typeof(TransparentPass), typeof(ParticlePass), typeof(UnderwaterPass),
+            typeof(TemporalResolvePass), typeof(PostPass)];
+        Check.That(order.SequenceEqual(wanted), string.Join(", ", order.Select(t => t.Name)));
+        foreach (var one in new[] { FrameExtras.Motion, FrameExtras.Decals, FrameExtras.Water, FrameExtras.Particles }) Host(StockFrame.Default(one), out _).Dispose();
+    }
+
+    [Test]
     public static void ItIsTheSameReadBackFromItsFile()
     {
         var asset = PipelineAsset.Parse(StockFrame.Default().ToJson());
