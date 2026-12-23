@@ -1,0 +1,24 @@
+{
+  "Version": 1,
+  "Kind": "Material",
+  "Tooltip": "Foliage that sways: the material's own maps, cut out, with the vertices moved by the wind",
+  "Parameters": [
+    { "Name": "Wind", "Type": "Float3", "Default": [0.08, 0, 0.03], "Tooltip": "How far it is blown and which way, metres" },
+    { "Name": "Pace", "Type": "Float", "Default": 1.6, "Min": 0, "Max": 10, "Tooltip": "How quickly it sways" },
+    { "Name": "Stiff", "Type": "Float", "Default": 0.5, "Min": 0, "Max": 5, "Tooltip": "Below this height in the mesh nothing moves, metres" }
+  ],
+  "Nodes": [
+    { "Id": 1, "Kind": "Output", "At": [1500, 0], "Inputs": { "Offset": "11.Value" } },
+    { "Id": 2, "Kind": "Position", "At": [0, 0] },
+    { "Id": 3, "Kind": "Split", "At": [290, 200], "Inputs": { "In": "2.Object" } },
+    { "Id": 4, "Kind": "Parameter", "At": [290, 340], "Settings": { "Name": "Stiff" } },
+    { "Id": 5, "Kind": "Custom", "At": [580, 200], "Ports": [{ "Name": "Height", "Type": "Float" }, { "Name": "Stiff", "Type": "Float" }], "Settings": { "Code": "float over = max(Height - Stiff, 0.0);\nreturn over / (1.0 + over);" }, "Inputs": { "Height": "3.Y", "Stiff": "4.Value" } },
+    { "Id": 6, "Kind": "Time", "At": [0, 200] },
+    { "Id": 7, "Kind": "Parameter", "At": [0, 340], "Settings": { "Name": "Pace" } },
+    { "Id": 8, "Kind": "Dot", "At": [290, 0], "Inputs": { "A": "2.World", "B": [0.7, 0.3, 0.9] } },
+    { "Id": 9, "Kind": "Custom", "At": [870, 0], "Ports": [{ "Name": "Phase", "Type": "Float" }, { "Name": "Time", "Type": "Float" }, { "Name": "Pace", "Type": "Float" }], "Settings": { "Code": "sin(Time * Pace + Phase) + 0.35 * sin(Time * Pace * 2.7 + Phase * 3.1)" }, "Inputs": { "Phase": "8.Value", "Time": "6.Seconds", "Pace": "7.Value" } },
+    { "Id": 10, "Kind": "Parameter", "At": [870, 340], "Settings": { "Name": "Wind" } },
+    { "Id": 11, "Kind": "Multiply", "At": [1180, 200], "Inputs": { "A": "10.Value", "B": "12.Value" } },
+    { "Id": 12, "Kind": "Multiply", "At": [1180, 60], "Inputs": { "A": "9.Value", "B": "5.Value" } }
+  ]
+}

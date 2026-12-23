@@ -119,7 +119,7 @@ public static class ShaderGraphNodes
         Of("Maths", "Clamp", "Held between two values", [In("X"), In("Min"), In("Max", unset: 1)], Out("clamp({X}, {Min}, {Max})")),
         Of("Maths", "Lerp", "From A to B by the share", [In("A"), In("B", unset: 1), In("Share", unset: .5f)], Out("lerp({A}, {B}, {Share})")),
         Of("Maths", "InverseLerp", "How far X is from A to B: 0 at A, 1 at B", [In("A"), In("B", unset: 1), In("X")], Out("({X} - {A}) / ({B} - {A})")),
-        Of("Maths", "Smoothstep", "0 below From, 1 above To, and an S between", [In("From"), In("To", unset: 1), In("X")], Out("smoothstep({From}, {To}, {X})")),
+        Of("Maths", "Smoothstep", "0 below From, 1 above To, and an S between. To is the larger one", [In("From"), In("To", unset: 1), In("X")], Out("smoothstep({From}, {To}, {X})")),
         Of("Maths", "Step", "0 below the edge, 1 from it on", [In("Edge", unset: .5f), In("X")], Out("step({Edge}, {X})")),
         Of("Maths", "Remap", "X, which goes from From to To, made to go from NewFrom to NewTo", [In("X"), In("From"), In("To", unset: 1), In("NewFrom"), In("NewTo", unset: 1)], Out("{NewFrom} + ({X} - {From}) / ({To} - {From}) * ({NewTo} - {NewFrom})")),
         Of("Maths", "Posterize", "In so many steps", [In("X"), In("Steps", unset: 4)], Out("floor({X} * {Steps}) / {Steps}")),
@@ -151,7 +151,7 @@ public static class ShaderGraphNodes
 
         // ---------------------------------------------------------------- uvs
         Of("UV", "Tiling", "So many times over, and shifted", [Uv(), In("Tiling", GraphType.Float2, 1), In("Offset", GraphType.Float2)], Out("{UV} * {Tiling} + {Offset}", GraphType.Float2)),
-        Of("UV", "Panner", "Moving, by so much a second", [Uv(), new("Speed", GraphType.Float2, new(.1f, 0, 0, 0)), Clock()], Out("{UV} + frac({Speed} * {Time})", GraphType.Float2)),
+        Of("UV", "Panner", "Moving, by so much a second", [Uv(), new("Speed", GraphType.Float2, new(.1f, 0, 0, 0)), Clock()], Out("{UV} + {Speed} * {Time}", GraphType.Float2)),
         Of("UV", "Rotate", "Turned about a point; radians", [Uv(), In("Angle", GraphType.Float), In("Center", GraphType.Float2, .5f)], Out("GraphTurned({UV}, {Angle}, {Center})", GraphType.Float2)),
         Of("UV", "Polar", "x: how far from the middle, y: how far round, 0 to 1", [Uv(), In("Center", GraphType.Float2, .5f)], Out("GraphPolar({UV} - {Center})", GraphType.Float2)),
         Of("UV", "Flipbook", "One picture of many in a texture, by its number from the upper left", [Uv(), In("Columns", GraphType.Float, 4), In("Rows", GraphType.Float, 4), In("Frame", GraphType.Float)], Out("GraphFlipbook({UV}, {Columns}, {Rows}, {Frame})", GraphType.Float2)),
