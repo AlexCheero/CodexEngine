@@ -37,7 +37,7 @@ Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the
 
 | What | Why |
 |---|---|
-| MassFrontier `CameraShake` | One slot, last shake wins, displacement and sight rule of the original it ports, held by its checks. The engine's `OffsetSpring` serves a kick. A general shake that sums sources is open: MnB, Soccer and Griefborn have small ones of their own |
+| MassFrontier `CameraShake` | One slot, last shake wins, displacement and sight rule of the original it ports, held by its checks. A general shake that sums sources is open: MnB, Soccer and Griefborn have small ones of their own |
 | MassFrontier `RtsCamera`, Tactical `RtsCamera` | Different rules: Z up in centimetres, mirrored view, height table; against an orbit round a table in metres. Little is shared beyond a clamp |
 | Crowd impostors (GTA-Like), living impostors (Griefborn) | Tied to each game's body: pose rows and hidden garment regions against rigid segments per joint. One system for both is a feature to design, not code to move |
 | MassFrontier `StoneShards`, `CalmedPulse`, `FxGpuParticles` | Posed by its clips; a rule; particle behaviour of the original that the engine's does not have (its `Docs/EngineGaps.md` lists what) |
