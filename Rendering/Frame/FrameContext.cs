@@ -79,6 +79,32 @@ public sealed class FrameContext : IDisposable
     internal bool HasTerrain => Terrain != null || MoreTerrains.Count > 0;
 
     /// <summary>
+    /// Follows what moves on its own, for smoothing over time and motion blur; null (the default) follows the camera alone.
+    /// Made by <see cref="StockFrame.Extend"/>. A pass of the game's between <see cref="ObjectsTracked"/> and
+    /// <see cref="SceneDrawn"/> tracks what it draws with it, and its opaque shaders write the numbers to SV_Target2 while
+    /// <see cref="NumbersObjects"/> is true (or its blend state leaves that target out).
+    /// </summary>
+    public ObjectMotion Motion;
+    /// <summary>The opaque pass being drawn has the target of object numbers bound.</summary>
+    public bool NumbersObjects => Occlusion?.Ids != null;
+    bool motionFinished;
+    /// <summary>The motion of this frame, its table made at the first call; null when nothing is followed.</summary>
+    internal ObjectMotion FinishMotion()
+    {
+        if (Motion == null || !NumbersObjects) return null;
+        if (!motionFinished) { Motion.Finish(View, Projection); motionFinished = true; }
+        return Motion;
+    }
+    internal void BeginMotion()
+    {
+        bool follow = Motion != null && Quality.MovingObjects && SmoothsInTimeOrBlurs && Quality.MultiSampleCount <= 1;
+        if (Occlusion != null) Occlusion.ObjectIds = follow;
+        motionFinished = false;
+        Motion?.Begin(follow);
+    }
+    bool SmoothsInTimeOrBlurs => Perspective && (Quality.TemporalSmoothing || Stack.MotionBlur[0] > 0);
+
+    /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
     /// below 1) and, a second time, those of <see cref="Opaque"/> that have glass in them. Filled in LateUpdate and cleared
     /// there by the one that fills them (<see cref="MeshGatherSystem"/>), never by a pass: a Draw without a LateUpdate
@@ -242,6 +268,7 @@ public sealed class FrameContext : IDisposable
     {
         foreach (var more in MoreTerrains) more.Dispose();
         MoreTerrains.Clear();
+        Motion?.Dispose(); Motion = null;
         Terrain?.Dispose(); Library?.Dispose(); Meshes?.Dispose(); Sky?.Dispose(); Post?.Dispose(); Temporal?.Dispose(); Occlusion?.Dispose();
         LocalShadows?.Dispose(); Lights?.Dispose(); SunShadows?.Dispose(); Scene?.Dispose(); picture?.Dispose(); copier?.Dispose();
         Terrain = null; Library = null; Meshes = null; Sky = null; Post = null; Temporal = null; Occlusion = null;

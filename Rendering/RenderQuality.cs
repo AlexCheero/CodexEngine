@@ -61,6 +61,12 @@ public sealed record RenderQuality
     /// <summary>Shadow tiles of local lights redrawn in one frame.</summary>
     public int LocalShadowFaces { get; init; } = 6;
 
+    /// <summary>
+    /// Follows what moves on its own through smoothing over time and motion blur, where the frame can
+    /// (<see cref="Frame.FrameExtras.Motion"/>). Left out of a multisampled scene.
+    /// </summary>
+    public bool MovingObjects { get; init; } = true;
+
     // Measured at 1920×1080 on an RTX 3060 Laptop, as time added to a frame: temporal smoothing 0.2 to 0.3 ms,
     // which is why the tiers take it in place of multisampling (0.2 ms on an open level, 3.2 ms on one dense with
     // foliage, for an edge of about the same quality); shadows for four local lights about 1 ms where their tiles

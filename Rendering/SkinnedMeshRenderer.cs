@@ -79,7 +79,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
     readonly EffectTechnique surfaceTechnique, frameTechnique, mappedTechnique;
     readonly EffectParameter paletteParameter, worldParameter, viewProjectionParameter, mapParameter, tintParameter, cutoffParameter, eyeParameter;
     // Absent from effects that shade the base texture alone.
-    readonly EffectParameter surfaceMapsParameter, normalParameter, maskParameter, glowParameter, factorsParameter, emissionParameter;
+    readonly EffectParameter surfaceMapsParameter, normalParameter, maskParameter, glowParameter, factorsParameter, emissionParameter, numbersParameter;
     readonly BlendState blended = new()
     {
         // Glass leaves the eye distance held in the target's alpha to the surface behind it.
@@ -87,6 +87,8 @@ public sealed class SkinnedMeshRenderer : IDisposable
         AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One
     };
     readonly Vector4[] palette = new Vector4[64 * 3];
+    readonly Vector4[] numbers = new Vector4[16];
+    PieceMovers followed;
     public Effect Material => shader;
     /// <summary>
     /// Gives a base texture's material maps by its name (<see cref="MaterialMaps.Bits"/>; zero: none), asked as parts are uploaded.
@@ -115,6 +117,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         glowParameter = shader.Parameters["GlowMap"];
         factorsParameter = shader.Parameters["Material"];
         emissionParameter = shader.Parameters["Emission"];
+        numbersParameter = shader.Parameters["BoneNumbers"];
     }
 
     /// <summary>Converts the file's three left-handed affine rows into an FNA row-vector transform.</summary>
@@ -200,6 +203,13 @@ public sealed class SkinnedMeshRenderer : IDisposable
     }
 
     /// <summary>
+    /// Whose bones the next draws show: their numbers go to an effect that includes Shaders/SkinnedMotion.inc.slang (others
+    /// leave it alone and cost nothing). Track them with <see cref="ObjectMotion.Track(PieceMovers, ReadOnlySpan{Matrix}, in Matrix)"/>
+    /// first, with the bones and the world the draw takes. Null: what is drawn stands still.
+    /// </summary>
+    public void Follow(PieceMovers movers) => followed = movers;
+
+    /// <summary>
     /// Draws every part with <paramref name="technique"/>. With <paramref name="opaqueOnly"/> the blended
     /// parts are left for <see cref="DrawBlended"/>, which must wait until the opaque scene is finished.
     /// </summary>
@@ -248,6 +258,14 @@ public sealed class SkinnedMeshRenderer : IDisposable
             palette[3*k+2] = new Vector4(m.M13, m.M23, m.M33, m.M43);
         }
         paletteParameter.SetValue(palette);
+        if (numbersParameter != null)
+        {
+            var given = followed != null ? followed.Numbers : default;
+            var places = MemoryMarshal.Cast<Vector4, float>(numbers.AsSpan());
+            for (int k = 0; k < part.Bones.Length; k++)
+                places[k] = part.Bones[k] < given.Length ? given[part.Bones[k]] : 0;
+            numbersParameter.SetValue(numbers);
+        }
         mapParameter.SetValue(part.Map);
         normalParameter?.SetValue(part.Normal.Current);
         maskParameter?.SetValue(part.Mask.Current);

@@ -15,6 +15,8 @@ public struct DrawItem
     public BoundingSphere Bounds;
     /// <summary>The entity it was gathered from, 0 for none.</summary>
     public int Entity;
+    /// <summary>The number it is drawn with when the frame follows moving objects (<see cref="FrameContext.Motion"/>), 0 for one that stands still. <see cref="MotionPass"/> gives it.</summary>
+    public int Motion;
 }
 
 /// <summary>The meshes of a frame, in one array that is kept and doubled when it is full.</summary>

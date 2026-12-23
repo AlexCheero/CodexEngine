@@ -15,6 +15,13 @@
 //! technique StaticLit
 //!   pass P0 vertex=StaticVertex fragment=LitFragment
 
+// The same where the frame follows moving objects.
+#include "MovingSurface.inc.slang"
+float ObjectNumber;
+MovingSurface LitMovingFragment(SurfaceVertex v) { return WithNumber(LitFragment(v),ObjectNumber); }
+//! technique StaticLitMoving
+//!   pass P0 vertex=StaticVertex fragment=LitMovingFragment
+
 //! technique StaticGlass
 //!   pass P0 vertex=StaticVertex fragment=LitGlass
 

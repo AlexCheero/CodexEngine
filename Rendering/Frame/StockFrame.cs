@@ -3,6 +3,16 @@ using CodexEngine.Cameras;
 
 namespace CodexEngine.Rendering.Frame;
 
+/// <summary>What <see cref="StockFrame"/> can do beyond its default list. Each is off until asked for.</summary>
+[Flags]
+public enum FrameExtras
+{
+    None = 0,
+    /// <summary><see cref="MotionPass"/>: smoothing over time and motion blur follow what moves on its own.</summary>
+    Motion = 1,
+    All = Motion
+}
+
 /// <summary>
 /// The engine's frame as a list of passes: a pipeline like any other, to take as it is, to change, or to leave for one of
 /// the game's own over the same <see cref="FrameContext"/>.
@@ -13,18 +23,37 @@ public static class StockFrame
     /// The default order: LateUpdate has CameraSystem, MeshGatherSystem and SceneryGatherSystem; Draw has the group "Frame". A frame that moves
     /// things itself lists TransformSystem before them.
     /// </summary>
-    public static PipelineAsset Default()
+    public static PipelineAsset Default() => Default(FrameExtras.None);
+
+    /// <summary>
+    /// The default order with the passes of <paramref name="extras"/> in it, each of which works with a part of the context that
+    /// <see cref="Extend"/> makes. Without extras it is <see cref="Default()"/>, to the pass.
+    /// </summary>
+    public static PipelineAsset Default(FrameExtras extras)
     {
         var asset = new PipelineAsset()
             .Add<CameraSystem>(ESystemCategory.LateUpdate)
             .Add<MeshGatherSystem>(ESystemCategory.LateUpdate)
             .Add<SceneryGatherSystem>(ESystemCategory.LateUpdate);
         var frame = asset.Group(ESystemCategory.Draw, "Frame");
-        frame.Add<FrameBeginPass>().Add<LightClusterPass>();
+        frame.Add<FrameBeginPass>();
+        if (Has(FrameExtras.Motion)) frame.Add<MotionPass>();
+        frame.Add<LightClusterPass>();
         frame.Group("Shadows").Add<SunShadowPass>().Add<LocalShadowPass>();
-        frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>().Add<TransparentPass>();
+        var scene = frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>();
+        scene.Add<TransparentPass>();
         frame.Group("Finish").Add<TemporalResolvePass>().Add<PostPass>();
         return asset;
+        bool Has(FrameExtras one) => (extras & one) != 0;
+    }
+
+    /// <summary>
+    /// Makes the parts of the context the passes of <paramref name="extras"/> draw with; one that is there already is kept. The
+    /// context disposes them.
+    /// </summary>
+    public static void Extend(FrameContext frame, FrameExtras extras)
+    {
+        if ((extras & FrameExtras.Motion) != 0) frame.Motion ??= new ObjectMotion(frame.Gpu);
     }
 
     /// <summary>

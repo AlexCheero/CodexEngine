@@ -7,6 +7,8 @@ public struct DrawListsFilled { }
 
 /// <summary>The context has this frame's view and its targets.</summary>
 public struct FrameOpen { }
+/// <summary><see cref="FrameContext.Motion"/> has begun and knows how the listed meshes moved.</summary>
+public struct ObjectsTracked { }
 /// <summary>The frame's local lights are sorted into the view's clusters.</summary>
 public struct ClustersBuilt { }
 /// <summary>The sun's shadow map holds this frame's casters.</summary>

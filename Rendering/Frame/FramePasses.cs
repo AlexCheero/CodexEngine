@@ -74,6 +74,38 @@ public sealed class FrameBeginPass : FramePass
     }
 }
 
+/// <summary>
+/// Starts <see cref="FrameContext.Motion"/> and numbers the entities of <see cref="FrameContext.Opaque"/> that moved. A wheel or a
+/// door that is an entity of its own is followed as one.
+/// </summary>
+[System(ESystemCategory.Draw)]
+public sealed class MotionPass : FramePass
+{
+    /// <summary>By entity.</summary>
+    Mover[] movers = new Mover[256];
+
+    public MotionPass(EcsWorld world) : base(world) => Order().Needs<FrameOpen>().Makes<ObjectsTracked>().Before<SkyPass>();
+
+    public override void Tick(EcsWorld world)
+    {
+        Frame.BeginMotion();
+        for (int i = 0; i < Frame.Opaque.Count; i++)
+        {
+            ref var item = ref Frame.Opaque.Items[i];
+            // (scenery has no entity, and does not move)
+            if (item.Entity == 0) { item.Motion = 0; continue; }
+            if (item.Entity >= movers.Length) Array.Resize(ref movers, Math.Max(item.Entity + 1, movers.Length * 2));
+            item.Motion = Frame.Motion.Track(ref movers[item.Entity], item.World.ToNumerics());
+        }
+    }
+
+    public override void Check(List<string> problems)
+    {
+        Want(Frame.Motion, nameof(Frame.Motion), problems);
+        Want(Frame.Occlusion, nameof(Frame.Occlusion), problems);
+    }
+}
+
 /// <summary>Sorts the local lights of <see cref="FrameContext.LightWorlds"/> into the view's clusters.</summary>
 [System(ESystemCategory.Draw)]
 public sealed class LightClusterPass : FramePass
@@ -218,6 +250,7 @@ public sealed class SkyPass : FramePass
 public sealed class TerrainPass : FramePass
 {
     readonly Vector3[] sky = new Vector3[6];
+    static readonly BlendState WithoutNumbers = new() { Name = "CodexEngine.WithoutNumbers", ColorWriteChannels2 = ColorWriteChannels.None };
 
     public TerrainPass(EcsWorld world) : base(world) => Order().Needs<SceneOpen>().Needs<ClustersBuilt>()
         .Needs<SunShadowsDrawn>(optional: true).Needs<LocalShadowsDrawn>(optional: true).After<SkyPass>().Before<OcclusionPass>();
@@ -241,6 +274,8 @@ public sealed class TerrainPass : FramePass
         sky[0] = sky[1] = sky[4] = sky[5] = Frame.SkyColor * .7f;
         sky[2] = Frame.SkyColor; sky[3] = Frame.SkyColor * .4f;
         effect.Parameters["AmbientCube"].SetValue(sky);
+        // (its effect writes no object numbers: the ground's stay 0)
+        terrain.Blend = Frame.NumbersObjects ? WithoutNumbers : BlendState.Opaque;
         terrain.Draw(Frame.View, Frame.Jittered, Frame.Eye);
     }
 
@@ -263,11 +298,12 @@ public sealed class OpaquePass : FramePass
     {
         var surface = Frame.Surface;
         surface.Light(Frame);
+        var technique = Frame.NumbersObjects ? surface.LitMoving : surface.Lit;
         for (int i = 0; i < Frame.Opaque.Count; i++)
         {
             ref readonly var item = ref Frame.Opaque.Items[i];
             surface.Paint(in item);
-            Frame.Meshes.Draw(item.Mesh, item.World, surface.Lit);
+            Frame.Meshes.Draw(item.Mesh, item.World, technique);
         }
     }
 
@@ -356,7 +392,7 @@ public sealed class TemporalResolvePass : FramePass
     public override void Tick(EcsWorld world)
     {
         // (a view without perspective has no depth to follow surfaces by, and was not jittered)
-        if (Frame.SmoothsInTime) Frame.Shown = Frame.Temporal.Resolve(Frame.Scene, Frame.Occlusion.Surfaces, Frame.View, Frame.Projection);
+        if (Frame.SmoothsInTime) Frame.Shown = Frame.Temporal.Resolve(Frame.Scene, Frame.Occlusion.Surfaces, Frame.View, Frame.Projection, Frame.Occlusion.Ids, Frame.FinishMotion());
         else Frame.Temporal.Reset();
     }
 
@@ -383,6 +419,7 @@ public sealed class PostPass : FramePass
         post.EdgeSmoothing = Frame.Quality.EdgeSmoothing;
         post.Depth = Frame.Perspective ? Frame.Occlusion?.Surfaces : null;
         if (Frame.Perspective) post.Camera(Frame.View, Frame.Projection);
+        if (Frame.Motion != null) { post.Objects = Frame.FinishMotion(); post.ObjectIds = post.Objects != null ? Frame.Occlusion.Ids : null; }
         post.FrameSeconds = Frame.Delta;
         post.Render(Frame.Shown ?? Frame.Scene, Frame.Stack, Frame.Canvas());
         Frame.Show();
