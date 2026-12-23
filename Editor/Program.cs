@@ -13,6 +13,7 @@ public static class Program
                                             entity or gives its id
                         [--at x,y,z[,yaw,pitch]] with --scene: where the view stands, and how it is turned (degrees; pitch down)
                         [--particles [Folder/effect]] the game's particle effects in place of the prefabs, at the one named
+                        [--material [Folder/name]] the project's materials in place of the prefabs, at the one named (from the content folder)
                         [--assets] the project's files and their imports in place of the prefabs (a picture is of what is there: nothing is imported)
                         [--capture f.png]   one picture of the window, then out (saves nothing)
                         [--at .1,.5,1]      with --particles and --capture: pictures at these seconds (f_1.png, f_2.png, ...; one: f.png)
@@ -52,7 +53,7 @@ public static class Program
         float[] place = scenes ? Arg("--at")?.Split(',').Select(float.Parse).ToArray() : null;
         float[] moments = scenes ? null : Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
         if (args.Contains("--particles") && Arg("--capture") != null) moments ??= [.5f];
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, args.Contains("--assets")));
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, args.Contains("--assets"), args.Contains("--material"), Value("--material")));
         app.Run();
         return 0;
     }

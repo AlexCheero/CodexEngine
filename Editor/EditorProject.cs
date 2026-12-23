@@ -119,6 +119,9 @@ public sealed class EditorProject
     /// <summary>Where particle effects not saved when the editor closed wait for its next start.</summary>
     public string UnsavedParticles => Path.Combine(Root, ".codex", "unsaved-particles");
 
+    /// <summary>Where materials not saved when the editor closed wait for its next start.</summary>
+    public string UnsavedMaterials => Path.Combine(Root, ".codex", "unsaved-materials");
+
     /// <summary>Where pipelines not saved when the editor closed wait for its next start.</summary>
     public string UnsavedPipelines => Path.Combine(Root, ".codex", "unsaved-pipelines");
 

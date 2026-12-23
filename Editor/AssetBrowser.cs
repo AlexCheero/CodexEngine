@@ -31,7 +31,7 @@ public sealed class AssetBrowser : IDisposable
     readonly EditorProject project;
     readonly EditorUi ui;
     readonly Action<string, bool> say;
-    readonly Action<string> openPrefab, openParticles;
+    readonly Action<string> openPrefab, openParticles, openMaterial;
     readonly Action<string, string> place;
     readonly AssetPictures pictures;
     readonly ImportProject imports;
@@ -72,9 +72,9 @@ public sealed class AssetBrowser : IDisposable
 
     /// <param name="importing">False: nothing is imported (a picture is being taken).</param>
     /// <param name="place">Puts a prefab (the first) or a mesh (the second) into what is being edited.</param>
-    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string, string> place)
+    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string> openMaterial, Action<string, string> place)
     {
-        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.place = place;
+        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.openMaterial = openMaterial; this.place = place;
         try
         {
             imports = ImportProject.Load(project.Root);
@@ -160,6 +160,9 @@ public sealed class AssetBrowser : IDisposable
         }) { IsBackground = true, Name = "asset list" }.Start();
     }
 
+    /// <summary>Lists the files anew: something wrote or took away one.</summary>
+    public void LookAgain() { project.ForgetAssets(); List(); }
+
     static AssetKind KindOf(string path)
     {
         if (path.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Prefab;
@@ -217,6 +220,13 @@ public sealed class AssetBrowser : IDisposable
             var info = new FileInfo(asset.Full);
             if (!info.Exists) return ["gone"];
             lines.Add(info.Length < 10240 ? $"{info.Length} bytes" : info.Length < 10 << 20 ? $"{info.Length / 1024} KB" : $"{info.Length >> 20} MB");
+            if (asset.Kind == AssetKind.Material)
+            {
+                var material = MaterialFile.Load(project.Content, asset.Path);
+                lines.Add($"{material.Shading.ToString().ToLowerInvariant()}, {material.Alpha.ToString().ToLowerInvariant()}{(material.Shader.Length > 0 ? ", by " + material.Shader : "")}");
+                if (material.Parent.Length > 0) lines.Add("made from " + material.Parent);
+                lines.AddRange(material.Maps.Select(m => "  " + m.Texture));
+            }
             switch (info.Extension.ToLowerInvariant())
             {
                 case ".brm":
@@ -251,7 +261,7 @@ public sealed class AssetBrowser : IDisposable
         if (ui.Button("IMPORT", help: any ? "Imports every source that is out of date" : "The project names no \"Sources\" in codex.project.json", enabled: any && !service.Busy)) service.Request(new ImportOptions());
         if (ui.Button("IMPORT ALL ANEW", help: "Imports every source, also those that are up to date", enabled: any && !service.Busy)) service.Request(new ImportOptions { Force = true });
         if (ui.Button("CLEAN", help: "Deletes the files of sources that are gone", enabled: any && !service.Busy)) service.Request(new ImportOptions { Clean = true });
-        if (ui.Button("LOOK AGAIN", help: "Lists the files anew")) { project.ForgetAssets(); List(); }
+        if (ui.Button("LOOK AGAIN", help: "Lists the files anew")) LookAgain();
         ui.Label(any && service.Busy ? $"importing: {done} done" : $"{shown.Length} shown");
         ui.EndPanel();
     }
@@ -314,7 +324,7 @@ public sealed class AssetBrowser : IDisposable
         }
 
         ui.BeginPanel("asset", right);
-        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab or an effect, puts a mesh into the open prefab or scene.");
+        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab, an effect or a material, puts a mesh into the open prefab or scene.");
         else Details();
         ui.EndPanel();
 
@@ -344,6 +354,7 @@ public sealed class AssetBrowser : IDisposable
     {
         if (asset.Kind == AssetKind.Prefab && PrefabKey(asset) is { } prefab) openPrefab(prefab);
         else if (asset.Kind == AssetKind.Particles && ParticleKey(asset) is { } effect) openParticles(effect);
+        else if (asset.Kind == AssetKind.Material) openMaterial(asset.Path);
         else if (asset.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase)) place(null, asset.Path);
     }
 
@@ -354,7 +365,7 @@ public sealed class AssetBrowser : IDisposable
         foreach (string line in facts) ui.Label(line);
         bool prefab = chosen.Kind == AssetKind.Prefab && PrefabKey(chosen) != null, mesh = chosen.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && chosen.Kind == AssetKind.Mesh;
         ui.Columns(2);
-        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
+        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind == AssetKind.Material || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
         if (ui.Button("PLACE", help: "Puts it into the prefab or scene edited last", enabled: prefab || mesh)) place(prefab ? PrefabKey(chosen) : null, prefab ? null : chosen.Path);
 
         if (source == null) { if (service != null && chosen.Kind != AssetKind.Source) ui.Label("no import made it"); return; }

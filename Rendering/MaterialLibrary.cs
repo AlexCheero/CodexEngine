@@ -162,7 +162,8 @@ public sealed class MaterialLibrary : IDisposable
         if (!Supported) return;
         name = Clean(name);
         if (text != null) MaterialFile.Whole(name, text, TextOf);
-        var material = Get(Symbol.Of(name));
+        // (one with no file yet is not looked for)
+        if (!materials.TryGetValue(Symbol.Of(name).Id, out var material)) materials.Add(Symbol.Of(name).Id, material = new Material(name));
         material.ByHand = text != null; material.Text = text;
         foreach (var one in rows.ToArray()) if (one == material || one.Sources.Contains(name)) Read(one);
         Settle();
