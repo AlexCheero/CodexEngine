@@ -409,7 +409,7 @@ public sealed class EntityEditor
             if (begins > nearest) break;
             if (meshes.Get(document.World.Get<MeshRef>(id).Mesh).Raycast(in document.World.Get<WorldTransform>(id), from, direction) is { } t && t < nearest) { nearest = t; best = id; }
         }
-        if ((document as SceneDocument)?.Terrain?.Terrain.TryRaycast(from, direction, Math.Min(nearest, 8000), out var ground) == true)
+        if ((document as SceneDocument)?.TryGround(from, direction, Math.Min(nearest, 8000), out var ground) == true && N.Vector3.Distance(from, ground) < nearest)
         {
             nearest = N.Vector3.Distance(from, ground);
             best = 0;

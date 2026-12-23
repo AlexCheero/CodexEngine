@@ -33,6 +33,8 @@ public sealed class EditorView : IDisposable
     const float Field = 40 * MathF.PI / 180;
     /// <summary>A scene is shown, not one asset: it is seen from close by to kilometres away, whatever <see cref="Distance"/> is.</summary>
     public bool Wide;
+    /// <summary>How far a wide view sees, in metres.</summary>
+    public float Far = 4000;
     /// <summary>The camera of the document that is looked through in place of the view's own.</summary>
     public (Camera Camera, WorldTransform At)? Through;
     /// <summary>How far shadows have to reach to cover what is looked at.</summary>
@@ -79,7 +81,7 @@ public sealed class EditorView : IDisposable
         Up = N.Vector3.Cross(Right, Forward);
         Eye = Target + back * Distance;
         // (without perspective the eye stands well back, so nothing is cut off in front of it)
-        float far = Wide ? 4000 : 300;
+        float far = Wide ? Far : 300;
         from = Orthographic ? Target + back * (Wide ? 2000 : 100) : Eye;
         flatNow = Orthographic;
         tangent = MathF.Tan(Field / 2); half = Distance * tangent;

@@ -217,6 +217,7 @@ public sealed class SceneView
         if (camera == 0 || !document.World.Have<Camera>(camera)) through = null;
         view.Through = through == null ? null : (document.World.Get<Camera>(camera), document.World.Get<WorldTransform>(camera));
         if (through == null) Fly(inView && !entities.Dragging, dt); else moving = 0;
+        See();
         view.Begin(area);
         if (document == null) return;
         document.Symmetry = ground.Symmetry;
@@ -228,7 +229,7 @@ public sealed class SceneView
         else entities.Edit(inView && !entities.Dragging && moving == 0);
         // (a drag may have moved the camera looked through: that shows next frame)
         if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
-        foreach (var d in shown) { if (d.CellSize > 0) Cells(d); GroundTrouble(d); }
+        foreach (var d in shown) { FarCells(d); if (d.CellSize > 0) Cells(d); GroundTrouble(d); }
         if (panels.Baked && document.CellSize > 0) BakedCells();
         entities.Lines(handles: !ground.On && !Placing);
         if (moving == 1) view.Corner($"{Speeds[speed]:0.#} m/s{(input.Shift ? " x4" : "")}   wheel: speed");
@@ -254,6 +255,7 @@ public sealed class SceneView
         {
             view.Through = before(document);
             if (view.Through == null) Fly(inView, dt); else moving = 0;
+            See();
             view.Begin(area);
             if (!shown.Exists(d => d.Terrain != null)) view.SceneGrid();
             if (Loading) view.Corner("loading cells");
@@ -314,6 +316,45 @@ public sealed class SceneView
         }
         if (looks.Said != null) view.Corner(beside ? document.Key + ": " + looks.Said : looks.Said);
     }
+
+    /// <summary>As far as there is something to see.</summary>
+    void See()
+    {
+        view.Far = 4000;
+        foreach (var d in shown) if (d.Far is { } far) view.Far = Math.Max(view.Far, far.Extent + 2000);
+    }
+
+    /// <summary>The borders of far cells that are out of date, on the far ground, and in the corner how many are and of how many it is not known.</summary>
+    void FarCells(SceneDocument document)
+    {
+        if (document.FarProblem != null && toldGround.Add(document.FarProblem)) say(document.FarProblem, true);
+        if (document.Far is not { } far) return;
+        if (far.Problem != null && toldGround.Add(far.Problem)) say(far.Problem, true);
+        foreach (var cell in far.Cells)
+        {
+            if (cell.Age != FarAge.Old) continue;
+            float inset = Math.Min(cell.Side * .01f, 2), x0 = cell.X0 + inset, z0 = cell.Z0 + inset, x1 = cell.X0 + cell.Side - inset, z1 = cell.Z0 + cell.Side - inset;
+            var ink = Color.Lerp(EditorUi.Amber, EditorView.Ground, document == this.document ? .1f : .5f);
+            Side(x0, z0, x1, z0); Side(x1, z0, x1, z1); Side(x1, z1, x0, z1); Side(x0, z1, x0, z0);
+
+            void Side(float ax, float az, float bx, float bz)
+            {
+                var last = On(ax, az);
+                for (int i = 1; i <= 8; i++) { var next = On(ax + (bx - ax) * i / 8, az + (bz - az) * i / 8); view.Line(last, next, ink, onTop: true); last = next; }
+            }
+        }
+        var aged = far.Aged;
+        if (!farSaid.TryGetValue(document, out var said) || said.Aged != aged)
+            farSaid[document] = said = (aged, aged is (0, 0) ? null : $"far view: {(aged.Old > 0 ? $"{aged.Old} of {far.Cells.Count} cells out of date (amber): BAKE" : "")}{(aged.Unknown > 0 ? $"  {aged.Unknown} of unknown age" : "")}");
+        if (said.Line != null) view.Corner(said.Line);
+
+        N.Vector3 On(float x, float z)
+        {
+            foreach (var ground in far.Grounds) if (ground.TryHeight(x, z, out float height)) return new(x, height + 1, z);
+            return new(x, 1, z);
+        }
+    }
+    readonly Dictionary<SceneDocument, ((int Old, int Unknown) Aged, string Line)> farSaid = new();
 
     /// <summary>What is wrong with tiles of the ground, said once each.</summary>
     void GroundTrouble(SceneDocument document)

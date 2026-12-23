@@ -389,6 +389,19 @@ public sealed partial class TerrainFiles
     }
 
     // ---------------------------------------------------------------- what a tile was made from
+    /// <summary>Another number, as good as surely, once one of the files <see cref="StampOf"/> reads was written.</summary>
+    internal long TouchedOf(int tileX, int tileZ)
+    {
+        long sum = 17;
+        Take(PathOf(HeightFile(tileX, tileZ))); Take(PathOf(WeightFile(tileX, tileZ))); Take(PathOf(DetailFile(tileX, tileZ)));
+        for (int i = 0; i < Settings.Layers.Length; i++) if (!Settings.Layers[i].Derived || Settings.Layers[i].Shape != null) Take(PathOf(LayerFile(i, tileX, tileZ)));
+        foreach (string name in materials.GetValueOrDefault(Key(tileX, tileZ)) ?? []) foreach (char c in name + "\n") sum = unchecked(sum * 31 + c);
+        if (byHand.Contains((tileX, tileZ))) Take(HandPath(tileX, tileZ));
+        return sum;
+
+        void Take(string path) { var file = new FileInfo(path); sum = unchecked((sum * 1000003 + (file.Exists ? file.LastWriteTimeUtc.Ticks : 0)) * 1000003 + (file.Exists ? file.Length : -1)); }
+    }
+
     /// <summary>A number for what is in a tile's files, the hand's too, but for layers that only a bake writes and that do nothing to the ground; 0: there is no tile. From any thread, while none saves.</summary>
     public ulong StampOf(int tileX, int tileZ)
     {

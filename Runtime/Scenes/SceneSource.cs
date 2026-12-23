@@ -195,6 +195,16 @@ public sealed class SceneSource
     public static string FileOfLayer(string name, int x, int z) => LayerFile(string.Create(CultureInfo.InvariantCulture, $"{name}/{x}_{z}"));
     public static string LayerOf(string file) => LayerIn(file);
     public (int X, int Z)? CellOfFile(string file) => CellIn(file);
+    /// <summary>The cell a file is of, be it the cell's own or a layer's part in it; null for scene.json, a whole layer, and what is called otherwise.</summary>
+    public static (int X, int Z)? CellUnder(string file)
+    {
+        if (!file.EndsWith(Extension, StringComparison.Ordinal)) return null;
+        string name = file.StartsWith("cells/", StringComparison.Ordinal) ? file["cells/".Length..^Extension.Length]
+            : LayerIn(file) is { } layer && layer.IndexOf('/') is > 0 and var cut ? layer[(cut + 1)..] : null;
+        return name == null ? null : Numbers(name);
+    }
+    /// <summary>The scene's folder.</summary>
+    internal string Folder => folder;
 
     // ---------------------------------------------------------------- loading
     /// <summary>A cell's or a layer's file read, its prefabs opened out and its components worked out: all but the entities, which <see cref="Take"/> makes.</summary>

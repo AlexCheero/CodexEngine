@@ -14,6 +14,8 @@ public sealed class SceneLooks
     public HashSet<string> Locked { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>How far from the view cells are loaded, in metres.</summary>
     public float Reach { get; set; } = DefaultReach;
+    /// <summary>Beyond them the bake's far cells are shown.</summary>
+    public bool Far { get; set; } = true;
 }
 
 // Which of a scene's files are loaded: scene.json and the layers always, the cells near the view. And the layers.
@@ -123,7 +125,7 @@ public sealed partial class SceneDocument
     {
         if (Revision != settled) return;
         Terrain?.Stream(eye, target, looks.Reach);
-        if (!Streams) { StopCells(); return; }
+        if (!Streams) { StopCells(); CloseFar(); return; }
         float unload = looks.Reach * 1.15f + CellSize * .25f;
         if (streamer == null || streamer.Settings.Levels[0] is var ring && (ring.CellSize != CellSize || ring.LoadRadius != looks.Reach))
         {
@@ -133,6 +135,8 @@ public sealed partial class SceneDocument
         foci[0] = new(eye, default); foci[1] = new(target, default);
         streamer.Update(foci);
         LetGo(eye, target, unload + 1);
+        // (last: what came or went just now is hidden or shown there at once)
+        ShowFar(eye, target);
     }
 
     /// <summary>Takes one cell out of those farther than <paramref name="far"/> that can go.</summary>
@@ -174,7 +178,61 @@ public sealed partial class SceneDocument
     public void StopStreaming()
     {
         StopCells();
+        CloseFar();
         foreach (var (ground, _) in terrains.Values) ground?.StopStreaming();
+    }
+
+    // ---------------------------------------------------------------- what is seen beyond them
+    /// <summary>What the bake made to be seen from far away, shown where nothing is loaded; null: there is none, or it is switched off.</summary>
+    public FarView Far { get; private set; }
+    /// <summary>Why there is none, or null.</summary>
+    public string FarProblem { get; private set; }
+    /// <summary>The far cells are shown, where there are any. Remembered with the scene's other looks.</summary>
+    public bool ShowsFar { get => looks.Far; set { if (value == looks.Far) return; looks.Far = value; KeepLooks(); if (!value) CloseFar(); } }
+    DateTime farBaked;
+    long farLooked;
+
+    /// <summary>A bake that came or went is looked for now and then.</summary>
+    void ShowFar(N.Vector3 eye, N.Vector3 target)
+    {
+        if (!looks.Far) { CloseFar(); return; }
+        if (farLooked == 0 || Environment.TickCount64 - farLooked > 2000)
+        {
+            farLooked = Environment.TickCount64;
+            string baked = project.BakedOf(Key);
+            var time = FarView.TimeOf(baked);
+            if (time != farBaked || Far != null && Far.Reach != looks.Reach)
+            {
+                CloseFar();
+                farBaked = time; farLooked = Environment.TickCount64;
+                try { Far = FarView.Open(this, baked, folder, project.Prefabs); }
+                catch (Exception e) when (Expected(e)) { FarProblem = e.Message; }
+            }
+        }
+        Far?.Update(eye, target);
+    }
+
+    void CloseFar() { Far?.Dispose(); Far = null; FarProblem = null; farBaked = default; farLooked = 0; }
+
+    /// <summary>One of the scene's files is here: what stands in it is shown as it is now.</summary>
+    internal bool IsShown(string file) => source.IsFileLoaded(file) || !source.HasFile(file) || SceneSource.LayerOf(file) is { } layer && IsHidden(layer);
+    /// <summary>Something of the cell is here.</summary>
+    internal bool IsPartlyLoaded(int x, int z) => source.IsPartlyLoaded(x, z);
+    /// <summary>The numbers a bake knows the loaded entities by.</summary>
+    internal void StableIds(HashSet<int> into) { into.Clear(); foreach (int id in All()) into.Add(source.StableIdOf(id)); }
+
+    /// <summary>
+    /// Where a ray meets the ground: that which is loaded, or else what the far cells show of it, a little off what is there once it is loaded.
+    /// </summary>
+    /// <param name="holes">It goes through open holes in what is loaded.</param>
+    public bool TryGround(N.Vector3 from, N.Vector3 way, float distance, out N.Vector3 at, bool holes = true)
+    {
+        at = default;
+        if (Terrain?.Terrain is not { } ground) return false;
+        bool near = ground.TryRaycast(from, way, distance, out at, holes);
+        if (Far == null || !Far.TryRaycast(from, way, near ? N.Vector3.Distance(from, at) : Math.Max(distance, Far.Extent), out var far) || ground.Covers(far.X, far.Z)) return near;
+        at = far;
+        return true;
     }
 
     void StopCells() { streamer?.Dispose(); streamer = null; }

@@ -22,7 +22,7 @@ static class SceneBakeTests
     static bool Copied(Type type) => type == typeof(Crate) || type == typeof(LocalTransform);
 
     /// <summary>The scene of 100 cells, its boxes with a lid the game copies (entity 2 of the prefab) and a mesh to look at.</summary>
-    sealed class Yard : IDisposable
+    internal sealed class Yard : IDisposable
     {
         public readonly SceneCellsTests.Place Place = new();
         public string Baked => Place.Project.BakedOf("land");
@@ -40,7 +40,7 @@ static class SceneBakeTests
         }
 
         /// <summary>One metre, its middle at the origin.</summary>
-        static Geometry Cube()
+        internal static Geometry Cube()
         {
             var points = new List<float>(); var indices = new List<int>();
             for (int axis = 0; axis < 3; axis++)

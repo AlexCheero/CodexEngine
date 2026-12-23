@@ -9,7 +9,7 @@ namespace CodexEngine.Rendering.Frame;
 /// Puts the scenery of a baked scene that the main camera sees, or that may cast a shadow into its view, into the
 /// <see cref="FrameContext"/>'s lists, beside what <see cref="MeshGatherSystem"/> put there. Each of the
 /// <see cref="SceneSet"/>'s scenes' cells has a <see cref="VisibilityGrid"/>, made when the cell comes. A far cell's scenery is left out where a nearer cell is in. Nothing to do in a world
-/// without a scene.
+/// without a scene. The cells of a <see cref="LooseScenery"/> are drawn with them.
 /// </summary>
 [System(ESystemCategory.LateUpdate)]
 public sealed class SceneryGatherSystem : EcsSystem
@@ -25,14 +25,18 @@ public sealed class SceneryGatherSystem : EcsSystem
         /// <summary>A far cell's: whose each item is, by the place of that one in the cell's homes, and which homes a nearer cell shows now.</summary>
         public int[] Home;
         public bool[] Covered;
-        public bool IsCovered(int item) => Home != null && Covered[Home[item]];
+        /// <summary>One that is in no world: what is drawn of it is its own to say.</summary>
+        public LooseScenery.Cell Loose;
+        public Vector3 Tint = Vector3.One;
+        public bool IsCovered(int item) => Loose != null ? Loose.Hidden[item] : Home != null && Covered[Home[item]];
     }
 
     readonly FrameContext frame;
     readonly List<Shown> cells = new();
     readonly Func<BoundingSphere, bool> casts;
     SceneSet scenes;
-    int revision = -1, refilled;
+    LooseScenery loose;
+    int revision = -1, looseRevision = -1, refilled;
 
     /// <summary>How many items the last tick put into the lists: seen, and casting.</summary>
     internal int Seen, Casting;
@@ -48,8 +52,9 @@ public sealed class SceneryGatherSystem : EcsSystem
     public override void Tick(EcsWorld world)
     {
         Seen = Casting = 0;
-        if (!world.TryService(out SceneSet now)) return;
-        if (now != scenes || now.Revision != revision) Sort(now);
+        world.TryService(out SceneSet now); world.TryService(out LooseScenery beside);
+        if (now == null && beside == null) return;
+        if (now != scenes || beside != loose || now != null && now.Revision != revision || beside != null && beside.Revision != looseRevision) Sort(now, beside);
         if (cells.Count == 0 || frame.Library == null) return;
         // (in development: a mesh has other materials than when it was first seen)
         if (frame.Materials != null && frame.Materials.Refilled != refilled)
@@ -66,6 +71,7 @@ public sealed class SceneryGatherSystem : EcsSystem
         };
         foreach (var shown in cells)
         {
+            if (shown.Loose != null && shown.Loose.Tint != shown.Tint) Dye(shown);
             var grid = shown.Grid;
             grid.Cull(in view, world.Jobs);
             for (int c = 0; c < grid.Cells; c++)
@@ -99,17 +105,33 @@ public sealed class SceneryGatherSystem : EcsSystem
     }
 
     /// <summary>Cells came or went: keeps the grids of those that stayed.</summary>
-    void Sort(SceneSet now)
+    void Sort(SceneSet now, LooseScenery beside)
     {
-        if (now != scenes) cells.Clear();
-        scenes = now; revision = now.Revision;
-        cells.RemoveAll(s => s.Revision != s.Cell.Revision || !now.All.Any(scene => scene.Active.Contains(s.Cell)));
+        if (now != scenes || beside != loose) cells.Clear();
+        scenes = now; loose = beside;
+        revision = now?.Revision ?? -1; looseRevision = beside?.Revision ?? -1;
+        cells.RemoveAll(s => s.Loose != null ? !beside.Cells.Contains(s.Loose) : s.Revision != s.Cell.Revision || !now.All.Any(scene => scene.Active.Contains(s.Cell)));
+        if (beside != null)
+            foreach (var cell in beside.Cells)
+            {
+                if (cell.Of.Scenery.Length == 0 || cells.Exists(s => s.Loose == cell)) continue;
+                var made = Make(cell.Of);
+                made.Loose = cell;
+                cells.Add(made);
+            }
+        if (now == null) return;
         foreach (var scene in now.All) foreach (var cell in scene.Active)
             if (cell.Scenery.Length > 0 && !cells.Exists(s => s.Cell == cell)) cells.Add(Make(cell));
         foreach (var scene in now.All) foreach (var shown in cells)
             if (shown.Home != null && scene.Active.Contains(shown.Cell))
                 for (int h = 0; h < shown.Covered.Length; h++)
                     shown.Covered[h] = shown.Cell.Homes[h] is var home && scene.HasNearer(shown.Cell.Key.Level, home.X, home.Z);
+    }
+
+    static void Dye(Shown shown)
+    {
+        shown.Tint = shown.Loose.Tint;
+        for (int i = 0; i < shown.Items.Length; i++) shown.Items[i].Tint = shown.Cell.Scenery[i].Tint.ToFramework() * shown.Tint;
     }
 
     static Shown Make(SceneCell cell)

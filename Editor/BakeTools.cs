@@ -8,12 +8,13 @@ public static class BakeTools
     /// <summary>Bakes a scene, or with no name all of them. Returns the program's exit code.</summary>
     /// <param name="to">The folder to write, or null: <see cref="EditorProject.BakedOf"/>.</param>
     /// <param name="cell">The side of a run-time cell, or null: the scene's own source cell.</param>
-    /// <param name="far">Coarser cells for far away, or null for none: the smallest radius in each level, as <see cref="SceneFar.Smallest"/>.</param>
+    /// <param name="far">Coarser cells for far away, or null for those the project names (<see cref="EditorProject.Far"/>): the smallest radius in each level, as <see cref="SceneFar.Smallest"/>.</param>
     public static int Bake(EditorProject project, string scene, string to = null, float? cell = null, float[] far = null)
     {
         var keys = scene != null ? [scene] : SceneSource.Keys(project.Scenes);
         if (keys.Length == 0) { Console.Error.WriteLine($"no scenes under {project.Scenes}"); return 1; }
         if (to != null && keys.Length > 1) { Console.Error.WriteLine("--out is for one scene: name it"); return 1; }
+        far ??= project.Far;
         int bad = 0;
         foreach (string key in keys)
             try

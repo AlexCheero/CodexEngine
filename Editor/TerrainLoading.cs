@@ -64,6 +64,9 @@ public sealed partial class TerrainDocument
     public Dictionary<(int X, int Z), string> Problems => problems;
     public bool Loading => streamer != null && streamer.Stats is { Queued: > 0 } or { Loading: > 0 } or { Loaded: > 0 };
 
+    /// <summary>A loaded tile has changes that are not saved.</summary>
+    public bool IsUnsaved(int x, int z) => Terrain.Tile(x, z) is { } tile && Differs(tile);
+
     bool CanLoad(int x, int z) => Streams && Terrain.Tile(x, z) == null && files.Has(x, z);
 
     /// <summary>The files are others now.</summary>

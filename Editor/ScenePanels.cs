@@ -48,7 +48,7 @@ public sealed class ScenePanels
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException or System.Text.Json.JsonException) { say(e.Message, true); }
     }
 
-    public int Height => ui.Row * (Math.Clamp(document?.Layers.Sum(l => document.IsGenerated(l) ? 2 : 1) ?? 0, 0, 8) + Math.Min(document?.LostOverrides().Count() + 1 ?? 0, 6) + (document?.CellSize > 0 ? 6 : 4) + (hits != null ? 8 : 0)) + 30;
+    public int Height => ui.Row * (Math.Clamp(document?.Layers.Sum(l => document.IsGenerated(l) ? 2 : 1) ?? 0, 0, 8) + Math.Min(document?.LostOverrides().Count() + 1 ?? 0, 6) + (document?.CellSize > 0 ? 7 : 4) + (hits != null ? 8 : 0)) + 30;
 
     public void Draw(Rectangle at)
     {
@@ -132,6 +132,10 @@ public sealed class ScenePanels
         if (ui.Number("scene reach", "REACH", ref reach, 1, 10, 20000, "0", help: "How far from the view cells are loaded, in metres. One with changes not saved, or with something selected, stays")) document.Reach = reach;
         ui.Columns(2);
         if (ui.Button("LOAD ALL", help: "All cells now; those far away go again as the view moves, unless REACH is wide", enabled: loaded < all)) document.LoadCells(document.AllCells.ToArray());
+        ui.Columns(1);
+        bool any = document.Far != null;
+        if (ui.Button(any ? "FAR VIEW" : "FAR VIEW (nothing baked)", document.ShowsFar, document.FarProblem ?? "Beyond the loaded cells: what the stock bake with far levels (Far in codex.project.json, or --bake --far 8,30) made to be seen from far away. It is only looked at; amber is out of date")) document.ShowsFar = !document.ShowsFar;
+        ui.Columns(2);
         if (ui.Button("BAKED CELLS", Baked, "The borders of the cells the stock bake made of it, in violet")) Baked = !Baked;
     }
 
