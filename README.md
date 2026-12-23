@@ -62,6 +62,8 @@ Set `Softness` (metres of soft edge per metre to the caster, about 0.008) and an
 
 `BouncedLight` finds the light that surfaces on screen throw on each other. After the opaque pass and the smoothing call `Gather(picture, depth, view, projection)` with the frame's own projection and `ScreenSpaceAmbientOcclusion.Surfaces`; `Bind` it to the lit effects of the next frame, which add `albedo * BouncedAt(position, lastViewProjection)` from `BouncedLight.inc.slang`. Call `Reset` on a cut.
 
+`RainSurface.inc.slang` holds what rain does to surfaces: `RainRipples` (rings on standing water) and `RainDrops` (beads and running drops on paint and glass), both as a lean of the normal along two axes of the surface, with no textures. The caller gives the place in metres, the time, how hard it rains, and the pixel's size.
+
 `Person.inc.slang` holds the light on skin (`SoftDiffuse` with `SkinSoftness`) and hair (`HairHighlight`), with no textures or tangents of its own.
 
 A `[branch]` whose condition reads only uniforms is never taken on the SDL_GPU backend: FXC compiles it to a static branch on a bool register, and the code inside silently does not run. Wrap such a condition in `PER_PIXEL(condition, varying)` from `Rendering/Shaders/Branching.hlsl`, which ANDs in a per-pixel term and keeps the branch dynamic.
