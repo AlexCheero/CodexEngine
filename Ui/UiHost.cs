@@ -118,15 +118,23 @@ public sealed class UiHost : IDisposable
         Detach(screen);
     }
 
-    static GraphicalUiElement Build(string screen)
+    GraphicalUiElement Build(string screen)
     {
         var project = ObjectFinder.Self.GumProjectSave
             ?? throw new InvalidOperationException($"UI: no Gum project is loaded, so there is no screen '{screen}'");
         ScreenSave save = null;
         foreach (var s in project.Screens) if (s.Name == screen) { save = s; break; }
         if (save == null) throw new ArgumentException($"UI: the project has no screen '{screen}'");
-        return save.ToGraphicalUiElement();
+        var root = save.ToGraphicalUiElement();
+        if (Mirrored) UiMirror.Apply(root);
+        return root;
     }
+
+    /// <summary>Screens are built turned round, for a language read from right to left (<see cref="UiMirror"/>). For those shown from here on: call <see cref="Rebuild"/> for the ones that are.</summary>
+    public bool Mirrored { get; set; }
+
+    /// <summary>Builds every shown screen again, as a hot reload does; each raises <see cref="UiScreen.Rebound"/>.</summary>
+    public void Rebuild() => Rebind();
 
     void Attach(UiScreen screen)
     {

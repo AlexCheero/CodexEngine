@@ -80,8 +80,18 @@ public interface IWrappedText : IText
     float WordWrapFontScale => FontScale;
 }
 
+// CodexEngine: lays out texts that need more than one glyph a character from left to right (right-to-left
+// scripts, joined Arabic letters, East Asian line breaks). Returns false for a text it leaves to Gum. A line
+// equal to the previous one at its index is to be added as that string.
+public delegate bool ComplexTextLayout(IWrappedText text, string rawText, int wrappingWidth, int? maxNumberOfLines, List<string> lines, List<string>? previousLines);
+
 public static class IWrappedTextExtensions
 {
+    // CodexEngine: set by the engine's UI host (Ui/UiFonts.cs); null leaves Gum as it is.
+    public static ComplexTextLayout? ComplexLayout { get; set; }
+    // CodexEngine: the characters the lines of a text will hold, for the check that its font has them.
+    public static Func<string, string>? CharactersShown { get; set; }
+
     const string ellipsis = "...";
 
     // A word of the raw text as a range into it, so tokenizing makes no strings.
@@ -173,6 +183,12 @@ public static class IWrappedTextExtensions
         }
 
         wrappingWidth = System.Math.Max(0, wrappingWidth);
+
+        // CodexEngine: right-to-left and joined scripts
+        if (ComplexLayout != null && ComplexLayout(textInstance, stringToUse, wrappingWidth, effectiveMaxNumberOfLines, lines, previousLines))
+        {
+            return;
+        }
 
         // FAST PATH (issue #1934): a string with no explicit newline that already fits within the wrap
         // width wraps to exactly one line equal to itself, so short-circuit the word-by-word algorithm
