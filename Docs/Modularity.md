@@ -46,7 +46,7 @@ An implementation is an assembly that passes those tests.
 | `Runtime` (prefabs, physics, navigation, streaming, math) | 14,100 | `CodexECS`, Jolt (BRUTAL) | simulation |
 | `Framework` (XNA-shaped API over Vulkan, SDL3, OpenAL) | 68,700 | BRUTAL bindings | client |
 | `Rendering` | 5,800 | `Runtime`, `Framework` | client |
-| `Devices` (input frames from the devices, the ECS side of sound) | 460 | `Runtime`, `Framework` | client |
+| `Devices` (input frames from the devices, the ECS side of sound) | 380 | `Runtime`, `Framework` | client |
 | `Ui` (Gum) | 800 | `Runtime`, `Framework`, Gum | client |
 | `Editor` | 3,300 | `Runtime`, `Framework`, `Rendering` | nothing (it loads a game's assemblies) |
 
