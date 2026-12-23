@@ -89,6 +89,8 @@ internal static unsafe class AudioDevice
         Al.PInvoke.DeleteSources(1, &source);
     }
 
+    public static void DeleteBuffers(uint* buffers, int count) { if (context != null) Al.PInvoke.DeleteBuffers(count, buffers); }
+
     public static bool IsPlaying(uint source)
     {
         int state;
@@ -144,13 +146,93 @@ internal static unsafe class AudioDevice
         Al.PInvoke.Sourcei(source, AL_DIRECT_FILTER, (int) filter);
     }
 
+    static uint shaper;
+
+    /// <summary>
+    /// What a source passes on: its highs up to <paramref name="cutoffHz"/>, to the listener and to the reverb slot
+    /// <paramref name="slot"/> (0: none). The source keeps a copy, so one filter serves them all.
+    /// </summary>
+    public static void Shape(uint source, float cutoffHz, uint slot)
+    {
+        if (!HasEfx) return;
+        int filter = 0;
+        if (cutoffHz < 20000f)
+        {
+            if (shaper == 0)
+            {
+                uint f;
+                Al.PInvoke.GenFilters(1, &f);
+                Al.PInvoke.Filteri(f, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+                shaper = f;
+            }
+            Al.PInvoke.Filterf(shaper, AL_LOWPASS_GAIN, 1f);
+            Al.PInvoke.Filterf(shaper, AL_LOWPASS_GAINHF, Math.Clamp(cutoffHz / 5000f, 0.01f, 1f));
+            filter = (int) shaper;
+        }
+        Al.PInvoke.Sourcei(source, AL_DIRECT_FILTER, filter);
+        Al.PInvoke.Source3i(source, AL_AUXILIARY_SEND_FILTER, (int) slot, 0, filter);
+    }
+
+    public static void MakeReverb(out uint slot, out uint effect)
+    {
+        slot = effect = 0;
+        if (!HasEfx) return;
+        uint s = 0, e = 0;
+        Al.PInvoke.GetError();
+        Al.PInvoke.GenAuxiliaryEffectSlots(1, &s);
+        Al.PInvoke.GenEffects(1, &e);
+        if (Al.PInvoke.GetError() != 0 || s == 0 || e == 0) return;
+        Al.PInvoke.Effecti(e, AL_EFFECT_TYPE, AL_EFFECT_EAXREVERB);
+        // (a device without the fuller kind has none of its parameters either: no reverb then)
+        if (Al.PInvoke.GetError() != 0) { DeleteReverb(s, e); return; }
+        slot = s; effect = e;
+    }
+
+    public static void SetReverb(uint slot, uint effect, in CodexEngine.Audio.ReverbSettings to)
+    {
+        Al.PInvoke.AuxiliaryEffectSlotf(slot, AL_EFFECTSLOT_GAIN, Math.Clamp(to.Wet, 0f, 1f));
+        if (to.Wet <= 0f) return;
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_GAIN, 1f);
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_GAINHF, Math.Clamp(to.Highs, 0f, 1f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_DENSITY, Math.Clamp(to.Density, 0f, 1f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_DIFFUSION, Math.Clamp(to.Diffusion, 0f, 1f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_DECAY_TIME, Math.Clamp(to.Decay, 0.1f, 20f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_DECAY_HFRATIO, Math.Clamp(to.DecayHighs, 0.1f, 2f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_REFLECTIONS_GAIN, Math.Clamp(to.EarlyGain, 0f, 3.16f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_REFLECTIONS_DELAY, Math.Clamp(to.EarlyDelay, 0f, 0.3f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_LATE_REVERB_GAIN, Math.Clamp(to.LateGain, 0f, 10f));
+        Al.PInvoke.Effectf(effect, AL_EAXREVERB_LATE_REVERB_DELAY, Math.Clamp(to.LateDelay, 0f, 0.1f));
+        // (the slot copies the effect when it is given it)
+        Al.PInvoke.AuxiliaryEffectSloti(slot, AL_EFFECTSLOT_EFFECT, (int) effect);
+    }
+
+    public static void DeleteReverb(uint slot, uint effect)
+    {
+        if (context == null) return;
+        if (slot != 0) Al.PInvoke.DeleteAuxiliaryEffectSlots(1, &slot);
+        if (effect != 0) Al.PInvoke.DeleteEffects(1, &effect);
+    }
+
+    /// <summary>A device is open and can hold its whole mix (ALC_SOFT_pause_device).</summary>
+    public static bool CanPause => context != null && device.IsExtensionPresent("ALC_SOFT_pause_device");
+
+    public static void Pause(bool hold)
+    {
+        var open = Alc.PInvoke.GetContextsDevice(Alc.PInvoke.GetCurrentContext());
+        if (hold) Alc.PInvoke.DevicePauseSOFT(open); else Alc.PInvoke.DeviceResumeSOFT(open);
+    }
+
     public static void DeleteFilter(uint filter)
     {
         if (filter != 0 && context != null) Al.PInvoke.DeleteFilters(1, &filter);
     }
 
+    /// <summary>The device is about to go: threads that use it stop.</summary>
+    public static event Action Closing;
+
     static void Shutdown()
     {
+        Closing?.Invoke();
         lock (sync)
         {
             if (context == null) return;

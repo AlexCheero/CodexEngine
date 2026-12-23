@@ -28,6 +28,8 @@
     <PackageReference Include="Ahwoo.Brutal.Sdl" Version="2026.10.3" />
     <PackageReference Include="Ahwoo.Brutal.OpenAl" Version="2026.10.3" />
     <PackageReference Include="Ahwoo.Brutal.Stb" Version="2026.10.3" />
+    <!-- Ogg Vorbis for streamed music (MIT, Notices/NVorbis.txt). -->
+    <PackageReference Include="NVorbis" Version="0.10.5" />
     <PackageReference Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
     <ProjectReference Include="../Tools/ShaderCompiler/CodexEngine.ShaderCompiler.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

@@ -13,6 +13,9 @@ namespace CodexEngine.Audio
     public sealed record SoundCategory(string Name, int MaxConcurrent, float MaxDistance, float MergeRadius, float MergeWindow,
         int Priority, float Volume)
     {
+        /// <summary>The bus its sounds play on: they take its volume, low-pass and pause as they change. Null: none.</summary>
+        public AudioBus Bus { get; init; }
+
         public static readonly SoundCategory EnemyVocal = new("EnemyVocal", 4, 40, 3, .1f, 168, .85f);
         public static readonly SoundCategory EnemyAttack = new("EnemyAttack", 4, 28, 3, .08f, 144, .9f);
         public static readonly SoundCategory WeaponImpact = new("WeaponImpact", 4, 30, 3, .08f, 152, .9f);
@@ -45,8 +48,9 @@ namespace CodexEngine.Audio
             public SoundCategory Category;
             public int Priority;
             public Vector3 Position;
-            public bool Spatial, Retiring;
-            public float Volume, Expires, RetiredAt;
+            public bool Spatial, Retiring, Paused, Room;
+            public float Volume, Speed, Pan, Expires, RetiredAt, BusGain, Cutoff;
+            public int Id;
         }
         private struct Burst
         {
@@ -70,6 +74,7 @@ namespace CodexEngine.Audio
         private readonly Burst[] bursts = new Burst[64];
         private int burstNext;
         private float clock;
+        private int lastId;
 
         /// <summary>Advances the budget's clock: ended voices free their slots, retiring ones fade, out-of-range ones retire.</summary>
         public void Tick(float dt)
@@ -79,11 +84,29 @@ namespace CodexEngine.Audio
             for (int i = slots.Count - 1; i >= 0; i--)
             {
                 var s = slots[i];
+                if (s.Category.Bus is { } bus)
+                {
+                    if (bus.IsPaused != s.Paused) { s.Paused = bus.IsPaused; s.Bank.Pause(s.Voice, s.Paused); slots[i] = s; }
+                    if (s.Paused)
+                    {
+                        // Held: the time it has left stays as it is.
+                        s.Expires += Math.Max(0, dt); s.RetiredAt += Math.Max(0, dt); slots[i] = s;
+                        if (!s.Retiring) active++;
+                        continue;
+                    }
+                    if (!s.Retiring) bus.Sounding(s.Volume);
+                    if (bus.Gain != s.BusGain) { s.BusGain = bus.Gain; slots[i] = s; if (!s.Retiring) s.Bank.SetVolume(s.Voice, s.Volume * s.BusGain); }
+                    if (Math.Abs(bus.Cutoff - s.Cutoff) > s.Cutoff * .01f || bus.HasReverb != s.Room)
+                    {
+                        s.Cutoff = bus.Cutoff; s.Room = bus.HasReverb; slots[i] = s;
+                        s.Bank.Shape(s.Voice, s.Cutoff, s.Room);
+                    }
+                }
                 if (s.Retiring)
                 {
                     float left = 1 - (clock - s.RetiredAt) / RetireFade;
                     if (left <= 0 || !s.Bank.IsPlaying(s.Voice)) { s.Bank.Stop(s.Voice); slots.RemoveAt(i); continue; }
-                    s.Bank.SetVolume(s.Voice, s.Volume * left);
+                    s.Bank.SetVolume(s.Voice, s.Volume * s.BusGain * left);
                     continue;
                 }
                 if (clock >= s.Expires || !s.Bank.IsPlaying(s.Voice)) { slots.RemoveAt(i); continue; }
@@ -103,15 +126,20 @@ namespace CodexEngine.Audio
         /// non-positioned (2D) sound. A merge group of 0 never merges. A <paramref name="priority"/> below 0 takes the category's.
         /// </summary>
         public bool Play(OneShotBank bank, string clip, SoundCategory category, float volume, float speed, float pan,
+            Vector3? position = null, int mergeGroup = 0, int priority = -1) =>
+            Start(bank, clip, category, volume, speed, pan, position, mergeGroup, priority) != 0;
+
+        /// <summary>The same, giving the play's number to <see cref="Move"/> it by, or 0 when it was refused.</summary>
+        public int Start(OneShotBank bank, string clip, SoundCategory category, float volume, float speed, float pan,
             Vector3? position = null, int mergeGroup = 0, int priority = -1)
         {
-            if (bank == null || clip == null || volume <= 0) { Refused++; return false; }
+            if (bank == null || clip == null || volume <= 0) { Refused++; return 0; }
             int rank = priority >= 0 ? priority : category.Priority;
             bool spatial = position.HasValue;
             var at = position ?? Listener;
             float distanceSq = spatial ? Vector3.DistanceSquared(at, Listener) : 0;
-            if (spatial && distanceSq >= category.MaxDistance * category.MaxDistance) { Refused++; return false; }
-            if (Merges(category, mergeGroup, at, spatial)) { Refused++; return false; }
+            if (spatial && distanceSq >= category.MaxDistance * category.MaxDistance) { Refused++; return 0; }
+            if (Merges(category, mergeGroup, at, spatial)) { Refused++; return 0; }
             int inCategory = 0, total = 0;
             foreach (var s in slots)
             {
@@ -123,13 +151,19 @@ namespace CodexEngine.Audio
             if (categoryFull || budgetFull)
             {
                 int victim = Victim(categoryFull ? category : null, rank, distanceSq);
-                if (victim < 0) { Refused++; return false; }
+                if (victim < 0) { Refused++; return 0; }
                 Retire(victim);
             }
             float gain = Math.Clamp(volume * category.Volume, 0, 1);
-            var voice = bank.Play(clip, gain, speed, pan);
+            var bus = category.Bus;
+            float busGain = bus?.Gain ?? 1;
+            var voice = bank.Play(clip, gain * busGain, speed, pan);
+            if (bus != null && (bus.Cutoff < AudioBus.Open || bus.HasReverb && bank.Reverb != null)) bank.Shape(voice, bus.Cutoff, bus.HasReverb);
+            bus?.Sounding(gain);
+            if (++lastId <= 0) lastId = 1;
             slots.Add(new Slot {
                 Bank = bank, Voice = voice, Category = category, Priority = rank, Position = at, Spatial = spatial, Volume = gain,
+                Id = lastId, Speed = speed, Pan = pan, BusGain = busGain, Cutoff = bus?.Cutoff ?? AudioBus.Open, Room = bus != null && bus.HasReverb,
                 Expires = clock + bank.Length(clip) / Math.Max(.01f, Math.Abs(Math.Clamp(speed, .5f, 2f))) + ExpiryMargin
             });
             if (mergeGroup != 0 && category.MergeWindow > 0)
@@ -137,7 +171,33 @@ namespace CodexEngine.Audio
                 bursts[burstNext] = new Burst { Category = category, Group = mergeGroup, Position = at, Spatial = spatial, Time = clock };
                 burstNext = (burstNext + 1) % bursts.Length;
             }
+            return lastId;
+        }
+
+        /// <summary>Carries a play along with what makes it, while it lasts; false once it is over.</summary>
+        public bool Move(int play, float volume, float speed, float pan, Vector3 position)
+        {
+            int i = Find(play);
+            if (i < 0) return false;
+            var s = slots[i];
+            // (slower, it lasts longer)
+            s.Expires = clock + (s.Expires - clock) * Math.Clamp(s.Speed, .5f, 2f) / Math.Clamp(speed, .5f, 2f);
+            s.Volume = Math.Clamp(volume * s.Category.Volume, 0, 1); s.Speed = speed; s.Pan = pan; s.Position = position;
+            slots[i] = s;
+            s.Bank.Set(s.Voice, s.Volume * s.BusGain, speed, pan);
             return true;
+        }
+
+        /// <summary>Ends a play within its fade.</summary>
+        public void Stop(int play) { int i = Find(play); if (i >= 0) Retire(i); }
+
+        /// <summary>Whether a play lasts (or is held by its bus).</summary>
+        public bool IsPlaying(int play) => Find(play) >= 0;
+
+        private int Find(int play)
+        {
+            if (play != 0) for (int i = 0; i < slots.Count; i++) if (slots[i].Id == play && !slots[i].Retiring) return i;
+            return -1;
         }
 
         /// <summary>Stops every voice the budget holds (a round ending).</summary>
