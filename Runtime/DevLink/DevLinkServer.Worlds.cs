@@ -80,6 +80,8 @@ public sealed partial class DevLinkServer
                 Finite(value);
                 // (only the fields sent change: the others are what the game has made of them meanwhile)
                 type.Set(world, id, ComponentJson.Read(value, type.Have(world, id) && !type.IsTag ? type.Get(world, id) : type.Default()));
+                // (moved at once, also while no tick runs; a body a game keeps for it follows as the game has it)
+                if (type.Type == typeof(LocalTransform)) Transforms.Update(world, id);
                 break;
             }
             case "remove": { int id = Entity(ask, "e"); var type = Component(view, ask); if (type.Have(world, id)) type.Remove(world, id); break; }
@@ -104,6 +106,7 @@ public sealed partial class DevLinkServer
                     var place = new Vector3(at[0].GetValue<float>(), at[1].GetValue<float>(), at[2].GetValue<float>());
                     if (!world.Have<LocalTransform>(id)) world.Add(id, ComponentMeta<LocalTransform>.GetDefault());
                     world.Get<LocalTransform>(id).Position = place;
+                    Transforms.Update(world, id);
                 }
                 reply["e"] = world.GetById(id).Val;
                 break;

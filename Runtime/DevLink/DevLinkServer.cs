@@ -284,7 +284,12 @@ public sealed partial class DevLinkServer : IDisposable
         string said;
         if (LoadState == null || statePath == null || !File.Exists(statePath)) said = "no state to take over";
         else
-            try { using var file = File.OpenRead(statePath); said = LoadState(file) ?? "the state was taken over"; }
+            try
+            {
+                using (var file = File.OpenRead(statePath)) said = LoadState(file) ?? "the state was taken over";
+                // (once: a run started again by dotnet watch is not to go back to it)
+                File.Move(statePath, statePath + ".last", overwrite: true);
+            }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { said = "the state was not taken over: " + e.Message; }
         System.Console.WriteLine("devlink: " + said);
         return said;
