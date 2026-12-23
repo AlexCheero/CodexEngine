@@ -8,7 +8,7 @@
   <PropertyGroup Condition="'$(_CodexOfEngine)' == 'true'">
     <Version>$(CodexEngineVersion)</Version>
     <!-- (moves only with what breaks: an assembly built for 0.1.0 also loads beside 0.1.5) -->
-    <AssemblyVersion>$([System.Version]::Parse('$(CodexEngineVersion)').ToString(2)).0.0</AssemblyVersion>
+    <AssemblyVersion>$([System.Version]::Parse('$(CodexEngineVersion.Split(`-`)[0])').ToString(2)).0.0</AssemblyVersion>
     <Product>CodexEngine</Product>
     <Authors>CodexEngine contributors</Authors>
     <PackageProjectUrl>https://github.com/AlexCheero/CodexEngine</PackageProjectUrl>

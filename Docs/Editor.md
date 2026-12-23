@@ -65,6 +65,8 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `Bake` | the command `BAKE` runs, in the project's folder: `"dotnet run --project Tools/Bake -- {scene}"`. None: the stock bake |
 | `Play` | the command `PLAY` and `PLAY HERE` start the game with: `"bin/Game.exe --map \"{scene}\" --at {at}"` |
 | `Rebuild`, `Watch` | the commands that build it for a restart with its state kept, and that run it under `dotnet watch` (`Docs/PlayInEditor.md`) |
+| `EditorAssemblies`, `BuildEditor` | assemblies with extensions of the editor, and the project that makes them ("Extensions" below) |
+| `Export` | how the game is packed for players (`Docs/Export.md`) |
 
 To set a game up:
 
@@ -352,3 +354,38 @@ A system is read from its compiled code, never constructed, so this is what its 
 - A filter passed through a helper shows the helper's name (`+ Own()`), not what it adds. `may gate`: whether it gates is worked out when the system is made.
 - Filters made wholly by a shared helper are missing, so "it ticks every time" may be wrong for such a system.
 - Summaries and lines come from the source files as they are now; the rest is from the build. Start the editor again through `Tools/EditProject.ps1` after changing systems.
+
+### Tools and export
+
+`TOOLS` (`J`, or start with `--tools`) shows `EXPORT` (`Docs/Export.md`; without a window: `--export`), the commands and pages that extensions bring, and which extensions have failed.
+
+`codex-bake [scene ...] --project <root>` (`Tools/SceneBake`) is the stock bake as a small program that also runs on Linux; a game's build can call it (`Docs/GettingStarted.md`).
+
+## Extensions
+
+A game, or a tool, can add to the editor with an assembly of its own. It references `EditorApi` and the game's component assembly; the game never references it, and it is not exported.
+`Samples/Pond/Editor` has one of each kind.
+
+| Kind | Derive from | What it does |
+| --- | --- | --- |
+| Panel | `EditorPanel` | a page under `TOOLS`, or with `Beside` a panel beside the open prefab or scene |
+| Inspector | `ComponentInspector<T>` | controls over a component's fields, or in place of them (`ShowsFields`) |
+| Field drawer | `FieldDrawer<T>` | the control for every field of type `T`, or with the attribute `T` |
+| Gizmo | `ViewGizmo<T>` | lines and words in the view for entities with `T` |
+| Command | a public static `void` method with `[EditorCommand("name")]`, taking an `IEditor` or nothing | a button under `TOOLS` |
+| Importer | `[AssetImporter]` | an asset source; found in `Assemblies` and `Importers` (`Docs/AssetImport.md`) |
+
+To add one:
+
+1. Make `Editor/<Game>Editor.csproj`, a class library that references `<engine>/EditorApi/CodexEngine.EditorApi.csproj` and the project named under `Build`.
+2. In `codex.project.json`: `"BuildEditor": "Editor/<Game>Editor.csproj"` and `"EditorAssemblies": [".codex/extensions/<Game>Editor.dll"]`.
+3. Write a public class with a constructor without parameters, mark it `[EditorExtension(Name = "...", Help = "...")]`.
+4. Run `Tools/EditProject.ps1` again: it builds it, and the editor finds it as it starts.
+
+What an extension is given is `IEditor` (project, prefabs, the open document, a line to say, settings kept in `.codex`) and `IEditorControls`.
+Changes go through `IEditorDocument` (`Set`, `Remove`, `Add`), so that they can be undone and are saved; the world itself is for reading.
+
+- One that throws is stopped, alone: the editor says so at the bottom of its window, and `TOOLS` has a `TRY AGAIN` for it. One that cannot be loaded or made is a line under `TOOLS`.
+- They run in the editor's process and on its thread: an endless loop or a stack overflow still stops the editor, and an extension can do whatever the person who runs the editor can. Name only assemblies you trust.
+- A component has one inspector and a field type one drawer; a second is reported.
+- They draw with the editor's controls and with lines, not with the graphics device. A change of the code needs the editor started again.
