@@ -44,7 +44,7 @@ A game that has the engine as a submodule pins a commit and needs none of this.
 
 ## The build on GitHub
 
-`.github/workflows/build.yml`, on each push and pull request:
+`.github/workflows/build.yml`, on each push to `main`, each pull request, and by hand:
 
 - Windows: the whole solution with shaders and the sample, the packages, an export of the sample. Packages, editor and exported sample are files of the run for 14 days.
 - Linux: the libraries, the command line tools, a new game out of the template, the API docs.
