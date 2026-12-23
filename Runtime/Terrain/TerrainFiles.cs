@@ -11,8 +11,12 @@ namespace CodexEngine.Runtime.Terrains;
 /// A terrain's folder: terrain.json; for each tile h_x_z.r16 (its heights, 16 bits each, low byte first), w_x_z.png (the weights
 /// of its materials, which tiles.json names), layer_x_z.png for each layer (8-bit grey) and detail_x_z.fine where the ground is finer
 /// (the blocks' numbers and offsets). What is wrong with a file is said with its path.
+/// <para>
+/// With a hand layer (TerrainHand.cs) these files are the ground a generator made, and what is changed by hand is beside them under hand/:
+/// <see cref="Load"/> gives both together, <see cref="Save"/> writes what differs from the generated ground there.
+/// </para>
 /// </summary>
-public sealed class TerrainFiles
+public sealed partial class TerrainFiles
 {
     public const string SettingsFile = "terrain.json", TilesFile = "tiles.json";
     const string Heights = ".r16", Image = ".png", Finer = ".fine";
@@ -30,6 +34,7 @@ public sealed class TerrainFiles
             foreach (var (tile, names) in Read(TilesFile, json => JsonSerializer.Deserialize<Dictionary<string, string[]>>(json, Format)) ?? []) materials[tile] = names ?? [];
         foreach (string file in Directory.GetFiles(folder, "h_*" + Heights)) tiles.Add(TileIn(Path.GetFileName(file)));
         tiles.Sort();
+        FindHand();
     }
 
     /// <summary>Makes the folder of a terrain with no tiles yet. Refused where there is one.</summary>
@@ -48,39 +53,58 @@ public sealed class TerrainFiles
     /// <summary>The tiles that have a file, sorted.</summary>
     public IReadOnlyList<(int X, int Z)> Tiles => tiles;
 
-    /// <summary>Reads a tile. Any thread may, while none saves.</summary>
-    public TerrainTile Load(int tileX, int tileZ)
+    /// <summary>Reads a tile as it is played: the generated ground with what the hand layer, if there is one, changes in it. Any thread may, while none saves.</summary>
+    /// <param name="buffers">Where its grids are taken from, for one who loads and lets go of many; null: they are new.</param>
+    public TerrainTile Load(int tileX, int tileZ, TerrainBuffers buffers = null)
+    {
+        var tile = LoadGenerated(tileX, tileZ, buffers);
+        if (HandOf(tileX, tileZ) is { } hand) hand.Lay(Settings, tile);
+        return tile;
+    }
+
+    /// <summary>Reads a tile without the hand layer.</summary>
+    public TerrainTile LoadGenerated(int tileX, int tileZ, TerrainBuffers buffers = null)
     {
         int n = Settings.TileSamples;
         var tile = new TerrainTile { X = tileX, Z = tileZ, Materials = materials.GetValueOrDefault(Key(tileX, tileZ)) ?? [], Layers = new byte[Settings.Layers.Length][] };
         string path = PathOf(HeightFile(tileX, tileZ));
-        byte[] raw = File.ReadAllBytes(path);
-        if (raw.Length != n * n * 2) throw new InvalidDataException($"{path}: it has {raw.Length} bytes, not {n} x {n} samples of two");
-        tile.Heights = new ushort[n * n];
-        raw.CopyTo(MemoryMarshal.AsBytes(tile.Heights.AsSpan()));
+        tile.Heights = buffers?.Heights(n * n) ?? new ushort[n * n];
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1))
+        {
+            if (file.Length != n * n * 2) throw new InvalidDataException($"{path}: it has {file.Length} bytes, not {n} x {n} samples of two");
+            file.ReadExactly(MemoryMarshal.AsBytes(tile.Heights.AsSpan()));
+        }
         if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(tile.Heights, tile.Heights);
-        tile.Weights = Grid(WeightFile(tileX, tileZ), n, 4);
-        for (int i = 0; i < tile.Layers.Length; i++) tile.Layers[i] = Grid(LayerFile(i, tileX, tileZ), Settings.LayerSide(i), 1);
+        tile.Weights = Grid(WeightFile(tileX, tileZ), n, 4, buffers);
+        for (int i = 0; i < tile.Layers.Length; i++) tile.Layers[i] = Grid(LayerFile(i, tileX, tileZ), Settings.LayerSide(i), 1, buffers);
         tile.Detail = LoadDetail(PathOf(DetailFile(tileX, tileZ)));
         try { Terrain.CheckSizes(Settings, tile); }
         catch (InvalidDataException e) { throw new InvalidDataException($"{Folder}: {e.Message}", e); }
         return tile;
     }
 
-    /// <summary>Writes a tile: its heights, weights and painted layers. The derived ones are the bake's: <see cref="SaveLayer"/>.</summary>
+    /// <summary>
+    /// Writes a tile: its heights, weights and painted layers; with a hand layer, what of them is another than when it was read goes there and
+    /// the generated ground stays. The derived layers are the bake's: <see cref="SaveLayer"/>.
+    /// </summary>
     public void Save(TerrainTile tile)
     {
         Terrain.CheckSizes(Settings, tile);
+        if (HasHand && Has(tile.X, tile.Z)) SaveByHand(tile); else WriteGround(tile, false);
+    }
+
+    /// <param name="derived">The layers a bake writes too, those the tile has.</param>
+    void WriteGround(TerrainTile tile, bool derived)
+    {
         Write(WeightFile(tile.X, tile.Z), tile.Weights, Settings.TileSamples, 4);
         SaveDetail(PathOf(DetailFile(tile.X, tile.Z)), tile.Detail);
         for (int i = 0; i < Settings.Layers.Length; i++)
-            if (!Settings.Layers[i].Derived) Write(LayerFile(i, tile.X, tile.Z), tile.Layers?[i], Settings.LayerSide(i), 1);
+            if (!Settings.Layers[i].Derived || derived && tile.Layers?[i] != null) Write(LayerFile(i, tile.X, tile.Z), tile.Layers?[i], Settings.LayerSide(i), 1);
         string key = Key(tile.X, tile.Z);
         if (!(materials.GetValueOrDefault(key) ?? []).AsSpan().SequenceEqual(tile.Materials))
         {
             if (tile.Materials.Length == 0) materials.Remove(key); else materials[key] = tile.Materials;
-            var lines = materials.Select(m => $"  {JsonSerializer.Serialize(m.Key, Format)}: {JsonSerializer.Serialize(m.Value, Format)}");
-            Replace(PathOf(TilesFile), Encoding.UTF8.GetBytes("{\n" + string.Join(",\n", lines) + "\n}\n"));
+            WriteMaterials();
         }
         // (last: a tile is there once its heights are)
         var raw = new byte[tile.Heights.Length * 2];
@@ -90,10 +114,19 @@ public sealed class TerrainFiles
         if (at < 0) tiles.Insert(~at, (tile.X, tile.Z));
     }
 
+    void WriteMaterials()
+    {
+        var lines = materials.Select(m => $"  {JsonSerializer.Serialize(m.Key, Format)}: {JsonSerializer.Serialize(m.Value, Format)}");
+        Replace(PathOf(TilesFile), Encoding.UTF8.GetBytes("{\n" + string.Join(",\n", lines) + "\n}\n"));
+    }
+
+    /// <summary>The tile has files.</summary>
+    public bool Has(int tileX, int tileZ) => tiles.BinarySearch((tileX, tileZ)) >= 0;
+
     /// <summary>Writes terrain.json as <see cref="Settings"/> are now.</summary>
     public void SaveSettings() => Replace(PathOf(SettingsFile), Encoding.UTF8.GetBytes(Settings.ToJson()));
 
-    /// <summary>Writes one layer of a tile, derived or not: how a game's bake hands its layers over.</summary>
+    /// <summary>Writes one layer of a tile, derived or not: how a game's bake hands its layers over. It goes to the generated ground: one that is painted keeps what the hand layer has of it.</summary>
     public void SaveLayer(string layer, int tileX, int tileZ, byte[] values)
     {
         int i = Settings.LayerIndex(layer);
@@ -103,9 +136,14 @@ public sealed class TerrainFiles
         Write(LayerFile(i, tileX, tileZ), values, side, 1);
     }
 
-    /// <summary>Reads one layer of a tile; null: it has no file, all 0.</summary>
-    public byte[] LoadLayer(string layer, int tileX, int tileZ) => Settings.LayerIndex(layer) is >= 0 and var i ? Grid(LayerFile(i, tileX, tileZ), Settings.LayerSide(i), 1)
-        : throw new ArgumentException($"the terrain has no layer {layer}");
+    /// <summary>Reads one layer of a tile, with what the hand layer changes in it; null: it is all 0.</summary>
+    public byte[] LoadLayer(string layer, int tileX, int tileZ)
+    {
+        int i = Settings.LayerIndex(layer);
+        if (i < 0) throw new ArgumentException($"the terrain has no layer {layer}");
+        var grid = Grid(LayerFile(i, tileX, tileZ), Settings.LayerSide(i), 1);
+        return Settings.Layers[i].Derived || HandOf(tileX, tileZ) is not { } hand ? grid : hand.LayLayer(Settings, i, grid);
+    }
 
     static string Key(int x, int z) => string.Create(CultureInfo.InvariantCulture, $"{x}_{z}");
     static string HeightFile(int x, int z) => "h_" + Key(x, z) + Heights;
@@ -163,11 +201,11 @@ public sealed class TerrainFiles
     }
 
     /// <summary>An image's bytes, or null without a file.</summary>
-    byte[] Grid(string file, int side, int channels)
+    byte[] Grid(string file, int side, int channels, TerrainBuffers buffers = null)
     {
         string path = PathOf(file);
         if (!File.Exists(path)) return null;
-        var image = PngImage.Load(path);
+        var image = PngImage.Load(path, buffers?.Bytes(side * side * channels));
         return image.Width == side && image.Height == side && image.Channels == channels && image.BitDepth == 8 ? image.Data
             : throw new InvalidDataException($"{path}: it is {image.Width} x {image.Height} with {image.Channels} channels of {image.BitDepth} bits, not {side} x {side} with {channels} of 8");
     }
