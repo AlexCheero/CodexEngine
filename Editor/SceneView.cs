@@ -57,6 +57,8 @@ public sealed class SceneView
     public bool OnTerrain => ground.On;
     /// <summary>Keys and clicks elsewhere would disturb what is held.</summary>
     public bool Busy => entities.Busy || ground.Busy || placing.Busy || moving != 0;
+    /// <summary>Makes the palette's pictures.</summary>
+    public AssetPictures Pictures { set => placing.Pictures = value; }
     /// <summary>A prefab is in the hand.</summary>
     public bool Placing => placing.On && !ground.On;
     /// <summary>What is near the view is still being read.</summary>

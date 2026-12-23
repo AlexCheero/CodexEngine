@@ -148,6 +148,20 @@ public sealed partial class EditorUi : IDisposable
         y += Row;
         return true;
     }
+
+    /// <summary>
+    /// Of the next <paramref name="count"/> rows of one control each, those in sight: the ones before them take their place at once. Lay out
+    /// <c>First</c> to before <c>End</c>, then <see cref="RowsAfter"/> with what is left. A list of thousands costs what is seen of it.
+    /// </summary>
+    public (int First, int End) Rows(int count)
+    {
+        rowCells = 0;
+        int first = Math.Clamp((panel.Y - y) / Row, 0, count), end = Math.Clamp((panel.Bottom - y + Row - 1) / Row, first, count);
+        y += first * Row;
+        return (first, end);
+    }
+    public void RowsAfter(int count) => y += count * Row;
+
     void Fill(Rectangle r, Color c) => batch.Draw(pixel, r, c);
 
     void Write(string s, int x, int y, Color c, int width)

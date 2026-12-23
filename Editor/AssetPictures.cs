@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using CodexEngine.Import;
 using CodexEngine.Rendering;
+using CodexEngine.Runtime.Entities;
 using Foundry.Content;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -8,7 +9,7 @@ using Microsoft.Xna.Framework.Graphics;
 namespace CodexEngine.Editor;
 
 /// <summary>
-/// Small pictures of textures and meshes for the asset browser. A file is read on a thread of its own, the last one asked for first;
+/// Small pictures of textures, meshes and prefabs (of a prefab its root's mesh, else the first one below) for the asset browser and the palette. A file is read on a thread of its own, the last one asked for first;
 /// a mesh's picture is drawn once and kept in .codex/pictures, by the state of the mesh and its textures.
 /// </summary>
 public sealed class AssetPictures : IDisposable
@@ -64,7 +65,8 @@ public sealed class AssetPictures : IDisposable
         reader.Start();
     }
 
-    static bool Drawable(string path) => Path.GetExtension(path).ToLowerInvariant() is ".btex" or ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".brm";
+    static bool IsPrefab(string path) => path.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase);
+    static bool Drawable(string path) => IsPrefab(path) || Path.GetExtension(path).ToLowerInvariant() is ".btex" or ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".brm";
 
     /// <summary>A file's picture, or null: it has none, or not yet.</summary>
     public Texture2D Of(string path)
@@ -89,6 +91,9 @@ public sealed class AssetPictures : IDisposable
         lock (wanted) wanted.Remove(entry);
         entry.Picture?.Dispose();
     }
+
+    /// <summary>Prefabs may be of other meshes than before.</summary>
+    public void ForgetPrefabs() { foreach (string path in entries.Keys.Where(IsPrefab).ToArray()) Forget(path); }
 
     public void Clear() { foreach (string path in entries.Keys.ToArray()) Forget(path); }
 
@@ -137,17 +142,29 @@ public sealed class AssetPictures : IDisposable
         return TexturePreparation.Build(pixels, w, h, new TextureOptions(TextureUse.Colour) { MaxSize = Size, Compress = false, Mips = false });
     }
 
+    /// <summary>The file of the mesh a prefab is shown by, or null. Reads files only.</summary>
+    string MeshOf(string prefab)
+    {
+        string key = Path.GetRelativePath(project.Prefabs.Folder, prefab).Replace('\\', '/');
+        foreach (var part in project.Prefabs.Resolve(PrefabFile.Load(prefab), key[..^PrefabFile.Extension.Length]))
+            if (part.Components.TryGetValue(nameof(MeshRef), out var of) && (string)of[nameof(MeshRef.Mesh)] is { Length: > 0 } mesh)
+                return mesh.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && Path.Combine(project.Content, mesh) is var file && File.Exists(file) ? file : null;
+        return null;
+    }
+
     void Read(Entry entry)
     {
-        if (!entry.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase)) { entry.Read = Small(entry.Path); return; }
-        var (_, _, surfaces) = Geometry.ReadHead(entry.Path);
-        var files = surfaces.Select(s => project.TextureFile(entry.Path, s.Texture)).ToArray();
+        string path = IsPrefab(entry.Path) ? MeshOf(entry.Path) : entry.Path;
+        if (path == null) return;
+        if (!path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase)) { entry.Read = Small(path); return; }
+        var (_, _, surfaces) = Geometry.ReadHead(path);
+        var files = surfaces.Select(s => project.TextureFile(path, s.Texture)).ToArray();
         // (each file's name, length and time stand for what is in it)
-        string state = string.Join('|', files.Prepend(entry.Path).Select(f => f == null ? "" : $"{f}:{new FileInfo(f).Length}:{File.GetLastWriteTimeUtc(f).Ticks}")) + "|" + Version;
+        string state = string.Join('|', files.Prepend(path).Select(f => f == null ? "" : $"{f}:{new FileInfo(f).Length}:{File.GetLastWriteTimeUtc(f).Ticks}")) + "|" + Version;
         string kept = Path.Combine(folder, ImportManifest.Hash(System.Text.Encoding.UTF8.GetBytes(state)) + ".png");
         if (File.Exists(kept)) { entry.Read = Small(kept); return; }
 
-        var mesh = Geometry.Read(entry.Path);
+        var mesh = Geometry.Read(path);
         if (mesh.Indices.Length < 3) return;
         var vertices = new Vertex[mesh.Colors.Length];
         Vector3 least = new(float.MaxValue), most = new(float.MinValue);

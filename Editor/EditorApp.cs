@@ -178,7 +178,7 @@ public sealed class EditorApp : Game
             case EditorMode.Scenes:
             case EditorMode.Timelines:
                 scenes ??= new SceneView(project, ui, view, input, meshes, inspector, Picture, (line, bad) => Say(line, bad),
-                    key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place) { Starter = play.Start };
+                    key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place) { Starter = play.Start, Pictures = assetPictures };
                 if (to == EditorMode.Timelines) timelines ??= new TimelineView(project, ui, view, input, scenes, (line, bad) => Say(line, bad), options.Timeline);
                 break;
             case EditorMode.Pipelines:

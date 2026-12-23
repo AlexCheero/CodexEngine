@@ -160,7 +160,7 @@ Not possible in an overridden layer: copying its entities, hanging others under 
 
 #### Placing
 
-1. `+ PREFAB`: the palette, the ten used last on top. Click a prefab to take it into the hand.
+1. `+ PREFAB`: the palette. Click a prefab to take it into the hand. `NAMES` is a tree of the folders with the ten used last on top; `PICTURES` has the folders, and a picture of each prefab in the one clicked (clicked again: all; at first those used last). The search takes several words in any order, and shows how many are left.
 2. Click in the view: one stands on the ground or mesh under the mouse (with neither, at height 0), with a `GroundSnap`. Drag: a row, one every `GAP` metres, all one step to undo.
 3. Ctrl held: on the crossings of a grid `GRID` metres wide (1). `TURN`, or [ and ] (15 degrees, with Shift 1), turns it; `RANDOM` turns each another way.
 4. Esc puts it out of the hand, Esc again closes the palette.

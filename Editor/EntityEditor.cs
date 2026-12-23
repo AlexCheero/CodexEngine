@@ -609,12 +609,29 @@ public sealed class EntityEditor
     public static string List(EditorUi ui, IEnumerable<string> keys, string wanted, string chosen, Func<string, bool> dirty, Func<string, bool> beside = null)
     {
         string clicked = null;
-        foreach (var folder in keys.Distinct().Order(StringComparer.Ordinal).GroupBy(k => k.LastIndexOf('/') is >= 0 and var i ? k[..i] : ""))
+        foreach (var (folder, inside) in ByFolder(keys))
         {
-            var found = folder.Where(k => wanted.Length == 0 || (wanted == "*" ? dirty(k) : k.Contains(wanted, StringComparison.OrdinalIgnoreCase))).ToList();
-            if (found.Count == 0 || !ui.Section($"{(folder.Key == "" ? "(top)" : folder.Key)} ({found.Count})")) continue;
-            foreach (var k in found) if (ui.Item(k[(k.LastIndexOf('/') + 1)..], k == chosen, dirty(k), beside?.Invoke(k) == true ? Ink : null, k)) clicked = k;
+            var found = wanted.Length == 0 ? inside : Array.FindAll(inside, k => wanted == "*" ? dirty(k) : k.Contains(wanted, StringComparison.OrdinalIgnoreCase));
+            if (found.Length == 0 || !ui.Section($"{(folder == "" ? "(top)" : folder)} ({found.Length})")) continue;
+            var (first, end) = ui.Rows(found.Length);
+            for (int i = first; i < end; i++)
+                if (found[i] is var k && ui.Item(k[(k.LastIndexOf('/') + 1)..], k == chosen, dirty(k), beside?.Invoke(k) == true ? Ink : null, k)) clicked = k;
+            ui.RowsAfter(found.Length - end);
         }
         return clicked;
+    }
+
+    /// <summary>The lists sorted into folders before, by what is in them: thousands of keys are not sorted anew each frame.</summary>
+    static readonly Dictionary<(int Count, int Hash), (string Folder, string[] Keys)[]> sorted = new();
+
+    static (string Folder, string[] Keys)[] ByFolder(IEnumerable<string> keys)
+    {
+        var hash = new HashCode();
+        int count = 0;
+        foreach (string k in keys) { hash.Add(k); count++; }
+        var name = (count, hash.ToHashCode());
+        if (sorted.TryGetValue(name, out var known)) return known;
+        if (sorted.Count > 16) sorted.Clear();
+        return sorted[name] = keys.Distinct().Order(StringComparer.Ordinal).GroupBy(k => k.LastIndexOf('/') is >= 0 and var i ? k[..i] : "").Select(g => (g.Key, g.ToArray())).ToArray();
     }
 }

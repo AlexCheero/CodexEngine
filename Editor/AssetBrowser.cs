@@ -164,7 +164,7 @@ public sealed class AssetBrowser : IDisposable
     public string SourceOf(string path) => sourceOf.GetValueOrDefault(path);
 
     /// <summary>Lists the files anew: something wrote or took away one.</summary>
-    public void LookAgain() { project.ForgetAssets(); List(); }
+    public void LookAgain() { project.ForgetAssets(); pictures.ForgetPrefabs(); List(); }
 
     static AssetKind KindOf(string path)
     {
