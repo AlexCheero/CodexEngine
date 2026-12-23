@@ -17,7 +17,7 @@ are named), *left out* (with the reason).
 | 3 | Asset import | built | `Docs/AssetImport.md` |
 | 4 | Materials | in work | `Docs/Materials.md` |
 | 5 | Input, physics, audio | built | `Docs/InputPhysicsAudio.md` |
-| 6 | Rendering leftovers | in work | `Docs/Rendering.md` |
+| 6 | Rendering leftovers | built | `Docs/Rendering.md` |
 | 7 | Play in editor | in work | `Docs/PlayInEditor.md` |
 | 8 | Parallel systems | in work | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
 | 9 | Game services | in work | `Docs/GameServices.md` |

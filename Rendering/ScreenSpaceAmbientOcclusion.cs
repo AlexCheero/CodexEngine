@@ -53,6 +53,22 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     /// <summary>The objects' numbers of the frame being drawn, or null when they are not written. Read it when <see cref="Surfaces"/> can be read.</summary>
     public Texture2D Ids => withIds ? ids : null;
 
+    /// <summary>
+    /// How much of the sky's light the last <see cref="Apply"/> took away, in red at half the picture's size: what is drawn onto the
+    /// finished surfaces (decals) takes away as much of its own. Null when the frame's opaque pass ended without occlusion.
+    /// </summary>
+    public Texture2D Obstruction => obstructed ? occlusion : null;
+    bool obstructed;
+
+    /// <summary>
+    /// Binds the scene and <see cref="Surfaces"/> again, their contents kept, for a surface drawn after the opaque pass that later
+    /// passes are to find in the depth: water. The caller must not sample <see cref="Surfaces"/> meanwhile, and ends with <see cref="EndLate"/>.
+    /// Numbers of moving objects are not written: a blend state must leave out the third target.
+    /// </summary>
+    public void BeginLate(RenderTarget2D scene) => Bind(scene);
+    /// <summary>The scene alone is bound again.</summary>
+    public void EndLate() => gpu.SetRenderTarget((RenderTarget2D)targets[0].RenderTarget);
+
     public ScreenSpaceAmbientOcclusion(GraphicsDevice gpu, string effectPath)
     {
         this.gpu = gpu;
@@ -125,6 +141,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     {
         calls.After(Begun, "ScreenSpaceAmbientOcclusion.EndOpaque", "BeginScene or BeginOpaque since the last opaque pass ended");
         calls.Took(0, forgets: Begun);
+        obstructed = false;
         gpu.SetRenderTarget((RenderTarget2D)targets[0].RenderTarget);
     }
 
@@ -169,6 +186,7 @@ public sealed class ScreenSpaceAmbientOcclusion : IDisposable
     {
         calls.After(Begun, "ScreenSpaceAmbientOcclusion.Apply", "BeginScene or BeginOpaque since the last opaque pass ended");
         calls.Took(0, forgets: Begun);
+        obstructed = true;
         gpu.SetRenderTarget(occlusion);
         var blend = gpu.BlendState;
         var depth = gpu.DepthStencilState;

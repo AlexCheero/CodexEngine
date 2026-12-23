@@ -7,6 +7,8 @@ public struct DrawListsFilled { }
 
 /// <summary>The context has this frame's view and its targets.</summary>
 public struct FrameOpen { }
+/// <summary><see cref="FrameContext.Motion"/> has begun and knows how the listed meshes moved.</summary>
+public struct ObjectsTracked { }
 /// <summary>The frame's local lights are sorted into the view's clusters.</summary>
 public struct ClustersBuilt { }
 /// <summary>The sun's shadow map holds this frame's casters.</summary>
@@ -19,6 +21,10 @@ public struct SceneOpen { }
 public struct OpaqueDrawn { }
 /// <summary>The surface target can be read (<see cref="ScreenSpaceAmbientOcclusion.Surfaces"/>) and the scene alone is bound.</summary>
 public struct SurfaceDepthReady { }
+/// <summary>The frame's particles are made, moved and in order: their cards can be drawn.</summary>
+public struct ParticlesMoved { }
+/// <summary>The water is in the scene and in <see cref="ScreenSpaceAmbientOcclusion.Surfaces"/>.</summary>
+public struct WaterDrawn { }
 /// <summary>All of the scene is drawn.</summary>
 public struct SceneDrawn { }
 /// <summary><see cref="FrameContext.Shown"/> is the scene smoothed over time.</summary>

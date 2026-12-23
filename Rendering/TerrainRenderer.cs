@@ -121,6 +121,8 @@ public sealed class TerrainRenderer : IDisposable
         : this(gpu, effect, terrain, (name, use) => TexturePreparation.Load(gpu, Path.Combine(content, name), use, cache)) { }
 
     public Terrain Terrain { get; }
+    /// <summary>What the ground's colour is drawn with: <see cref="BlendState.Opaque"/>, or a state that leaves out targets its effect does not write.</summary>
+    public BlendState Blend { get; set; } = BlendState.Opaque;
     /// <summary>The effect, for what lights it: DirectionalShadowMap, ClusteredLights, LocalShadowAtlas, Atmosphere, and the colours of LitSurface.inc.slang.</summary>
     public Effect Material => shader;
     /// <summary>
@@ -349,6 +351,7 @@ public sealed class TerrainRenderer : IDisposable
     {
         DrawnPatches = DrawnTriangles = 0;
         Begin(viewProjection, view * projection);
+        gpu.BlendState = Blend;
         eye.SetValue(from);
         foreach (int slot in MaterialSlots) gpu.SamplerStates[slot] = StaticMeshRenderer.SurfaceSampler;
         foreach (var tile in tiles.Values)

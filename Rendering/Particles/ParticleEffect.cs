@@ -7,12 +7,16 @@ public enum ParticleShape : byte { Point, Sphere, Box, Disc, Ring }
 
 /// <summary>
 /// How a particle is drawn. Puff: a soft disc facing the eye. Streak: a ribbon from where it was to where it is. Card: a
-/// flat piece that turns and tumbles in the air and lies flat on the ground. Wings: two beating wings (a bird).
+/// flat piece that turns and tumbles in the air and lies flat on the ground. Wings: two beating wings (a bird). Trail: a ribbon
+/// along the very way it took.
 /// </summary>
-public enum ParticleLook : byte { Puff, Streak, Card, Wings }
+public enum ParticleLook : byte { Puff, Streak, Card, Wings, Trail }
 
 /// <summary>Over what is behind it, or added to it as light.</summary>
 public enum ParticleBlend : byte { Alpha, Additive }
+
+/// <summary>Which picture of its sheet a particle shows. Life: all of them, once over its life. Loop: round and round. One: any one, the whole time.</summary>
+public enum ParticleFrames : byte { Life, Loop, One }
 
 /// <summary>A number drawn anew for each particle, between two ends.</summary>
 public struct ParticleRange
@@ -84,10 +88,12 @@ public sealed class ParticleEmitter
     [ParticleField("GROUND", "Bounces before it lies still", Step = .05f, Min = 0, Max = 20)] public float Bounces = 2;
     [ParticleField("GROUND", "Seconds it lives on after touching the ground; below 0: its whole life, 0: gone at once", Min = -1, Max = 60)] public float AfterGround = -1;
 
+    [ParticleField("SCENE", "It meets what the last picture shows (on the GPU only) and the planes the game gives, and bounces as on the ground. What is out of sight is not hit")] public bool HitScene;
+
     [ParticleField("SPIN", "How fast it turns (radians a second)", Step = .1f)] public ParticleRange Spin;
     [ParticleField("SPIN", "How much a card narrows as it tumbles: 0 not at all, 1 down to its edge", Min = 0, Max = 1)] public float Tumble;
 
-    [ParticleField("LOOK", "Puff: a soft disc. Streak: a ribbon along its way. Card: a flat piece. Wings: a bird")] public ParticleLook Look;
+    [ParticleField("LOOK", "Puff: a soft disc. Streak: a ribbon along its way. Card: a flat piece. Wings: a bird. Trail: a ribbon along the way it took, its end Aspect as wide")] public ParticleLook Look;
     [ParticleField("LOOK", "Alpha: over what is behind. Additive: light added to it")] public ParticleBlend Blend;
     [ParticleField("LOOK", "Each particle's colour lies between this one and the next")] public Color Color = Color.White;
     [ParticleField("LOOK", "The other end of the colours")] public Color Color2 = Color.White;
@@ -98,9 +104,19 @@ public sealed class ParticleEmitter
     [ParticleField("LOOK", "How much of a puff's or a streak's width is soft edge: 1 all of it, 0 none", Min = 0, Max = 1)] public float Softness = 1;
     [ParticleField("LOOK", "Additive only: a white-hot middle, tighter the higher; 0: none", Step = .05f, Min = 0, Max = 50)] public float Core;
     [ParticleField("LOOK", "Shines only now and then as it turns (glass)")] public bool Twinkle;
-    [ParticleField("LOOK", "How many seconds of its way a streak shows", Step = .001f, Min = 0, Max = 2)] public float Stretch = .03f;
-    [ParticleField("LOOK", "A card's height to its width", Min = 0, Max = 10)] public float Aspect = 1;
+    [ParticleField("LOOK", "How many seconds of its way a streak or a trail shows", Step = .001f, Min = 0, Max = 2)] public float Stretch = .03f;
+    [ParticleField("LOOK", "A card's height to its width, and a textured puff's", Min = 0, Max = 10)] public float Aspect = 1;
     [ParticleField("LOOK", "Never drawn thinner than this many pixels (it dims instead)", Min = 0, Max = 20)] public float MinPixels;
+    [ParticleField("LOOK", "How much a frame with light of its own lights an alpha particle: 1 as a surface, 0 its bare colour. A game's own drawing may not ask", Min = 0, Max = 1)] public float Lit = 1;
+    [ParticleField("LOOK", "Metres over which it goes out before what it cuts into and before the eye; 0: a hard cut. Needs the scene's depth when drawn", Min = 0, Max = 20)] public float Soft;
+
+    [ParticleField("TEXTURE", "A picture from the effects' folder (Fire/smoke.png), colour and alpha; the colours multiply it. Empty: none")] public string Texture = "";
+    [ParticleField("TEXTURE", "Pictures side by side in it", Step = .05f, Min = 1, Max = 63)] public float Columns = 1;
+    [ParticleField("TEXTURE", "Rows of pictures in it", Step = .05f, Min = 1, Max = 63)] public float Rows = 1;
+    [ParticleField("TEXTURE", "Life: all of them once over its life. Loop: round and round from any one. One: any one, the whole time")] public ParticleFrames Frames;
+    [ParticleField("TEXTURE", "Loop: pictures a second", Step = .2f, Min = 0, Max = 240)] public float FrameRate = 24;
+    [ParticleField("TEXTURE", "Each picture goes over into the next instead of jumping")] public bool BlendFrames = true;
+    [ParticleField("TEXTURE", "Born turned any way; off: upright (flames)")] public bool AnyAngle = true;
 
     /// <summary>The longest a particle of it can be alive after the effect is played.</summary>
     public float Longest => Delay + Duration + Math.Max(Life.Min, Life.Max);

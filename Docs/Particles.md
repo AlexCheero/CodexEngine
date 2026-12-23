@@ -101,11 +101,51 @@ A change to the motion is made in both `Particles.slang` and `ParticleSimulation
 
 To change an effect as text: edit the file, `--check-particles <key>`, then `--capture` and look.
 
+## Textures, trails and the scene
+
+```json
+{ "Name": "smoke", "Texture": "Fire/smoke.png", "Columns": 8, "Rows": 8, "Frames": "Life", "Soft": 0.4, "Life": [1, 2], "Size": [0.3, 0.6] }
+```
+
+- `Texture` is a file beside the effects (colour and alpha, display-encoded), named from their folder. `Columns` and `Rows` cut it into pictures, read
+  left to right and down. `Frames`: `Life` shows them all once, `Loop` runs at `FrameRate`, `One` keeps one. The emitter's colours multiply it. Files
+  without these fields look as they did.
+- `Look: "Trail"` is a ribbon through the last `Stretch` seconds of the particle's way, `Aspect` as wide at its end.
+- `Soft` fades it over so many metres before what it cuts into and before the eye.
+- `HitScene` makes it bounce off what the last picture showed (`MeetPicture`) and off up to four planes (`MeetPlanes`), with `Bounce`, `Friction`,
+  `Bounces` and `AfterGround` of the ground. The CPU has the planes only.
+- `Lit` is how far a frame with light of its own lights it. The stock frame does; `DrawPlain` and a game's own stage do not ask.
+
+What a game's own pixel stage needs for them:
+
+```hlsl
+[[vk::binding(0, 1)]] Sampler2D Textures[];      // the device's texture table
+#define PARTICLE_TABLE Textures                  // before the include: ParticlePictured, ParticleGlowPictured
+#define PARTICLE_TRAILS                          // before the include: ParticleTrailVS, for two techniques more
+#include "ParticleCard.inc.slang"
+float4 Smoke(ParticleLit v) : SV_Target0
+{
+    float4 c = ParticlePictured(v);              // or ParticleCover, by the shape alone
+    c.a *= ParticleSoft(v, eyeDepthBehind);
+    return float4(Light(c.rgb), c.a);
+}
+```
+
+`new ParticleMaterial(effect, "Smoke", "Fire", "SmokeTrail", "FireTrail")` names the techniques. Without the defines the include is what it was, and textured
+emitters are drawn by their shape. A device without a texture table (`gpu.SupportsTextureTable()`) must be given techniques without `PARTICLE_TABLE`.
+
+`particles.Sort(viewProjection)` after `Update` puts the alpha ones in order from the back for that view, on the GPU. Without it puffs are drawn first, then
+the others, each oldest first.
+
+In the stock frame `FrameExtras.Particles` does all of it ([Rendering.md](Rendering.md)); the game only plays effects on `frame.Particles`.
+
 ## Limits
 
-- No textures: puffs, streaks, cards and wings are drawn by the shader.
-- Alpha particles are not sorted by depth: the puffs are drawn first, then the solid ones (cards, streaks, wings), each oldest first.
+- At most 63 textures in one library. A changed picture is read again only with a new `ParticleSystem`.
+- Sorted or not, additive ones are drawn after the alpha ones, trails after the other looks of their blend, and those moved on the CPU before those on the GPU.
+- `HitScene` knows one picture: what is out of view, hidden or thinner than a pixel is not met, and what lies on a thing that then moves stays in the air.
+- A trail is 11 straight pieces and goes at once when its particle ends: give it a `FadeOut`.
 - The count alive on the GPU is the places held there, some of whose particles may be dead already.
-- Ground is one level height for each play. Nothing else is hit.
+- `Collide` is one level height for each play.
 - 65,536 at once on the GPU unless told otherwise; past that the oldest go. A frame's run is let go when its longest life is over, so one
   long-lived emitter keeps the places of the short ones thrown with it.

@@ -15,9 +15,14 @@ public sealed class CrossCubeSkybox : IDisposable
     private readonly Effect shader;
     private readonly Matrix world;
     private readonly VertexPositionTexture[] vertices = new VertexPositionTexture[36];
+    /// <summary>The picture, what its texels are multiplied by before they are decoded, and the cosine and sine of its turn: what <c>CrossCubeUV</c> of Lighting.inc.slang takes to find the sky along a look.</summary>
+    public Texture2D Cross{get;}
+    public Vector3 DrawGain{get;}
+    public Vector2 Turn{get;}
     public CrossCubeSkybox(GraphicsDevice gpu,string effectPath,Texture2D cross,float rotation,Vector3 gain)
     {
-        this.gpu=gpu;
+        this.gpu=gpu;Cross=cross;DrawGain=gain;
+        Turn=new(MathF.Cos(MathHelper.ToRadians(rotation)),MathF.Sin(MathHelper.ToRadians(rotation)));
         shader=new(gpu,File.ReadAllBytes(effectPath));
         shader.Parameters["Cross"].SetValue(cross);shader.Parameters["Gain"].SetValue(gain);
         world=Matrix.CreateRotationY(MathHelper.ToRadians(-rotation));

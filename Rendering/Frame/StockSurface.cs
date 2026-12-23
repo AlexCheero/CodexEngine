@@ -7,20 +7,21 @@ namespace CodexEngine.Rendering.Frame;
 internal sealed class StockSurface
 {
     public readonly StaticMeshRenderer Meshes;
-    public readonly EffectTechnique Lit, Glass, Shadow;
-    readonly EffectParameter sunDirection, sunColor, skyColor, tint, opacity, shadowMetrics;
+    public readonly EffectTechnique Lit, LitMoving, Glass, Shadow;
+    readonly EffectParameter sunDirection, sunColor, skyColor, tint, opacity, shadowMetrics, number;
 
     public StockSurface(StaticMeshRenderer meshes)
     {
         Meshes = meshes;
         var effect = meshes.Material;
+        LitMoving = effect.Techniques["StaticLitMoving"]; number = effect.Parameters["ObjectNumber"];
         Lit = effect.Techniques["StaticLit"]; Glass = effect.Techniques["StaticGlass"]; Shadow = effect.Techniques["StaticShadow"];
         sunDirection = effect.Parameters["SunDirection"]; shadowMetrics = effect.Parameters["ShadowMetrics"];
         sunColor = effect.Parameters["SunColor"]; skyColor = effect.Parameters["SkyColor"];
         tint = effect.Parameters["Tint"]; opacity = effect.Parameters["Opacity"];
     }
 
-    public bool Complete => Lit != null && Glass != null && Shadow != null && sunDirection != null && shadowMetrics != null
+    public bool Complete => Lit != null && LitMoving != null && number != null && Glass != null && Shadow != null && sunDirection != null && shadowMetrics != null
         && sunColor != null && skyColor != null && tint != null && opacity != null;
 
     /// <summary>The frame's light and view, for what is drawn into the scene next. A shadow map whose pass did not run is left out.</summary>
@@ -36,5 +37,5 @@ internal sealed class StockSurface
         Meshes.Camera(frame.View, frame.Jittered, frame.Eye);
     }
 
-    public void Paint(in DrawItem item) { tint.SetValue(item.Tint); opacity.SetValue(item.Opacity); }
+    public void Paint(in DrawItem item) { tint.SetValue(item.Tint); opacity.SetValue(item.Opacity); number.SetValue((float)item.Motion); }
 }

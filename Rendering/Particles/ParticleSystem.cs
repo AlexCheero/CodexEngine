@@ -31,15 +31,24 @@ public struct ParticleSpawn
 /// <summary>Where particles are moved: on the GPU (the usual), or all of them on the CPU (<see cref="ParticleSimulation"/>).</summary>
 public enum ParticleMode : byte { Gpu, Cpu }
 
-/// <summary>An effect's two techniques that draw particles: its pixel stages over ParticleCard.inc.slang's vertex stage.</summary>
+/// <summary>
+/// An effect's two techniques that draw particles: its pixel stages over ParticleCard.inc.slang's vertex stage. Trails need
+/// two more, over ParticleTrailVS; without them they are not drawn.
+/// </summary>
 public sealed class ParticleMaterial
 {
     internal readonly Effect Effect;
-    internal readonly EffectTechnique Alpha, Additive;
-    internal readonly EffectParameter ViewProjection, Right, Up, Depth, View;
+    internal readonly EffectTechnique Alpha, Additive, AlphaTrail, AdditiveTrail;
+    internal readonly EffectParameter ViewProjection, Right, Up, Depth, View, Pages;
 
-    public ParticleMaterial(Effect effect, string alpha, string additive)
+    /// <summary>Leaves the target's alpha as it is, for a scene that keeps something in it.</summary>
+    public bool KeepsAlpha { get; init; }
+
+    public ParticleMaterial(Effect effect, string alpha, string additive, string alphaTrail = null, string additiveTrail = null)
     {
+        AlphaTrail = alphaTrail == null ? null : effect.Techniques[alphaTrail] ?? throw new ArgumentException($"no technique {alphaTrail}");
+        AdditiveTrail = additiveTrail == null ? null : effect.Techniques[additiveTrail] ?? throw new ArgumentException($"no technique {additiveTrail}");
+        Pages = effect.Parameters["ParticlePages"];
         Effect = effect;
         Alpha = effect.Techniques[alpha] ?? throw new ArgumentException($"no technique {alpha}");
         Additive = effect.Techniques[additive] ?? throw new ArgumentException($"no technique {additive}");
@@ -61,12 +70,13 @@ public sealed class ParticleMaterial
 /// They live in a ring: a frame's new ones follow the last frame's, and a run is let go when its longest life is over, so no
 /// free list is needed and those alive keep their order. A full ring loses its oldest.
 /// </para>
-/// Update before the frame's first render pass (a dispatch ends the current one). Storage bindings 5 to 8 are used during
-/// Update and left empty after it. Once its lists have grown nothing here allocates.
+/// Update before the frame's first render pass (a dispatch ends the current one). Storage bindings 5 to 8 and 13 are used during
+/// Update, 8, 10 and 11 during <see cref="Sort"/> and 9 while trails are drawn, and left empty after it. Once its lists have grown nothing here allocates.
 /// </summary>
 public sealed class ParticleSystem : IDisposable
 {
-    const int ParticleBinding = 5, EmitterBinding = 6, SpawnBinding = 7, CardBinding = 8;
+    const int ParticleBinding = 5, EmitterBinding = 6, SpawnBinding = 7, CardBinding = 8, WayBinding = 9, KeyBinding = 10, SortedBinding = 11, WrittenWayBinding = 13;
+    const int SortRun = 256, WayBytes = ParticleSimulation.WaySlots * 16;
     const int Threads = 64, ParticleBytes = 80, SpawnBytes = 112, MaxRuns = 1024;
 
     /// <summary>Particles.slang's Spawn (<see cref="SpawnBytes"/>).</summary>
@@ -83,11 +93,13 @@ public sealed class ParticleSystem : IDisposable
         new VertexElement(16, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 2),
         new VertexElement(32, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 3),
         new VertexElement(48, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 4),
-        new VertexElement(64, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 5));
+        new VertexElement(64, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 5),
+        new VertexElement(80, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 6));
 
     readonly GraphicsDevice gpu;
     readonly Effect effect;
-    readonly EffectPass emit, simulate;
+    readonly EffectPass emit, simulate, sortKeys, sortNear, sortFar, sortGather;
+    readonly EffectParameter sort;
     readonly EffectParameter run, time, plainEye;
     readonly StorageBuffer particles;
     readonly VertexBuffer cards, corners;
@@ -96,6 +108,34 @@ public sealed class ParticleSystem : IDisposable
     StorageBuffer emitters, spawnBuffer;
     readonly ParticleSimulation cpu;
     DynamicVertexBuffer cpuCards;
+    // Made when an effect first leaves trails: the places passed, and the strip a trail is drawn as.
+    StorageBuffer ways, cpuWays;
+    VertexBuffer trailCorners;
+    IndexBuffer trailIndices;
+    // Made by the first Sort.
+    StorageBuffer keys;
+    VertexBuffer sorted;
+    bool isSorted;
+    ParticleCard[] cpuSorted = [];
+    float[] cpuDepths = [];
+    int[] cpuOrder = [];
+    DynamicVertexBuffer cpuSortedCards;
+    // The textures by their number in the library, and where the table has them.
+    readonly Func<string, Texture2D> textures;
+    readonly List<Texture2D> loaded = new();
+    readonly Vector4[] pages = new Vector4[(ParticleLibrary.MostTextures + 1) / 4];
+    readonly string cache;
+    static readonly SamplerState Sheet = new()
+    {
+        Name = "CodexEngine.Particles", Filter = TextureFilter.Linear,
+        AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp,
+    };
+    // What HitScene meets.
+    Texture2D metDepths;
+    Matrix metView, metProjection;
+    Vector3 metEye;
+    readonly Vector4[] metPlanes = new Vector4[ParticleSimulation.MostPlanes];
+    int metPlaneCount;
     ParticleMode mode;
     int emittersVersion = -1, emitterRows;
 
@@ -123,7 +163,7 @@ public sealed class ParticleSystem : IDisposable
     public int AliveOnGpu => (int)(head - tail);
     public int AliveOnCpu => cpu.Alive;
     /// <summary>What its lists and buffers have room for: it goes up when one grows to hold more at once than ever (the only time playing or updating allocates).</summary>
-    public int Room => cpu.Room + spawns.Length + spawnBuffer.SizeInBytes + (cpuCards?.VertexCount ?? 0);
+    public int Room => cpu.Room + spawns.Length + spawnBuffer.SizeInBytes + (cpuCards?.VertexCount ?? 0) + (cpuWays?.SizeInBytes ?? 0) + cpuSorted.Length;
     /// <summary>Where the last <see cref="Update"/>'s CPU particles met the ground. Mark an effect <see cref="ParticleEffect.Cpu"/> to have its own here in either mode.</summary>
     public ReadOnlySpan<ParticleLanding> Landings => cpu.Landings;
     /// <summary>The switch between the two. What is flying when it changes goes.</summary>
@@ -135,8 +175,15 @@ public sealed class ParticleSystem : IDisposable
     /// <summary>Draws plainly, unlit, for a display target.</summary>
     public ParticleMaterial Plain { get; }
 
-    public ParticleSystem(GraphicsDevice gpu, ParticleLibrary library, int capacity = 65536)
+    /// <param name="textures">
+    /// Gives the texture an emitter names, which stays the caller's to dispose, or null; without it they are read from the library's folder. A device
+    /// without a texture table (<see cref="GraphicsExtensions.SupportsTextureTable"/>) draws every emitter by its shape.
+    /// </param>
+    /// <param name="cache">Where compressed textures are kept between runs, or null.</param>
+    public ParticleSystem(GraphicsDevice gpu, ParticleLibrary library, int capacity = 65536, Func<string, Texture2D> textures = null, string cache = null)
     {
+        this.textures = textures; this.cache = cache;
+        Array.Fill(pages, new Vector4(-1));
         this.gpu = gpu ?? throw new ArgumentNullException(nameof(gpu));
         Library = library ?? throw new ArgumentNullException(nameof(library));
         Capacity = Math.Max(Threads, capacity);
@@ -151,7 +198,11 @@ public sealed class ParticleSystem : IDisposable
         simulate = effect.Techniques["Simulate"].Passes[0];
         run = effect.Parameters["ParticleRun"]; time = effect.Parameters["ParticleTime"];
         plainEye = effect.Parameters["EyePosition"];
-        Plain = new ParticleMaterial(effect, "Alpha", "Additive");
+        sortKeys = effect.Techniques["SortKeys"].Passes[0]; sortNear = effect.Techniques["SortNear"].Passes[0];
+        sortFar = effect.Techniques["SortFar"].Passes[0]; sortGather = effect.Techniques["SortGather"].Passes[0];
+        sort = effect.Parameters["ParticleSort"];
+        string table = gpu.SupportsTextureTable() ? "Pages" : "";
+        Plain = new ParticleMaterial(effect, "Alpha" + table, "Additive" + table, "AlphaTrail" + table, "AdditiveTrail" + table);
         particles = new StorageBuffer(gpu, Capacity * ParticleBytes, false);
         cards = new VertexBuffer(gpu, CardLayout, Capacity, BufferUsage.None);
         corners = new VertexBuffer(gpu, CornerLayout, 4, BufferUsage.None);
@@ -225,6 +276,8 @@ public sealed class ParticleSystem : IDisposable
     public void Update(float dt)
     {
         dt = Math.Clamp(dt, 0, .25f);
+        isSorted = false;
+        Upload();
         StepCpu(dt);
         clock += dt;
         if (fresh > 0)
@@ -249,15 +302,16 @@ public sealed class ParticleSystem : IDisposable
         }
         tail = Math.Max(tail, head - Capacity);
         // (emitters added or taken away: the live ones' numbers no longer hold)
-        if (emittersVersion != Library.Version && emitterRows != Library.Table.Length)
+        if (emitterRows != Library.Table.Length)
         {
             emitterRows = Library.Table.Length;
             tail = head - fresh;
         }
         if (tail == head) { Forget(); return; }
 
-        Upload();
+        Meets();
         gpu.SetStorageBuffer(ParticleBinding, particles);
+        gpu.SetStorageBuffer(WrittenWayBinding, ways);
         gpu.SetStorageBuffer(EmitterBinding, emitters);
         gpu.SetStorageBuffer(CardBinding, cards);
         time.SetValue(new Vector4(dt, (float)(clock % 3600), 0, 0));
@@ -274,7 +328,101 @@ public sealed class ParticleSystem : IDisposable
         gpu.SetStorageBuffer(EmitterBinding, (StorageBuffer)null);
         gpu.SetStorageBuffer(SpawnBinding, (StorageBuffer)null);
         gpu.SetStorageBuffer(CardBinding, (StorageBuffer)null);
+        gpu.SetStorageBuffer(WrittenWayBinding, (StorageBuffer)null);
+        effect.Parameters["MetDepths"].SetValue((Texture2D)null);
         Forget();
+    }
+
+    /// <summary>
+    /// Gives emitters with <see cref="ParticleEmitter.HitScene"/> a picture to meet: eye depth in alpha
+    /// (<see cref="ScreenSpaceAmbientOcclusion.Surfaces"/>), as a view with perspective drew it, usually the last frame's. It holds until it is given
+    /// anew; null: they fly through.
+    /// </summary>
+    public void MeetPicture(Texture2D depths, in Matrix view, in Matrix projection, Vector3 eye) => (metDepths, metView, metProjection, metEye) = (depths, view, projection, eye);
+
+    /// <summary>Gives them planes to meet, normals outward, at most four: a floor, the walls of a room. On the CPU these are all they meet.</summary>
+    public void MeetPlanes(ReadOnlySpan<Plane> planes)
+    {
+        cpu.SetPlanes(planes);
+        metPlaneCount = Math.Min(planes.Length, metPlanes.Length);
+        for (int i = 0; i < metPlaneCount; i++) metPlanes[i] = new(planes[i].Normal, planes[i].D);
+    }
+
+    void Meets()
+    {
+        var p = effect.Parameters;
+        p["MetPlanes"].SetValue(metPlanes); p["MetPlaneCount"].SetValue((float)metPlaneCount);
+        bool sees = metDepths is { IsDisposed: false } && metProjection.M34 != 0;
+        p["MetEye"].SetValue(new Vector4(metEye, sees ? 1 : 0));
+        p["MetDepths"].SetValue(sees ? metDepths : null);
+        if (!sees) return;
+        p["MetClip"].SetValue(metView * metProjection);
+        new ViewRays(metView, metProjection).Bind(effect, metDepths.Width, metDepths.Height);
+    }
+
+    /// <summary>
+    /// Puts the alpha particles in order from the back to the front of a view, for every <see cref="Draw"/> until the next
+    /// <see cref="Update"/>: smoke over sparks over dust comes out right, where without it each look is drawn oldest first. After Update and,
+    /// like it, before a render pass; for another view call it again before that one's draws. Those of the CPU are sorted among themselves and
+    /// drawn before the others. The cost grows with the places held on the GPU, not with what is in view.
+    /// </summary>
+    public void Sort(in Matrix viewProjection)
+    {
+        isSorted = true;
+        var forward = new Vector3(viewProjection.M14, viewProjection.M24, viewProjection.M34);
+        // (without perspective w says nothing: clip z grows with the distance)
+        if (forward.LengthSquared() == 0) forward = new Vector3(viewProjection.M13, viewProjection.M23, viewProjection.M33);
+        SortCpu(forward);
+        if (tail == head || alphaUntil < clock) return;
+        Plain.Depth.SetValue(new Vector4(forward, 0));
+        int held = Math.Max(SortRun, (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)AliveOnGpu));
+        if (keys == null || keys.SizeInBytes < held * 8) { keys?.Dispose(); keys = new StorageBuffer(gpu, (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(SortRun, Capacity)) * 8, false); }
+        sorted ??= new VertexBuffer(gpu, CardLayout, Capacity, BufferUsage.None);
+        gpu.SetStorageBuffer(CardBinding, cards);
+        gpu.SetStorageBuffer(KeyBinding, keys);
+        gpu.SetStorageBuffer(SortedBinding, sorted);
+        run.SetValue(new Vector4(tail % Capacity, AliveOnGpu, Capacity, 0));
+        Step(sortKeys, 0, 0, held / Threads);
+        Step(sortNear, 0, 1, held / SortRun);
+        for (int size = SortRun * 2; size <= held; size *= 2)
+        {
+            Step(sortFar, size, 1, held / 2 / Threads);
+            for (int less = size / 2; less > SortRun; less /= 2) Step(sortFar, less, 0, held / 2 / Threads);
+            Step(sortNear, 0, 0, held / SortRun);
+        }
+        Step(sortGather, 0, 0, (AliveOnGpu + Threads - 1) / Threads);
+        gpu.SetStorageBuffer(CardBinding, (StorageBuffer)null);
+        gpu.SetStorageBuffer(KeyBinding, (StorageBuffer)null);
+        gpu.SetStorageBuffer(SortedBinding, (StorageBuffer)null);
+
+        void Step(EffectPass pass, int size, int first, int groups)
+        {
+            sort.SetValue(new Vector4(size, first, held, 0));
+            pass.Dispatch(groups);
+        }
+    }
+
+    void SortCpu(Vector3 forward)
+    {
+        int count = cpu.Alive;
+        if (count == 0) return;
+        if (cpuSorted.Length < count)
+        {
+            int room = Math.Max(256, count * 3 / 2);
+            cpuSorted = new ParticleCard[room]; cpuDepths = new float[room]; cpuOrder = new int[room];
+            cpuSortedCards?.Dispose();
+            cpuSortedCards = new DynamicVertexBuffer(gpu, CardLayout, room, BufferUsage.WriteOnly);
+        }
+        var from = cpu.CardArray;
+        for (int i = 0; i < count; i++)
+        {
+            ref readonly var at = ref from[i].Place;
+            cpuDepths[i] = -(at.X * forward.X + at.Y * forward.Y + at.Z * forward.Z);
+            cpuOrder[i] = i;
+        }
+        Array.Sort(cpuDepths, cpuOrder, 0, count);
+        for (int i = 0; i < count; i++) cpuSorted[i] = from[cpuOrder[i]];
+        cpuSortedCards.SetData(cpuSorted, 0, count, SetDataOptions.Discard);
     }
 
     void StepCpu(float dt)
@@ -288,6 +436,10 @@ public sealed class ParticleSystem : IDisposable
             cpuCards = new DynamicVertexBuffer(gpu, CardLayout, Math.Max(256, made.Length * 3 / 2), BufferUsage.WriteOnly);
         }
         cpuCards.SetData(cpu.CardArray, 0, made.Length, SetDataOptions.Discard);
+        if (!Library.HasTrails) return;
+        var passed = cpu.Ways;
+        if (cpuWays == null || cpuWays.SizeInBytes < passed.Length * 16) { cpuWays?.Dispose(); cpuWays = new StorageBuffer(gpu, Math.Max(256 * WayBytes, passed.Length * 24), true); }
+        cpuWays.SetData(passed);
     }
 
     void Forget() { spawnCount = fresh = 0; freshLife = freshAlpha = freshAdditive = 0; }
@@ -300,6 +452,37 @@ public sealed class ParticleSystem : IDisposable
         var table = Library.Table;
         if (emitters == null || emitters.SizeInBytes < table.Length * 16) { emitters?.Dispose(); emitters = new StorageBuffer(gpu, table.Length * 16, false); }
         if (table.Length > 0) emitters.SetData(table);
+        if (Library.HasTrails && ways == null) MakeTrails();
+        for (int i = loaded.Count; i < Library.Textures.Count; i++)
+        {
+            string name = Library.Textures[i];
+            var texture = !gpu.SupportsTextureTable() ? null : textures != null ? textures(name) : Library.Folder == null ? null
+                : TexturePreparation.Load(gpu, Path.Combine(Library.Folder, name), TextureUse.Colour, cache);
+            loaded.Add(texture);
+            if (texture == null) continue;
+            int n = i + 1, place = gpu.TextureTablePlace(texture, Sheet);
+            ref var four = ref pages[n >> 2];
+            switch (n & 3) { case 0: four.X = place; break; case 1: four.Y = place; break; case 2: four.Z = place; break; default: four.W = place; break; }
+        }
+    }
+
+    void MakeTrails()
+    {
+        const int Slots = ParticleSimulation.WaySlots;
+        ways = new StorageBuffer(gpu, Capacity * WayBytes, false);
+        trailCorners = new VertexBuffer(gpu, CornerLayout, Slots * 2, BufferUsage.None);
+        var at = new Vector4[Slots * 2];
+        for (int i = 0; i < Slots; i++) { at[i * 2] = new(-1, i, 0, 1); at[i * 2 + 1] = new(1, i, 0, 1); }
+        trailCorners.SetData(at);
+        var order = new short[(Slots - 1) * 6];
+        for (int i = 0, n = 0; i < Slots - 1; i++)
+        {
+            int a = i * 2;
+            order[n++] = (short)a; order[n++] = (short)(a + 1); order[n++] = (short)(a + 3);
+            order[n++] = (short)a; order[n++] = (short)(a + 3); order[n++] = (short)(a + 2);
+        }
+        trailIndices = new IndexBuffer(gpu, IndexElementSize.SixteenBits, order.Length, BufferUsage.None);
+        trailIndices.SetData(order);
     }
 
     /// <summary>Takes every particle away.</summary>
@@ -307,6 +490,7 @@ public sealed class ParticleSystem : IDisposable
     {
         Forget();
         cpu.Clear();
+        isSorted = false;
         tail = head; runCount = 0;
         alphaUntil = additiveUntil = -1;
     }
@@ -330,14 +514,49 @@ public sealed class ParticleSystem : IDisposable
         // (without perspective w is 1 everywhere, and so is this)
         with.Depth.SetValue(new Vector4(forward, viewProjection.M44));
         float pixel = 2 / (vertical.Length() * Math.Max(1, viewportHeight));
-        gpu.BlendState = blend == ParticleBlend.Additive ? BlendState.Additive : BlendState.NonPremultiplied;
+        with.Pages?.SetValue(pages);
+        gpu.BlendState = with.KeepsAlpha ? blend == ParticleBlend.Additive ? AddColour : OverColour : blend == ParticleBlend.Additive ? BlendState.Additive : BlendState.NonPremultiplied;
         gpu.DepthStencilState = DepthStencilState.DepthRead;
         gpu.RasterizerState = RasterizerState.CullNone;
         gpu.Indices = indices;
         with.Effect.CurrentTechnique = blend == ParticleBlend.Additive ? with.Additive : with.Alpha;
-        if (blend == ParticleBlend.Additive) { DrawLooks(with, pixel, blend, 0, onGpu); return; }
-        DrawLooks(with, pixel, blend, 1, onGpu);
-        DrawLooks(with, pixel, blend, 2, onGpu);
+        if (blend == ParticleBlend.Additive || isSorted) DrawLooks(with, pixel, blend, 0, onGpu);
+        else
+        {
+            DrawLooks(with, pixel, blend, 1, onGpu);
+            DrawLooks(with, pixel, blend, 2, onGpu);
+        }
+        if (Library.HasTrails) DrawTrails(with, pixel, blend, onGpu);
+    }
+
+    static readonly BlendState OverColour = new()
+    {
+        Name = "CodexEngine.ParticlesOver", ColorSourceBlend = Blend.SourceAlpha, ColorDestinationBlend = Blend.InverseSourceAlpha,
+        AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One,
+    };
+    static readonly BlendState AddColour = new()
+    {
+        Name = "CodexEngine.ParticlesAdd", ColorSourceBlend = Blend.SourceAlpha, ColorDestinationBlend = Blend.One,
+        AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One,
+    };
+
+    void DrawTrails(ParticleMaterial with, float pixel, ParticleBlend blend, bool onGpu)
+    {
+        var technique = blend == ParticleBlend.Additive ? with.AdditiveTrail : with.AlphaTrail;
+        if (technique == null) return;
+        with.Effect.CurrentTechnique = technique;
+        with.View.SetValue(new Vector4(pixel, (float)blend, 0, 0));
+        gpu.Indices = trailIndices;
+        if (cpu.Alive > 0) Runs(false, cpuWays);
+        if (onGpu) Runs(true, ways);
+        gpu.SetStorageBuffer(WayBinding, (StorageBuffer)null);
+
+        void Runs(bool gpuSide, StorageBuffer passed)
+        {
+            gpu.SetStorageBuffer(WayBinding, passed);
+            technique.Passes[0].Apply();
+            Instances(gpuSide, blend, trailCorners, ParticleSimulation.WaySlots * 2, (ParticleSimulation.WaySlots - 1) * 2);
+        }
     }
 
     /// <summary>One draw of both sides' particles: all looks (0), the puffs (1) or the others (2); the vertex stage drops the rest.</summary>
@@ -345,19 +564,27 @@ public sealed class ParticleSystem : IDisposable
     {
         with.View.SetValue(new Vector4(pixel, (float)blend, looks, 0));
         with.Effect.CurrentTechnique.Passes[0].Apply();
-        if (cpu.Alive > 0) DrawRun(cpuCards, 0, cpu.Alive);
-        if (!onGpu) return;
-        int from = (int)(tail % Capacity), all = AliveOnGpu, before = Math.Min(all, Capacity - from);
-        DrawRun(cards, from, before);
-        if (all > before) DrawRun(cards, 0, all - before);
+        if (cpu.Alive > 0) Instances(false, blend, corners, 4, 2);
+        if (onGpu) Instances(true, blend, corners, 4, 2);
     }
 
-    void DrawRun(VertexBuffer of, int from, int count)
+    /// <summary>One side's particles as instances of a mesh: in order from the back when <see cref="Sort"/> put the alpha ones so.</summary>
+    void Instances(bool gpuSide, ParticleBlend blend, VertexBuffer mesh, int points, int triangles)
     {
-        bindings[0] = new VertexBufferBinding(corners, 0, 0);
+        bool ordered = isSorted && blend == ParticleBlend.Alpha;
+        if (!gpuSide) { DrawRun(ordered ? cpuSortedCards : cpuCards, 0, cpu.Alive, mesh, points, triangles); return; }
+        if (ordered) { DrawRun(sorted, 0, AliveOnGpu, mesh, points, triangles); return; }
+        int from = (int)(tail % Capacity), all = AliveOnGpu, before = Math.Min(all, Capacity - from);
+        DrawRun(cards, from, before, mesh, points, triangles);
+        if (all > before) DrawRun(cards, 0, all - before, mesh, points, triangles);
+    }
+
+    void DrawRun(VertexBuffer of, int from, int count, VertexBuffer mesh, int points, int triangles)
+    {
+        bindings[0] = new VertexBufferBinding(mesh, 0, 0);
         bindings[1] = new VertexBufferBinding(of, from, 1);
         gpu.SetVertexBuffers(bindings);
-        gpu.DrawInstancedPrimitives(PrimitiveType.TriangleList, 0, 0, 4, 0, 2, count);
+        gpu.DrawInstancedPrimitives(PrimitiveType.TriangleList, 0, 0, points, 0, triangles, count);
     }
 
     /// <summary>Draws both blends with <see cref="Plain"/>.</summary>
@@ -372,5 +599,7 @@ public sealed class ParticleSystem : IDisposable
     {
         effect.Dispose(); particles.Dispose(); cards.Dispose(); corners.Dispose(); indices.Dispose();
         emitters?.Dispose(); spawnBuffer.Dispose(); cpuCards?.Dispose();
+        ways?.Dispose(); cpuWays?.Dispose(); trailCorners?.Dispose(); trailIndices?.Dispose(); keys?.Dispose(); sorted?.Dispose(); cpuSortedCards?.Dispose();
+        if (textures == null) foreach (var texture in loaded) texture?.Dispose();
     }
 }

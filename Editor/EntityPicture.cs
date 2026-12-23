@@ -1,9 +1,11 @@
 using CodexECS;
 using CodexEngine.Cameras;
+using CodexEngine.Decals;
 using CodexEngine.Lighting;
 using CodexEngine.Rendering;
 using CodexEngine.Rendering.Frame;
 using CodexEngine.Runtime.Entities;
+using CodexEngine.Waters;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using N = System.Numerics;
@@ -12,11 +14,14 @@ namespace CodexEngine.Editor;
 
 /// <summary>
 /// The picture of the open prefab or scene: the engine's stock frame over a world of the picture's own, which holds a
-/// camera, a sun and a copy of every mesh. Nothing is added to the document's world. A scene's own sun lights it.
+/// camera, a sun and a copy of every mesh, local light, decal and water surface. Nothing is added to the document's world. A scene's own sun lights it.
 /// </summary>
 public sealed class EntityPicture : IDisposable
 {
     static readonly RenderQuality Tier = RenderQuality.Ultra with { TemporalSmoothing = false, MultiSampleCount = 4, LocalShadows = 0, LightShafts = false };
+
+    /// <summary>What a scene may hold beside its meshes. (Particles are a game's to play: the particle mode shows those.)</summary>
+    const FrameExtras Extras = FrameExtras.Decals | FrameExtras.Water;
 
     readonly EcsWorld world = new();
     readonly EditorView view;
@@ -41,6 +46,7 @@ public sealed class EntityPicture : IDisposable
     float shadowReach;
     readonly GraphicsDevice gpu;
     readonly string content;
+    bool looksRead;
     /// <summary>The layer shown over the ground.</summary>
     string layer;
 
@@ -59,6 +65,9 @@ public sealed class EntityPicture : IDisposable
         frame.Library = new MeshLibrary(name => meshes.BatchOf(frame.Meshes, name));
         world.SetService(frame);
         world.SetService(view);
+        frame.LightWorlds.Add(world);
+        // (without the folder: the project's decal looks are read when a document first has a decal)
+        StockFrame.Extend(frame, Extras);
 
         int camera = world.Create();
         world.Add<CameraView>(camera); world.Add<MainCamera>(camera);
@@ -67,7 +76,7 @@ public sealed class EntityPicture : IDisposable
 
         // The stock frame with two changes: the camera is the view's, and the lines that stand among the meshes are drawn
         // into the scene, where its depth is.
-        var asset = StockFrame.Default();
+        var asset = StockFrame.Default(Extras);
         asset[ESystemCategory.LateUpdate][0] = new PipelineEntry { Name = typeof(EditorCameraSystem).FullName };
         asset.Find(ESystemCategory.Draw, "Frame/Scene").Children.Add(new PipelineEntry { Name = typeof(EditorLinesPass).FullName });
         host = new PipelineHost(world, asset);
@@ -157,13 +166,38 @@ public sealed class EntityPicture : IDisposable
         foreach (int id in document.Shown())
         {
             if (its.Sun == 0 && document is SceneDocument && document.World.Have<SunLight>(id)) its.Sun = id;
-            if (!document.World.Have<MeshRef>(id)) continue;
+            bool mesh = document.World.Have<MeshRef>(id);
+            if (!mesh && !document.World.Have<LocalLight>(id) && !document.World.Have<Decal>(id) && !document.World.Have<WaterSurface>(id)) continue;
             if (used == its.Ids.Count) its.Ids.Add(world.Create());
             int copy = its.Ids[used++];
-            world.GetOrAddComponent<MeshRef>(copy) = document.World.Get<MeshRef>(id);
+            Take<MeshRef>(document.World, id, copy);
+            Take<LocalLight>(document.World, id, copy);
+            Take<Decal>(document.World, id, copy);
+            if (!looksRead && document.World.Have<Decal>(id)) ReadLooks();
+            Take<WaterSurface>(document.World, id, copy);
+            Take<WaterLook>(document.World, id, copy);
             world.GetOrAddComponent<WorldTransform>(copy) = document.World.Get<WorldTransform>(id);
         }
         Cut(its.Ids, used);
+    }
+
+    /// <summary>The project's decal looks. Files that do not read leave the scene without decals, and say why.</summary>
+    void ReadLooks()
+    {
+        looksRead = true;
+        try
+        {
+            var library = new DecalLibrary(gpu, Path.Combine(content, "Decals"));
+            frame.Decals.Library.Dispose(); frame.Decals.Dispose();
+            frame.Decals = new DecalRenderer(gpu, library);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException) { Console.Error.WriteLine($"Decals: {e.Message}"); }
+    }
+
+    void Take<T>(EcsWorld from, int id, int copy) where T : struct, IComponent
+    {
+        if (from.Have<T>(id)) world.GetOrAddComponent<T>(copy) = from.Get<T>(id);
+        else if (world.Have<T>(copy)) world.Remove<T>(copy);
     }
 
     /// <summary>The sun of the first document that has one, or the view's own.</summary>

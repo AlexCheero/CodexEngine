@@ -3,6 +3,22 @@ using CodexEngine.Cameras;
 
 namespace CodexEngine.Rendering.Frame;
 
+/// <summary>What <see cref="StockFrame"/> can do beyond its default list. Each is off until asked for.</summary>
+[Flags]
+public enum FrameExtras
+{
+    None = 0,
+    /// <summary><see cref="MotionPass"/>: smoothing over time and motion blur follow what moves on its own.</summary>
+    Motion = 1,
+    /// <summary><see cref="DecalGatherSystem"/> and <see cref="DecalPass"/>: pictures laid on the opaque surfaces.</summary>
+    Decals = 2,
+    /// <summary><see cref="WaterPass"/> and <see cref="UnderwaterPass"/>.</summary>
+    Water = 4,
+    /// <summary><see cref="ParticleStepPass"/> and <see cref="ParticlePass"/>.</summary>
+    Particles = 8,
+    All = Motion | Decals | Water | Particles
+}
+
 /// <summary>
 /// The engine's frame as a list of passes: a pipeline like any other, to take as it is, to change, or to leave for one of
 /// the game's own over the same <see cref="FrameContext"/>.
@@ -13,18 +29,49 @@ public static class StockFrame
     /// The default order: LateUpdate has CameraSystem, MeshGatherSystem and SceneryGatherSystem; Draw has the group "Frame". A frame that moves
     /// things itself lists TransformSystem before them.
     /// </summary>
-    public static PipelineAsset Default()
+    public static PipelineAsset Default() => Default(FrameExtras.None);
+
+    /// <summary>
+    /// The default order with the passes of <paramref name="extras"/> in it, each of which works with a part of the context that
+    /// <see cref="Extend"/> makes. Without extras it is <see cref="Default()"/>, to the pass.
+    /// </summary>
+    public static PipelineAsset Default(FrameExtras extras)
     {
         var asset = new PipelineAsset()
             .Add<CameraSystem>(ESystemCategory.LateUpdate)
             .Add<MeshGatherSystem>(ESystemCategory.LateUpdate)
             .Add<SceneryGatherSystem>(ESystemCategory.LateUpdate);
+        if (Has(FrameExtras.Decals)) asset.Add<DecalGatherSystem>(ESystemCategory.LateUpdate);
         var frame = asset.Group(ESystemCategory.Draw, "Frame");
-        frame.Add<FrameBeginPass>().Add<LightClusterPass>();
+        frame.Add<FrameBeginPass>();
+        if (Has(FrameExtras.Motion)) frame.Add<MotionPass>();
+        if (Has(FrameExtras.Particles)) frame.Add<ParticleStepPass>();
+        frame.Add<LightClusterPass>();
         frame.Group("Shadows").Add<SunShadowPass>().Add<LocalShadowPass>();
-        frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>().Add<TransparentPass>();
+        var scene = frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>();
+        if (Has(FrameExtras.Decals)) scene.Add<DecalPass>();
+        if (Has(FrameExtras.Water)) scene.Add<WaterPass>();
+        scene.Add<TransparentPass>();
+        if (Has(FrameExtras.Particles)) scene.Add<ParticlePass>();
+        if (Has(FrameExtras.Water)) scene.Add<UnderwaterPass>();
         frame.Group("Finish").Add<TemporalResolvePass>().Add<PostPass>();
         return asset;
+        bool Has(FrameExtras one) => (extras & one) != 0;
+    }
+
+    /// <summary>
+    /// Makes the parts of the context the passes of <paramref name="extras"/> draw with; one that is there already is kept. The
+    /// context disposes them.
+    /// </summary>
+    /// <param name="content">The game's content folder: decal looks are read from its Decals folder, effects from its Particles folder.</param>
+    /// <param name="cache">Where compressed colour maps are kept between runs, or null.</param>
+    public static void Extend(FrameContext frame, FrameExtras extras, string content = null, string cache = null)
+    {
+        string Folder(string name) => content == null ? null : Path.Combine(content, name);
+        if ((extras & FrameExtras.Decals) != 0) frame.Decals ??= new DecalRenderer(frame.Gpu, new DecalLibrary(frame.Gpu, Folder("Decals"), cache));
+        if ((extras & FrameExtras.Water) != 0) frame.Water ??= new WaterRenderer(frame.Gpu, frame.Effect("Water"));
+        if ((extras & FrameExtras.Particles) != 0) frame.Particles ??= new ParticleSystem(frame.Gpu, new ParticleLibrary(Folder("Particles")), cache: cache);
+        if ((extras & FrameExtras.Motion) != 0) frame.Motion ??= new ObjectMotion(frame.Gpu);
     }
 
     /// <summary>
