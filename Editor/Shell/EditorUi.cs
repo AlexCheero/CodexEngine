@@ -65,6 +65,8 @@ public sealed partial class EditorUi : IDisposable
     public bool Holding => held != null;
     /// <summary>A text is being typed: the keys are its.</summary>
     public bool Typing => focus != null;
+    /// <summary>Typing goes to this box, as it stood when the frame began.</summary>
+    public bool TypingIn(string id) => focus == id;
     /// <summary>What the control under the mouse wants to say.</summary>
     public string Tip => tip;
     bool Clicked => mouse.LeftButton == ButtonState.Pressed && lastMouse.LeftButton == ButtonState.Released;

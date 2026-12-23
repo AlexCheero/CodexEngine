@@ -98,6 +98,13 @@ public sealed partial class SceneDocument : EntityDocument
         return 0;
     }
 
+    /// <summary>The entity a game knows by its stable id (<see cref="FromScene"/>), or 0 when it is not loaded.</summary>
+    public int FindStable(int stable)
+    {
+        foreach (int id in World.DescendantsOf(Root)) if (source.StableIdOf(id) == stable) return id;
+        return 0;
+    }
+
     static int Compare(string a, string b) => (a != SceneSource.MainFile, a).CompareTo((b != SceneSource.MainFile, b));
 
     /// <summary>The root's children by the file they are in, scene.json's first; its root is not among them.</summary>

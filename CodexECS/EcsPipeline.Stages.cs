@@ -173,7 +173,7 @@ namespace CodexECS
         {
             var world = World;
             var system = registration.System;
-            long started = Profile ? Stopwatch.GetTimestamp() : 0;
+            long bytes = 0, started = Profile ? ProfileBegin(system, out bytes) : 0;
 #if PERFORMANCE_BENCHMARK
             var benchmarkStart = SystemTicked != null ? Stopwatch.GetTimestamp() : 0L;
 #endif
@@ -198,10 +198,7 @@ namespace CodexECS
                     system.Dependency = default;
                 }
                 if (Profile)
-                {
-                    registration.ProfiledTicks += Stopwatch.GetTimestamp() - started;
-                    registration.ProfiledRuns++;
-                }
+                    ProfileEnd(registration, started, bytes);
 #if PERFORMANCE_BENCHMARK
                 SystemTicked?.Invoke(group, system, Stopwatch.GetTimestamp() - benchmarkStart);
 #endif

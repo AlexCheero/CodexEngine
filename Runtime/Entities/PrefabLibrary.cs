@@ -55,6 +55,21 @@ public sealed class PrefabLibrary
 
     public int Spawn(EcsWorld world, string key) => Get(key).Spawn(world);
 
+    /// <summary>Which prefab a spawned entity's <see cref="FromPrefab"/> means, and which entity of it by its path in the file. For tools: it looks through all that are loaded.</summary>
+    public bool TryOrigin(Entity source, out string key, out string path)
+    {
+        key = path = null;
+        if (source.IsNull() || !World.IsEntityValid(source)) return false;
+        foreach (var prefab in loaded.Values)
+        {
+            int at = Array.IndexOf(prefab.Sources, source.GetId());
+            if (at < 0) continue;
+            (key, path) = (prefab.Key, prefab.Paths[at]);
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>A prefab read and its values worked out: all but its entities, which <see cref="Take"/> makes.</summary>
     internal sealed record Reading(string Key, List<PrefabPart> Parts, List<(ComponentType Type, object Value)>[] Values);
 
@@ -204,6 +219,7 @@ public sealed class Prefab
         }
         var kept = new List<Part>();
         var paths = new List<string>();
+        var sources = new List<int>();
         var to = new int[parts.Count];
         for (int i = 0; i < parts.Count; i++)
         {
@@ -213,8 +229,10 @@ public sealed class Prefab
             if (link) values[i].Add((null, new FromPrefab { Source = library.World.GetById(Entities[i]) }));
             kept.Add(Make(values[i], i == 0 ? -1 : to[parts[i].Parent]));
             paths.Add(parts[i].Path);
+            sources.Add(Entities[i]);
         }
         Paths = paths.ToArray();
+        Sources = sources.ToArray();
         spawned = kept.ToArray();
         below = Group(spawned);
         ids = new int[spawned.Length];
@@ -309,6 +327,8 @@ public sealed class Prefab
     /// <summary>The entities the last <see cref="Spawn(EcsWorld)"/> made, the root first, and what each is in the prefab: its path.</summary>
     internal ReadOnlySpan<int> Spawned => ids;
     internal readonly string[] Paths;
+    /// <summary>The same in the library's world.</summary>
+    internal readonly int[] Sources;
 
     /// <summary>How many entities a copy is.</summary>
     public int SpawnCount => spawned.Length;
