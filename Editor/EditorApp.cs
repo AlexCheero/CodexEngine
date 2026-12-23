@@ -8,7 +8,7 @@ using N = System.Numerics;
 namespace CodexEngine.Editor;
 
 public sealed record EditorOptions(int Width, int Height, string Open, string Select, string Capture, bool Pipelines = false, string Pipeline = null, bool Particles = false, string Particle = null,
-    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null);
+    float[] At = null, bool OnCpu = false, bool Scenes = false, string Scene = null, float[] Place = null, string Profile = null);
 
 /// <summary>What the window shows.</summary>
 enum EditorMode { Prefabs, Scenes, Particles, Pipelines }
@@ -112,7 +112,7 @@ public sealed class EditorApp : Game
                     key => open.TryGetValue(key, out var d) && d.Dirty, MakePrefab, options.Scene, options.Select, options.Place);
                 break;
             case EditorMode.Pipelines:
-                pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline, options.Select);
+                pipelines ??= new PipelineView(project, ui, (line, bad) => Say(line, bad), options.Pipeline, options.Select, options.Profile);
                 break;
             case EditorMode.Particles:
                 view.Orthographic = false;

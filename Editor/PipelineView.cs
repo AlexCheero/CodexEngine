@@ -20,6 +20,7 @@ public sealed class PipelineView
     readonly EditorUi ui;
     readonly Action<string, bool> say;
     readonly PipelineCatalog catalog;
+    PipelineProfile profile;
     readonly Dictionary<string, PipelineDocument> open = new(StringComparer.OrdinalIgnoreCase);
 
     PipelineSource source;
@@ -50,10 +51,11 @@ public sealed class PipelineView
 
     public string Title => (source?.Name ?? "no pipeline") + (document?.Dirty == true ? " *" : "");
 
-    public PipelineView(EditorProject project, EditorUi ui, Action<string, bool> say, string first, string select = null)
+    public PipelineView(EditorProject project, EditorUi ui, Action<string, bool> say, string first, string select = null, string times = null)
     {
         this.project = project; this.ui = ui; this.say = say;
         catalog = new PipelineCatalog(project);
+        if (times != null) Try(() => profile = PipelineProfile.Load(times));
         var wanted = first == null ? null : catalog.Sources.Find(s => s.Name.Equals(first, StringComparison.OrdinalIgnoreCase));
         if (first != null && wanted == null) say($"no pipeline {first}", true);
         wanted ??= TakeUpUnsaved() ?? catalog.Sources.FirstOrDefault();
@@ -110,7 +112,7 @@ public sealed class PipelineView
     void LayOut(PipelineAsset asset)
     {
         var was = selected;
-        rows = new PipelineRows(asset, catalog);
+        rows = new PipelineRows(asset, catalog, profile);
         laidOut = document?.Revision ?? 0;
         components.Clear();
         components.AddRange(rows.Systems.Where(r => r.Facts != null).SelectMany(r => r.Facts.Components.Keys).GroupBy(t => t)
@@ -361,7 +363,8 @@ public sealed class PipelineView
         {
             var mine = rows.All.FindAll(r => r.Category == category);
             if (mine.Count == 0 && document == null) continue;
-            bool shows = ui.Section($"{category} ({mine.Count(r => !r.IsGroup)})", EditorUi.Amber, null, document == null ? [] : [('+', $"Adds a system at the end of {category}")], out char sign);
+            var time = rows.Times.TryGetValue(category, out var took) ? $"  {took.Serial:0} us in order, {took.Least:0} us at best" : "";
+            bool shows = ui.Section($"{category} ({mine.Count(r => !r.IsGroup)}){time}", EditorUi.Amber, null, document == null ? [] : [('+', $"Adds a system at the end of {category}")], out char sign);
             if (dragging && ui.OnRow) { end = category; ui.MarkRow(0); }
             if (sign == '+') { document.Select(null); selected = null; offer = Offer.System; offerTo = category; }
             if (!shows) continue;
@@ -370,6 +373,8 @@ public sealed class PipelineView
                 var row = mine[i];
                 if (narrowed && !Shown(row)) continue;
                 bool isOpen = row.IsGroup && (narrowed || IsOpen(row));
+                // (over a folded group stands what it begins with)
+                if (rows.Staged.Contains(category) && !isOpen && (row.IsGroup ? rows.Below(row).FirstOrDefault() : row)?.Sync is { } why) ui.Label($"---- sync point, {why}", Faint);
                 if (Line(row, isOpen)) Press(row, ctrl, shift);
                 if (dragging && ui.OnRow && !row.Included)
                 {
@@ -398,7 +403,7 @@ public sealed class PipelineView
         Color? bar = row.Bar > 0 ? BatchInks[row.Bar % 2] : null;
         var help = problems.Count > 0 ? (problems.Find(p => p.Error) is { Text: not null } error ? error : problems[0]).Text : row.IsGroup ? row.Path : row.Entry.Name;
         if (!row.IsGroup)
-            return ui.Entry($"{new string(' ', row.Depth * 2)}{row.Place,4}  {row.Name}", IsSelected(row), ink, use != 0 ? Words(use) : Kind(row), use != 0 ? EditorUi.Amber : EditorUi.Dim, bar, help);
+            return ui.Entry($"{new string(' ', row.Depth * 2)}{row.Place,4}  {row.Name}", IsSelected(row), ink, use != 0 ? Words(use) : KindAndTime(row), use != 0 || row.Critical ? EditorUi.Amber : EditorUi.Dim, bar, help);
         var (press, toggle) = ui.Branch(row.Name, row.Depth, true, isOpen, IsSelected(row), ink, false, Kind(row), EditorUi.Dim, bar, help);
         if (toggle && !toggled.Remove(FoldKey(row))) toggled.Add(FoldKey(row));
         return press;
@@ -424,6 +429,8 @@ public sealed class PipelineView
         pressed = null; dragging = pressedOfMany = false;
     }
 
+    static string KindAndTime(PipelineRow row) => row.Took is { } took ? $"{Kind(row)}  {took.Took:0.0} us{(row.Critical ? ", critical" : "")}" : Kind(row);
+
     static string Kind(PipelineRow row)
     {
         var words = new List<string>();
@@ -434,10 +441,13 @@ public sealed class PipelineView
         }
         if (!row.Entry.Active) words.Add("off");
         if (row.Entry.NonPausable) words.Add("ticks paused");
+        if (row.Entry.Sequential) words.Add("sequential");
         if (row.IsGroup) return string.Join(", ", words);
         if (row.Facts == null) words.Add("not found");
-        else if (row.Batch > 0) words.Add($"batch, group {row.Batch}");
-        else if (row.Facts.Declares) words.Add("jobs");
+        else words.Add(row.Facts.Kind switch
+        {
+            SystemKind.Batch => $"batch, group {row.Batch}", SystemKind.DetachedBatch => $"detached, group {row.Batch}", SystemKind.Job => "job", SystemKind.InTurn => "in turn", _ => "exclusive",
+        });
         return string.Join(", ", words);
     }
 
@@ -474,12 +484,12 @@ public sealed class PipelineView
         OfferHead("ADD A SYSTEM");
         var there = rows.Systems.Where(r => r.Category == offerTo).Select(r => r.Entry.Name).ToHashSet(StringComparer.Ordinal);
         var wanted = offerSearch.Trim();
-        var found = SystemCatalog.Types.Where(t => !there.Contains(t.Key) && t.Key.Contains(wanted, StringComparison.OrdinalIgnoreCase)).OrderBy(t => t.Value.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var found = SystemCatalog.Types.Where(t => (!there.Contains(t.Key) || t.Value == typeof(SyncPointSystem)) && t.Key.Contains(wanted, StringComparison.OrdinalIgnoreCase)).OrderBy(t => t.Value.Name, StringComparer.OrdinalIgnoreCase).ToList();
         string chosen = null;
         void List(string title, List<KeyValuePair<string, Type>> types)
         {
             if (types.Count == 0 || !ui.Section($"{title} ({types.Count})")) return;
-            foreach (var (full, type) in types) if (ui.Entry(type.Name, false, EditorUi.Ink, typeof(EcsBatchSystem).IsAssignableFrom(type) ? "batch" : "", help: full)) chosen = full;
+            foreach (var (full, type) in types) if (ui.Entry(type.Name, false, EditorUi.Ink, typeof(EcsBatchSystem).IsAssignableFrom(type) ? "batch" : typeof(EcsJobSystem).IsAssignableFrom(type) ? "job" : "", help: full)) chosen = full;
         }
         List($"SAID TO BE FOR {offerTo}", found.FindAll(t => (SystemCatalog.CategoriesOf(t.Value) & offerTo) != 0));
         List("OTHERS", found.FindAll(t => (SystemCatalog.CategoriesOf(t.Value) & offerTo) == 0));
@@ -529,14 +539,25 @@ public sealed class PipelineView
             && ui.Section("ORDER", row.Wrong ? EditorUi.Red : row.Problems.Count > 0 ? EditorUi.Amber : null, "What it states in its constructor (Order()), against the order here")) go = Order(row, facts);
         if (ui.Section("HOW IT RUNS"))
         {
-            ui.Paragraph(!facts.Batch
+            ui.Paragraph(facts.Job ? "A job system: its tick is one job on whichever thread is free, after the systems before it that it conflicts with."
+                : facts.Detached ? "A detached batch system: its group runs as jobs after the systems before it that it conflicts with, and the pipeline goes on meanwhile. What it records is applied at the next sync point."
+                : !facts.Batch
                 ? facts.Declares ? "It declares what it reads and writes: jobs on other components keep running beside it, and it may leave its own running."
                     : "It declares nothing: every job is finished and every command buffer played back before it ticks."
                 : row.BatchSize > 1 ? $"A batch system in parallel group {row.Batch}, with {row.BatchSize - 1} more: a thread takes a batch of entities through all of them in order."
                 : "A batch system, alone in its group: its entities are worked through on several threads.");
+            if (row.Sync != null) ui.Paragraph($"There is a sync point before it: {row.Sync}.");
+            if (row.Took is { } took) ui.Paragraph($"It took {took.Took:0.0} us a tick in {took.Runs} runs{(took.Sync > 0 ? $", and the sync point before it {took.Sync:0.0} us" : "")}.{(row.Critical ? " It is on the critical path: the category cannot be faster than the systems on it." : "")}");
             int gates = facts.Filters.Count(f => f.Gates != false);
             bool sure = facts.Filters.TrueForAll(f => f.Gates != null);
             ui.Paragraph(!sure ? "What gates it is settled when it is made: see its filters." : gates == 0 ? "No filter found that gates it: it ticks every time." : gates == 1 ? "It ticks when its gating filter has an entity." : $"It ticks when any of its {gates} gating filters has an entity.");
+        }
+        if (rows.Staged.Contains(row.Category))
+        {
+            if (row.WaitsFor.Count > 0 && ui.Section($"WAITS FOR ({row.WaitsFor.Count})", help: "The systems of its stage that finish first, and what causes it"))
+                foreach (var (other, causes) in row.WaitsFor) if (ui.Entry($"{other.Place,4}  {other.Name}", false, EditorUi.Ink, causes, help: $"{other.Name}: {causes}. Click to go to it")) go = other;
+            if (row.RunsBeside.Count > 0 && ui.Section($"RUNS BESIDE ({row.RunsBeside.Count})", help: "The systems of its stage that it can overlap with"))
+                foreach (var other in row.RunsBeside) if (ui.Entry($"{other.Place,4}  {other.Name}", false, EditorUi.Ink, Kind(other), help: other.Entry.Name)) go = other;
         }
         if (row.BatchSize > 1 && ui.Section($"ITS PARALLEL GROUP ({row.BatchSize})"))
             foreach (var other in rows.Systems)
@@ -562,6 +583,7 @@ public sealed class PipelineView
         ui.Columns(2);
         if (ui.Toggle("active", row.Entry.Active, row.IsGroup ? "Off: nothing in it ticks until it is switched on" : "Off: it does not tick until it is switched on")) Do(() => document.SetActive(!row.Entry.Active));
         if (ui.Toggle("ticks paused", row.Entry.NonPausable, "It keeps ticking while the pipeline is paused" + (row.IsGroup ? ", with all in it" : ""))) Do(() => document.SetNonPausable(!row.Entry.NonPausable));
+        if (row.IsGroup && ui.Toggle("sequential", row.Entry.Sequential, "Its detached and job systems run on the calling thread at their turn")) Do(() => document.SetSequential(!row.Entry.Sequential));
     }
 
     /// <summary>With nothing selected: everything that is wrong.</summary>
