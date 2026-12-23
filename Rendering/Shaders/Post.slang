@@ -8,6 +8,7 @@
 //! sampler LuminanceTexture filter=Point address=Clamp
 //! sampler ExposureTexture filter=Point address=Clamp
 //! sampler ObjectIds filter=Point address=Clamp
+//! sampler FlareTexture filter=LinearMipPoint address=Clamp
 // Camera post-processing: bloom, chromatic aberration, vignette, HDR colour grading and tonemapping.
 // The scene texture holds sRGB-encoded HDR radiance; passes decode it and the final pass re-encodes.
 #include "Lighting.inc.slang"
@@ -51,6 +52,8 @@ float OutsideScale;
 #define ExposureSampler ExposureTexture
 [[vk::binding(24, 0)]] Sampler2D ObjectIds;   // the moving object each pixel shows (ObjectMotion), 0 for none
 #include "ObjectMotion.inc.slang"
+[[vk::binding(25, 0)]] Sampler2D FlareTexture;
+float4 FlareParams;                        // strength (0: none), the exposed radiance below which nothing flares, ghosts' spacing, halo's radius
 float4x4 Reproject;                        // (ndc·depth, depth, 1) of this frame to the last frame's clip space
 float4 MotionParams;                       // shutter share of the frame, longest streak (share of the height), width/height
 float4 FocusParams;                        // near blur whole up to x and gone at y, far blur from z and whole at w
@@ -239,6 +242,19 @@ static const float3x3 LinToLMS = {3.90405e-1,5.49941e-1,8.92632e-3, 7.08416e-2,9
 static const float3x3 LMSToLin = {2.85847e+0,-1.62879e+0,-2.48910e-2, -2.10182e-1,1.15820e+0,3.24281e-4, -4.18120e-2,-1.18169e-1,1.06867e+0};
 float3 ToLogC(float3 x) { return x>.011361 ? .244161*log10(5.555556*x+.047996)+.386036 : 5.301883*x+.092819; }
 float3 FromLogC(float3 x) { return x>5.301883*.011361+.092819 ? (pow(10,(x-.386036)/.244161)-.047996)/5.555556 : (x-.092819)/5.301883; }
+// AgX (Troy Sobotka's; Benjamin Wrensch's fit of its curve): colours are mixed a little before the curve, so bright ones pale
+// toward white instead of clipping to a pure red, green or blue. The curve is flatter than ACES's, so a little contrast and
+// saturation are put back after it.
+float3 AgX(float3 x) {
+    x = float3(dot(x,float3(.842479,.0784336,.0792237)),dot(x,float3(.0423282,.8784686,.0791661)),dot(x,float3(.0423757,.0784336,.8791430)));
+    x = saturate((log2(max(x,1e-10))+12.47393)/16.5);
+    float3 x2 = x*x, x4 = x2*x2;
+    x = 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+.4298*x2+.1191*x-.00232;
+    x = pow(max(x,0),1.4);
+    float l = Luma(x); x = l+1.4*(x-l);
+    x = float3(dot(x,float3(1.1968790,-.0980209,-.0990297)),dot(x,float3(-.0528969,1.1519031,-.0989612)),dot(x,float3(-.0529716,-.0980435,1.1510737)));
+    return pow(saturate(x),2.2);
+}
 float3 NeutralCurve(float3 x) { return (x*(.2*x+.24*.29)+.272*.02)/(x*(.2*x+.29)+.272*.3)-.02/.3; }
 float3 Neutral(float3 x) { float white = 1/NeutralCurve(5.3).x; return NeutralCurve(x*white)*white; }
 // Narkowicz fit of the ACES reference rendering transform.
@@ -255,7 +271,33 @@ float3 GradeColor(float3 c) {
     c = max(sign(c)*pow(abs(c),GradeGamma),0);
     l = Luma(c); c = l+GradeParams.z*(c-l);
     c = max(c,0);
-    return GradeParams.w==1 ? Neutral(c) : GradeParams.w==2 ? Aces(c) : saturate(c);
+    return GradeParams.w==3 ? AgX(c) : GradeParams.w==1 ? Neutral(c) : GradeParams.w==2 ? Aces(c) : saturate(c);
+}
+// Lens flares: what is very bright on screen, seen again on the other side of its middle as a row of faint ghosts, and spread
+// into a ring. Source is a small level of the bloom. The threshold is held against the exposed picture, so a lamp at night counts.
+float3 Glare(float2 uv) {
+    float2 off = abs(uv-.5)*2;
+    float3 c = Fetch(Source,uv);
+    float exposure = GradeParams.x*exp2(tex2Dlod(ExposureSampler,float4(.5,.5,0,0)).r*ExposureOn);
+    float bright = max(c.r,max(c.g,c.b))*exposure;
+    // (held to a few times the threshold: a flash would fill the lens)
+    return c*(saturate((bright-FlareParams.y)/max(bright,1e-4))*min(1,FlareParams.y*6/max(bright,1e-4))*saturate(3-3*max(off.x,off.y)));
+}
+float4 FlareGhosts(ScreenVertex v): SV_Target0 {
+    float2 from = 1-v.UV, stride = (.5-from)*FlareParams.z;
+    static const float3 Tint[4] = {{1,.72,.45},{.5,.85,1},{.75,.55,1},{.5,1,.7}};
+    float3 sum = 0;
+    [unroll] for (int i=0; i<4; i++) {
+        float2 at = from+stride*(i*1.35+.35*(i&1)), split = stride*.05;
+        // (each colour bent a little differently)
+        sum += float3(Glare(at-split).r,Glare(at).g,Glare(at+split).b)*Tint[i]*(1-i*.18);
+    }
+    float aspect = SourceSize.z/SourceSize.w;
+    float2 out = (v.UV-.5)*float2(aspect,1);
+    float r = length(out);
+    float2 ring = v.UV-out/max(r,1e-4)*FlareParams.w/float2(aspect,1);
+    sum += float3(Glare(ring*.992+.004).r,Glare(ring).g,Glare(ring*1.008-.004).b)*.35;
+    return float4(sum,1);
 }
 // Interleaved gradient noise: even across a neighbourhood, so it reads as grain rather than a pattern.
 float Noise(float2 pixel) { return frac(52.9829189*frac(dot(pixel,float2(.06711056,.00583715)))); }
@@ -270,6 +312,7 @@ float4 Uber(ScreenVertex v): SV_Target0 {
     } else c = lit;
     c += (BloomComposite.w>0?Bicubic(GlowSampler,uv,LowSize):Fetch(GlowSampler,uv))*BloomComposite.rgb;
     [branch] if (PER_PIXEL(ShaftLight.w>0,uv.x)) c += Fetch(ShaftSampler,uv)*ShaftLight.rgb;
+    [branch] if (PER_PIXEL(FlareParams.x>0,uv.x)) c += Fetch(FlareTexture,uv)*FlareParams.x;
     float2 d = abs(uv-VignetteParams.xy)*VignetteParams.z; d.x *= VignetteColor.w;
     c *= lerp(VignetteColor.rgb,1,pow(saturate(1-dot(d,d)),VignetteParams.w));
     float exposure = GradeParams.x*exp2(tex2Dlod(ExposureSampler,float4(.5,.5,0,0)).r*ExposureOn);
@@ -343,6 +386,9 @@ float4 SmoothEdges(ScreenVertex v): SV_Target0 {
 //! technique Smooth
 //!   pass P0 vertex=Project fragment=SmoothEdges
  
+//! technique Flare
+//!   pass P0 vertex=Project fragment=FlareGhosts
+
 //! technique ShaftMask
 //!   pass P0 vertex=Project fragment=ShaftSky
  

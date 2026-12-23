@@ -10,7 +10,7 @@ namespace CodexEngine.Rendering;
 /// </summary>
 public sealed class PostStack
 {
-    public int Tonemap { get; set; }                 // 0 none, 1 neutral, 2 ACES
+    public int Tonemap { get; set; }                 // 0 none, 1 neutral, 2 ACES, 3 AgX
     public float PostExposure { get; set; }
     public float Contrast { get; set; }
     public float Saturation { get; set; }
@@ -52,6 +52,11 @@ public sealed class PostStack
     /// longest streak, as a share of the frame's height. What moves on its own is not blurred.
     /// </summary>
     public float[] MotionBlur { get; set; } = [0, .04f];
+    /// <summary>
+    /// Lens flares: strength (0 for none), how bright a thing must be in the exposed picture to flare, the spacing of its ghosts
+    /// (as a share of the way to the picture's middle) and the ring's radius (as a share of the height). One small pass.
+    /// </summary>
+    public float[] Flare { get; set; } = [0, 1.2f, .55f, .42f];
 
     /// <summary>A stack that leaves the scene unchanged apart from sRGB clamping.</summary>
     public static PostStack Identity => new() { Bloom = [0, 1, .5f, 65472], Vignette = [0, 0, 0, .5f, .5f] };
@@ -76,7 +81,7 @@ public sealed class PostProcessing : IDisposable
     readonly VertexPositionTexture[] triangle =
         [new(new(-1, 1, 0), new(0, 0)), new(new(3, 1, 0), new(2, 0)), new(new(-1, -3, 0), new(0, 2))];
     RenderTarget2D[] down = [], up = [];
-    RenderTarget2D encoded, shaftA, shaftB;
+    RenderTarget2D encoded, shaftA, shaftB, flare;
     RenderTarget2D moved, focusA, focusB, focused, exposureA, exposureB;
     RenderTarget2D[] averages = [];
     Matrix lastViewProjection, reproject;
@@ -273,8 +278,18 @@ public sealed class PostProcessing : IDisposable
         p["ChromaAmount"].SetValue(s.Chromatic * .05f);
         p["SceneIsLinear"].SetValue(LinearScene ? 1f : 0f);
         p["Output"].SetValue(new Vector2(Dither ? 1f / 255 : 0, EdgeSmoothing ? 1 : 0));
-        // The composite declares the exposure's sampler whether or not it is read.
+        // The composite declares the exposure's and the flares' samplers whether or not they are read.
         p["ExposureTexture"].SetValue(exposed ? exposureA : down[0]);
+        bool flares = s.Flare[0] > 0;
+        p["FlareParams"].SetValue(flares ? new Vector4(s.Flare[0], s.Flare[1], s.Flare[2], s.Flare[3]) : Vector4.Zero);
+        p["FlareTexture"].SetValue(down[0]);
+        if (flares)
+        {
+            var small = down[Math.Min(2, mips - 1)];
+            Fit(ref flare, small.Width, small.Height);
+            Pass(small, flare, "Flare");
+            p["FlareTexture"].SetValue(flare);
+        }
         if (!EdgeSmoothing) { Pass(source, destination, "Composite"); return; }
         if (encoded == null || encoded.Width != source.Width || encoded.Height != source.Height)
         {
@@ -369,7 +384,7 @@ public sealed class PostProcessing : IDisposable
     }
     public void Dispose()
     {
-        ReleaseChain(); encoded?.Dispose(); shaftA?.Dispose(); shaftB?.Dispose();
+        ReleaseChain(); encoded?.Dispose(); shaftA?.Dispose(); shaftB?.Dispose(); flare?.Dispose();
         moved?.Dispose(); focusA?.Dispose(); focusB?.Dispose(); focused?.Dispose(); exposureA?.Dispose(); exposureB?.Dispose();
         foreach (var t in averages) t.Dispose();
         effect.Dispose();
