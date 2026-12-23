@@ -72,7 +72,10 @@ public static class SkinnedModelFile
     /// Reads a file's parts, on any thread; <see cref="SkinnedMeshRenderer.UploadParts"/> puts them on the GPU. <paramref name="bones"/>
     /// are the names they were made for: the skeleton that moves them must have the same in the same order.
     /// </summary>
-    public static SkinnedMeshRenderer.PartData[] Read(string path, StaticMeshRenderer surfaces, out string[] bones)
+    public static SkinnedMeshRenderer.PartData[] Read(string path, StaticMeshRenderer surfaces, out string[] bones) => Read(path, surfaces, surfaces.ReadShared, out bones);
+
+    /// <summary>The same with base textures the caller finds.</summary>
+    public static SkinnedMeshRenderer.PartData[] Read(string path, StaticMeshRenderer surfaces, Func<string, StaticMeshRenderer.TextureData> texture, out string[] bones)
     {
         using var r = new BinaryReader(new BufferedStream(File.OpenRead(path), 65536));
         try
@@ -84,7 +87,7 @@ public static class SkinnedModelFile
             if (count is < 0 or > 65535) throw new InvalidDataException($"{count} bones");
             bones = new string[count];
             for (int i = 0; i < count; i++) bones[i] = r.ReadString();
-            return SkinnedMeshRenderer.ReadParts(r, (name, _) => surfaces.ReadShared(name), surfaces, Path.GetFileNameWithoutExtension(path));
+            return SkinnedMeshRenderer.ReadParts(r, (name, _) => texture(name), surfaces, Path.GetFileNameWithoutExtension(path));
         }
         catch (Exception e) when (e is InvalidDataException or EndOfStreamException) { throw new InvalidDataException($"{path}: {e.Message}", e); }
     }

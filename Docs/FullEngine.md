@@ -13,7 +13,7 @@ are named), *left out* (with the reason).
 | # | Package | State | How to use it |
 | --- | --- | --- | --- |
 | 1 | General code moved out of the games | built | `Docs/GamesToEngine.md`, `Docs/Saves.md`, `Docs/DeveloperTools.md` |
-| 2 | Animation | in work | `Docs/Animation.md` |
+| 2 | Animation | built | `Docs/Animation.md` |
 | 3 | Asset import | built | `Docs/AssetImport.md` |
 | 4 | Materials | in work | `Docs/Materials.md` |
 | 5 | Input, physics, audio | built | `Docs/InputPhysicsAudio.md` |

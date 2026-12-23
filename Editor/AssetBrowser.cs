@@ -31,7 +31,7 @@ public sealed class AssetBrowser : IDisposable
     readonly EditorProject project;
     readonly EditorUi ui;
     readonly Action<string, bool> say;
-    readonly Action<string> openPrefab, openParticles;
+    readonly Action<string> openPrefab, openParticles, openAnimation;
     readonly Action<string, string> place;
     readonly AssetPictures pictures;
     readonly ImportProject imports;
@@ -72,9 +72,9 @@ public sealed class AssetBrowser : IDisposable
 
     /// <param name="importing">False: nothing is imported (a picture is being taken).</param>
     /// <param name="place">Puts a prefab (the first) or a mesh (the second) into what is being edited.</param>
-    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string, string> place)
+    public AssetBrowser(EditorProject project, EditorUi ui, AssetPictures pictures, bool importing, Action<string, bool> say, Action<string> openPrefab, Action<string> openParticles, Action<string> openAnimation, Action<string, string> place)
     {
-        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.place = place;
+        this.project = project; this.ui = ui; this.pictures = pictures; this.say = say; this.openPrefab = openPrefab; this.openParticles = openParticles; this.openAnimation = openAnimation; this.place = place;
         try
         {
             imports = ImportProject.Load(project.Root);
@@ -165,6 +165,7 @@ public sealed class AssetBrowser : IDisposable
         if (path.EndsWith(PrefabFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Prefab;
         if (path.EndsWith(ParticleJson.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Particles;
         if (path.EndsWith(MaterialFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Material;
+        if (path.EndsWith(Runtime.Animation.AnimatorFile.Extension, StringComparison.OrdinalIgnoreCase)) return AssetKind.Motion;
         return Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".brm" or SkinnedModelFile.Extension => AssetKind.Mesh, ".btex" or ".png" or ".jpg" or ".tga" => AssetKind.Texture, ".wav" or ".ogg" => AssetKind.Sound,
@@ -314,7 +315,7 @@ public sealed class AssetBrowser : IDisposable
         }
 
         ui.BeginPanel("asset", right);
-        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab or an effect, puts a mesh into the open prefab or scene.");
+        if (chosen == null) ui.Paragraph("Click a file. Twice: opens a prefab, an effect or an animation, puts a mesh into the open prefab or scene.");
         else Details();
         ui.EndPanel();
 
@@ -344,6 +345,7 @@ public sealed class AssetBrowser : IDisposable
     {
         if (asset.Kind == AssetKind.Prefab && PrefabKey(asset) is { } prefab) openPrefab(prefab);
         else if (asset.Kind == AssetKind.Particles && ParticleKey(asset) is { } effect) openParticles(effect);
+        else if (asset.Kind == AssetKind.Motion) openAnimation(asset.Path);
         else if (asset.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase)) place(null, asset.Path);
     }
 
@@ -354,7 +356,7 @@ public sealed class AssetBrowser : IDisposable
         foreach (string line in facts) ui.Label(line);
         bool prefab = chosen.Kind == AssetKind.Prefab && PrefabKey(chosen) != null, mesh = chosen.Path.EndsWith(".brm", StringComparison.OrdinalIgnoreCase) && chosen.Kind == AssetKind.Mesh;
         ui.Columns(2);
-        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
+        if (ui.Button("OPEN", help: "In its own editor", enabled: prefab || chosen.Kind == AssetKind.Motion || chosen.Kind == AssetKind.Particles && ParticleKey(chosen) != null)) Open(chosen);
         if (ui.Button("PLACE", help: "Puts it into the prefab or scene edited last", enabled: prefab || mesh)) place(prefab ? PrefabKey(chosen) : null, prefab ? null : chosen.Path);
 
         if (source == null) { if (service != null && chosen.Kind != AssetKind.Source) ui.Label("no import made it"); return; }

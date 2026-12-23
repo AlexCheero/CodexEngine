@@ -228,6 +228,30 @@ starts there. `Docs/Particles.md` has the rest: the files, the fields, checking 
 - `IMPORTED FROM` has the settings of the file's source, those its own file sets in amber. Change them and `APPLY`: it writes `<source>.import.json` and imports again. A right click on one takes it out of the file, so that the folder's holds. `IMPORT ANEW` does it without a change.
 - Where the project names `Sources`, the editor imports what is out of date when it starts and then each source that changes, whichever view is shown. Meshes and textures it shows are renewed; an open prefab the import wrote is read again unless it has unsaved changes. The terrain's textures stay until the editor is opened again.
 
+### The animation
+
+`ANIMATION` (M) shows the game's sets of clips (`*.cxanim`) and state machines (`*.animator.json`) in place of the prefabs; M again goes back. `--animation [Folder/file]` starts there, `--capture f.png` takes a picture, and `ASSETS` opens either with a double click. `Docs/Animation.md` has the files and how a game plays them.
+
+The body moves in the middle. `MOVE` lets it go where its root motion takes it, `BONES`, `NAMES` and `MESH` say what is drawn. The mesh is the `.skin` beside the set by the same name, or the one chosen under `MESH TO SHOW IT ON` (kept in `.codex/view`); its bones must be in the skeleton by name. Without one the skeleton is drawn.
+
+A set of clips:
+
+1. Choose the clip in the list at the left (up, down). Space plays and holds it; drag in the timeline or press left and right for a frame.
+2. `ADD EVENT` (E) puts an event at the moment shown. Drag it along the timeline; its name, time, value and text are at the right. Del takes it out.
+3. At the right are the clip's loop flag and whether its root motion is used. `AS ITS FILE HAS IT` forgets what was said about the clip.
+4. SAVE writes `<name>.clips.json` beside the set, with what differs from the set's own file and nothing else. An import may write the set anew: the notes stay.
+
+A state machine:
+
+1. `NEW MACHINE` makes one by the name in the box, over the set shown.
+2. The states are under the picture: `ADD STATE`; drag a state to move it, drag the ground to slide all. The amber frame is where the layer starts, the green bar how far the state is that is playing.
+3. A transition: right click a state (or `ANY STATE`), then click the one it goes to. It starts with an exit time of 1; click the head at the line's middle for its conditions, blend time and what may cut it short.
+4. A state's `WHAT IT PLAYS`: a clip, or a blend of children by one parameter, by two, or each by its own. Drag in a blend's picture to set its parameters, drag a child's dot to move it.
+5. Left: the parameters with the values the preview has now, layers, masks, limbs and the bones that look. `+` adds one, a click shows it at the right. A name is given with Enter, and what names the thing follows.
+6. What keeps the machine from running is said in red at the right; until it is put right nothing plays.
+
+Limb goals and looking are the game's to give, so the preview does not show them. Changes not saved when the window closes are taken up at the next start (`.codex/unsaved-animations`).
+
 ### The pipelines
 
 `PIPELINES` (P) shows the game's pipelines in place of the prefabs; P again goes back. `--pipeline [name]` starts there, `--select` then names a system or a group's path (`Frame/Shadows`), and `--capture f.png` takes a picture. Those kept in a `*.pipeline.json` are edited here; one built in code is read-only, and the line over its systems says so (`built in code: Pipeline.Build`).
