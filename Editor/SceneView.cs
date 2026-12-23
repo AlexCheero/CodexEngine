@@ -72,6 +72,7 @@ public sealed class SceneView
         baking = new BakePanel(project, ui, say);
         entities.Layer = () => panels.Target;
         entities.Together = shown;
+        entities.Extensions = inspector.Extensions;
         entities.Enter = Work;
         keys = SceneSource.Keys(project.Scenes);
         (view.Target, view.Yaw, view.Pitch, view.Distance, view.Orthographic) = (default, .6f, .5f, 20, false);
@@ -463,6 +464,7 @@ public sealed class SceneView
         entities.Palette = (placing.Open, placing.Switch);
         entities.TreeHead(new Rectangle(left.X, at, left.Width, head), document == null ? "ENTITIES" : $"ENTITIES OF {document.Key}", false, () => makePrefab(document, ref freshKey));
         entities.Tree(new Rectangle(left.X, at + head, left.Width, left.Bottom - at - head));
+        if (!ground.On && inspector.Extensions != null) right = inspector.Extensions.Beside(right);
         ui.BeginPanel("inspector", right);
         if (ground.On) ground.Panel();
         else if (document != null)

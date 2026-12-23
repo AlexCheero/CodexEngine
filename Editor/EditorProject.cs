@@ -22,6 +22,7 @@ public sealed class EditorProject
         public string[] EditorAssemblies { get; set; } = [];
         /// <summary>The project Tools/EditProject.ps1 builds first, so those assemblies are there and current.</summary>
         public string Build { get; set; }
+        // (BuildEditor, the project of the EditorAssemblies, is only for that script; Export is read by CodexEngine.Export.ExportSettings)
         public string Prefabs { get; set; } = "Content/Prefabs";
         public string Content { get; set; } = "Content";
         /// <summary>The folder of its scenes, each a folder in it.</summary>

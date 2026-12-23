@@ -26,6 +26,8 @@ public static class Program
                         written under Baked/Scenes in the content folder; the cells are the scene's own unless --cell says;
                         --far 8,30 adds two levels of coarser cells with what is at least 8 and 30 m in radius
                         how large (0: one); 1 when something is wrong with a scene (no window)
+                        [--tools] exporting and what extensions bring, in place of the prefabs
+        CodexEditor.exe --export [--project ...] [--out folder] [--version x.y.z] [--zip] ...  packs the game for players, as codex-export does (Docs/Export.md; no window)
         Without --project: the first codex.project.json in the current folder or above it, then in the editor's own or above that.
         """;
 
@@ -37,6 +39,8 @@ public static class Program
         string Arg(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (args.Contains("--help")) { Console.WriteLine(Usage); return 0; }
         if (args.Contains("--particle-fields")) return ParticleTools.Fields();
+        // (before the project is opened: its assemblies need not be built for it)
+        if (args.Contains("--export")) return CodexEngine.Export.ExportCommand.Run(Arg("--project") != null || Above(Directory.GetCurrentDirectory()) != null || Above(AppContext.BaseDirectory) is not { } own ? args : [.. args, "--project", own]);
         EditorProject project;
         try { project = new EditorProject(Arg("--project") ?? Above(Directory.GetCurrentDirectory()) ?? Above(AppContext.BaseDirectory) ?? Directory.GetCurrentDirectory()); }
         catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
@@ -54,7 +58,7 @@ public static class Program
         float[] place = scenes ? Arg("--at")?.Split(',').Select(float.Parse).ToArray() : null;
         float[] moments = scenes ? null : Value("--at")?.Split(',').Select(float.Parse).Order().ToArray();
         if (args.Contains("--particles") && Arg("--capture") != null) moments ??= [.5f];
-        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, Assets: args.Contains("--assets"), Profile: Value("--profile"), Animations: args.Contains("--animation"), Animation: Value("--animation")));
+        using var app = new EditorApp(project, new EditorOptions(size[0], size[1], Arg("--open"), Arg("--select"), Arg("--capture"), args.Contains("--pipeline"), pipeline, args.Contains("--particles"), Value("--particles"), moments, args.Contains("--particles-on-cpu"), scenes, Value("--scene"), place, Assets: args.Contains("--assets"), Profile: Value("--profile"), Animations: args.Contains("--animation"), Animation: Value("--animation"), Tools: args.Contains("--tools")));
         app.Run();
         return 0;
     }

@@ -16,6 +16,8 @@
     <ProjectReference Include="../Framework/CodexEngine.Framework.csproj" />
     <ProjectReference Include="../Rendering/CodexEngine.Rendering.csproj" />
     <ProjectReference Include="../Import/CodexEngine.Import.csproj" />
+    <ProjectReference Include="../Export/CodexEngine.Export.csproj" />
+    <ProjectReference Include="../EditorApi/CodexEngine.EditorApi.csproj" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -23,6 +23,9 @@ public sealed class Inspector
     /// <summary>The component copied last and its values, for any entity of any open prefab.</summary>
     (ComponentType Type, JsonNode Value) copied;
 
+    /// <summary>The controls that extensions bring, or null.</summary>
+    public ExtensionHost Extensions;
+
     public Inspector(EditorProject project, EditorUi ui) { this.project = project; this.ui = ui; }
 
     static int Order(string name) => name switch { nameof(Name) => 0, nameof(LocalTransform) => 1, nameof(MeshRef) => 2, _ => 3 };
@@ -48,8 +51,14 @@ public sealed class Inspector
             if (sign == 'v') { Paste(document); return; }
             if (!open) continue;
             var value = type.Get(document.World, id);
+            string its = document.Key + "#" + node.Path + "." + type.Name;
+            bool fields = true;
+            if (Extensions?.Inspect(its, id, type.Type, ref value, out fields) == true) { document.Set(id, type, value); return; }
+            // (its own controls may have taken it away)
+            if (!type.Have(document.World, id)) return;
+            if (!fields) continue;
             if (type.IsTag) { ui.Label("a tag: no fields"); continue; }
-            if (Fields(document.Key + "#" + node.Path + "." + type.Name, "", ref value)) document.Set(id, type, value);
+            if (Fields(its, "", ref value)) document.Set(id, type, value);
         }
         foreach (var name in node.Unknown.Keys) { ui.Space(4); ui.Label(name + ": no such component (kept as it is)", EditorUi.Red); }
         foreach (var name in changed.Where(c => node.Base.ContainsKey(c)))
@@ -103,6 +112,7 @@ public sealed class Inspector
         var help = info?.GetCustomAttribute<TooltipAttribute>()?.Text;
         if (type == typeof(Entity)) { ui.Label(label + ": a link made at run time"); return false; }
         if (!ComponentJson.Kept(type)) { ui.Label($"{label}: {type.Name}, not shown"); return false; }
+        if (Extensions?.Field(id, label, info, ref value, out bool drawn) == true) return drawn;
         switch (value)
         {
             case bool b:

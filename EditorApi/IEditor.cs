@@ -39,10 +39,10 @@ public interface IEditorDocument
     IEnumerable<int> All();
     string TitleOf(int entity);
     void Select(int entity);
-    /// <summary>Adds the component or writes over it.</summary>
+    /// <summary>Adds the component or writes over it. Where the entity lies on a locked layer nothing is done, and the editor says so.</summary>
     void Set<T>(int entity, in T value) where T : struct, IComponent;
     void Remove<T>(int entity) where T : struct, IComponent;
-    /// <summary>Makes an entity under another, empty or a prefab, and returns it. It is then the selected one.</summary>
+    /// <summary>Makes an entity under another, empty or a prefab, and returns it. It is then the selected one. 0: the layer is locked.</summary>
     int Add(int parent, string prefab = null);
 }
 

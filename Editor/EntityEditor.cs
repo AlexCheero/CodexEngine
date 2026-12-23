@@ -411,6 +411,8 @@ public sealed class EntityEditor
     }
 
     // ---------------------------------------------------------------- over the picture
+    /// <summary>Draws the gizmos of extensions too, or null.</summary>
+    public ExtensionHost Extensions;
     static readonly Color Ink = new(120, 200, 235);
 
     /// <summary>Gathers the lines, dots and names over the document; its meshes are the picture's.</summary>
@@ -439,6 +441,7 @@ public sealed class EntityEditor
                 if (world.Have<SunLight>(id)) Arrow(in world.Get<WorldTransform>(id), mine ? EditorUi.Amber : new Color(250, 220, 120));
             }
         }
+        Extensions?.Gizmos(view, document, picked, Markers);
         if (view.Through != null || !handles) return;
         // Which way the selected entity is turned: its own axes, short.
         var turn = world.Get<WorldTransform>(chosen).Rotation;
