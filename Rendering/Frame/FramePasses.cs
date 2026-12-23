@@ -264,12 +264,7 @@ public sealed class TerrainPass : FramePass
     void Draw(TerrainRenderer terrain)
     {
         var effect = terrain.Material;
-        if (Frame.SunShadows != null) Frame.SunShadows.BindReceiver(effect, Frame.SunShadowsReady);
-        else { effect.Parameters["SunDirection"].SetValue(Frame.SunDirection); effect.Parameters["ShadowMetrics"].SetValue(Vector4.Zero); }
-        Frame.Lights.Bind(effect);
-        if (Frame.LocalShadowsReady) Frame.LocalShadows.BindReceiver(effect);
-        else LocalShadowAtlas.BindNone(effect, Frame.Meshes.Texture(""));
-        effect.Parameters["SunColor"].SetValue(Frame.SunColor);
+        Frame.BindLight(effect);
         // (as Lit.frag.inc.slang spreads the sky's light: all of it from above, less from the sides and least from below)
         sky[0] = sky[1] = sky[4] = sky[5] = Frame.SkyColor * .7f;
         sky[2] = Frame.SkyColor; sky[3] = Frame.SkyColor * .4f;
@@ -299,12 +294,15 @@ public sealed class OpaquePass : FramePass
         var surface = Frame.Surface;
         surface.Light(Frame);
         var technique = Frame.NumbersObjects ? surface.LitMoving : surface.Lit;
+        bool refuse = Frame.Decals != null;
         for (int i = 0; i < Frame.Opaque.Count; i++)
         {
             ref readonly var item = ref Frame.Opaque.Items[i];
             surface.Paint(in item);
+            if (refuse) Frame.Gpu.DepthStencilState = DecalReceivers.Refusing(item.Refuses);
             Frame.Meshes.Draw(item.Mesh, item.World, technique);
         }
+        if (refuse) Frame.Gpu.DepthStencilState = DepthStencilState.Default;
     }
 
     public override void Check(List<string> problems)

@@ -17,6 +17,8 @@ public struct DrawItem
     public int Entity;
     /// <summary>The number it is drawn with when the frame follows moving objects (<see cref="FrameContext.Motion"/>), 0 for one that stands still. <see cref="MotionPass"/> gives it.</summary>
     public int Motion;
+    /// <summary>The layers of decals that do not lie on it, a bit each.</summary>
+    public byte Refuses;
 }
 
 /// <summary>The meshes of a frame, in one array that is kept and doubled when it is full.</summary>

@@ -105,6 +105,17 @@ public sealed class FrameContext : IDisposable
     bool SmoothsInTimeOrBlurs => Perspective && (Quality.TemporalSmoothing || Stack.MotionBlur[0] > 0);
 
     /// <summary>
+    /// Decals over the opaque surfaces; null: none. Made by <see cref="StockFrame.Extend"/>, or by the game with its own library.
+    /// </summary>
+    public DecalRenderer Decals;
+    /// <summary>The light they are drawn in: the stock one, or a game's techniques over Decals.inc.slang, which then belong to the game.</summary>
+    public DecalMaterial DecalSurface { get => decalSurface ??= new DecalMaterial(stockDecals = new Effect(Gpu, File.ReadAllBytes(Effect("Decals"))), "DecalTable", "DecalBound"); set => decalSurface = value; }
+    DecalMaterial decalSurface;
+    Effect stockDecals;
+    /// <summary>Pools drawn beside the world's own <see cref="CodexEngine.Decals.DecalPool"/> service.</summary>
+    public readonly List<CodexEngine.Decals.DecalPool> DecalPools = new();
+
+    /// <summary>
     /// What the frame draws. <see cref="Blended"/> holds meshes seen through as a whole (<see cref="DrawItem.Opacity"/>
     /// below 1) and, a second time, those of <see cref="Opaque"/> that have glass in them. Filled in LateUpdate and cleared
     /// there by the one that fills them (<see cref="MeshGatherSystem"/>), never by a pass: a Draw without a LateUpdate
@@ -205,6 +216,30 @@ public sealed class FrameContext : IDisposable
     /// <summary>What the stock passes set on the meshes' effect.</summary>
     internal StockSurface Surface => surface != null && surface.Meshes == Meshes ? surface : surface = new StockSurface(Meshes);
 
+    /// <summary>
+    /// Gives an effect the frame's light: the sun with its shadows, the sky, the local lights with theirs, and the occlusion the
+    /// opaque pass found. For one that includes StockLight.inc.slang, or DirectionalShadows, LocalLights and LocalShadows on their own; what
+    /// it does not have is left out. Call it before the effect's draws, each frame.
+    /// </summary>
+    public void BindLight(Effect effect)
+    {
+        var p = effect.Parameters;
+        if (p["ShadowMetrics"] is { } metrics)
+        {
+            if (SunShadows != null) SunShadows.BindReceiver(effect, SunShadowsReady);
+            else { p["SunDirection"].SetValue(SunDirection); metrics.SetValue(Vector4.Zero); }
+        }
+        Lights.Bind(effect);
+        if (LocalShadowsReady) LocalShadows.BindReceiver(effect);
+        else LocalShadowAtlas.BindNone(effect, Meshes.Texture(""));
+        p["SunColor"]?.SetValue(SunColor);
+        p["SkyColor"]?.SetValue(SkyColor);
+        if (p["OcclusionMask"] is not { } mask) return;
+        var obstruction = Occlusion?.Obstruction;
+        mask.SetValue(obstruction);
+        p["OcclusionShare"].SetValue(obstruction != null ? 1f : 0);
+    }
+
     /// <summary>Where post-processing draws: <see cref="Output"/> itself, or a picture <see cref="Show"/> puts into <see cref="Area"/>.</summary>
     internal RenderTarget2D Canvas()
     {
@@ -269,6 +304,7 @@ public sealed class FrameContext : IDisposable
         foreach (var more in MoreTerrains) more.Dispose();
         MoreTerrains.Clear();
         Motion?.Dispose(); Motion = null;
+        Decals?.Library.Dispose(); Decals?.Dispose(); Decals = null; stockDecals?.Dispose(); stockDecals = null; decalSurface = null;
         Terrain?.Dispose(); Library?.Dispose(); Meshes?.Dispose(); Sky?.Dispose(); Post?.Dispose(); Temporal?.Dispose(); Occlusion?.Dispose();
         LocalShadows?.Dispose(); Lights?.Dispose(); SunShadows?.Dispose(); Scene?.Dispose(); picture?.Dispose(); copier?.Dispose();
         Terrain = null; Library = null; Meshes = null; Sky = null; Post = null; Temporal = null; Occlusion = null;

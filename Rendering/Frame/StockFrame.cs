@@ -10,7 +10,9 @@ public enum FrameExtras
     None = 0,
     /// <summary><see cref="MotionPass"/>: smoothing over time and motion blur follow what moves on its own.</summary>
     Motion = 1,
-    All = Motion
+    /// <summary><see cref="DecalGatherSystem"/> and <see cref="DecalPass"/>: pictures laid on the opaque surfaces.</summary>
+    Decals = 2,
+    All = Motion | Decals
 }
 
 /// <summary>
@@ -35,12 +37,14 @@ public static class StockFrame
             .Add<CameraSystem>(ESystemCategory.LateUpdate)
             .Add<MeshGatherSystem>(ESystemCategory.LateUpdate)
             .Add<SceneryGatherSystem>(ESystemCategory.LateUpdate);
+        if (Has(FrameExtras.Decals)) asset.Add<DecalGatherSystem>(ESystemCategory.LateUpdate);
         var frame = asset.Group(ESystemCategory.Draw, "Frame");
         frame.Add<FrameBeginPass>();
         if (Has(FrameExtras.Motion)) frame.Add<MotionPass>();
         frame.Add<LightClusterPass>();
         frame.Group("Shadows").Add<SunShadowPass>().Add<LocalShadowPass>();
         var scene = frame.Group("Scene").Add<SkyPass>().Add<TerrainPass>().Add<OpaquePass>().Add<OcclusionPass>();
+        if (Has(FrameExtras.Decals)) scene.Add<DecalPass>();
         scene.Add<TransparentPass>();
         frame.Group("Finish").Add<TemporalResolvePass>().Add<PostPass>();
         return asset;
@@ -51,8 +55,12 @@ public static class StockFrame
     /// Makes the parts of the context the passes of <paramref name="extras"/> draw with; one that is there already is kept. The
     /// context disposes them.
     /// </summary>
-    public static void Extend(FrameContext frame, FrameExtras extras)
+    /// <param name="content">The game's content folder: decal looks are read from its Decals folder.</param>
+    /// <param name="cache">Where compressed colour maps are kept between runs, or null.</param>
+    public static void Extend(FrameContext frame, FrameExtras extras, string content = null, string cache = null)
     {
+        string Folder(string name) => content == null ? null : Path.Combine(content, name);
+        if ((extras & FrameExtras.Decals) != 0) frame.Decals ??= new DecalRenderer(frame.Gpu, new DecalLibrary(frame.Gpu, Folder("Decals"), cache));
         if ((extras & FrameExtras.Motion) != 0) frame.Motion ??= new ObjectMotion(frame.Gpu);
     }
 

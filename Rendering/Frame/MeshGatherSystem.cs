@@ -1,5 +1,6 @@
 using CodexECS;
 using CodexEngine.Cameras;
+using CodexEngine.Decals;
 using CodexEngine.Runtime.Entities;
 using Microsoft.Xna.Framework;
 
@@ -58,6 +59,7 @@ public sealed class MeshGatherSystem : EcsSystem
                 Mesh = batch, Tint = mesh.Tint.ToFramework(), Opacity = mesh.Opacity, Bounds = bounds, Entity = id,
                 World = Matrix.CreateScale(at.Scale) * Matrix.CreateFromQuaternion(at.Rotation.ToFramework()) * Matrix.CreateTranslation(at.Position.ToFramework()),
             };
+            if (frame.Decals != null && world.Have<DecalRefusal>(id)) item.Refuses = world.Get<DecalRefusal>(id).Layers;
             if (seen)
             {
                 if (mesh.Opacity >= 1) frame.Opaque.Add() = item;
