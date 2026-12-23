@@ -1,0 +1,32 @@
+<Project>
+  <!--
+    A game's content made with its build: import it at the end of the simulation's .csproj (Docs/GettingStarted.md). After the
+    project is built its assembly goes to <game>/.codex/game, where codex.project.json names it, the project's Sources are imported
+    (codex-import) and its scenes baked (codex-bake). What is up to date is not made again. Both tools run on Windows and Linux.
+
+      CodexGameRoot       the folder of codex.project.json; else the nearest above the project
+      CodexGameContent    false leaves the content as it is
+  -->
+  <PropertyGroup>
+    <CodexGameRoot Condition="'$(CodexGameRoot)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'codex.project.json'))</CodexGameRoot>
+    <CodexGameContent Condition="'$(CodexGameContent)' == ''">true</CodexGameContent>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CodexGameContent)' == 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)AssetImport/CodexEngine.AssetImport.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexImportTool" PrivateAssets="all" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)SceneBake/CodexEngine.SceneBakeTool.csproj" ReferenceOutputAssembly="false" OutputItemType="_CodexBakeTool" PrivateAssets="all" />
+  </ItemGroup>
+  <Target Name="CodexMakeGameContent" AfterTargets="Build" Condition="'$(CodexGameContent)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(CodexGameRoot)' == ''" Text="$(MSBuildProjectName) makes a game's content, but there is no codex.project.json above it." />
+    <PropertyGroup>
+      <_CodexDotNet>$(DOTNET_HOST_PATH)</_CodexDotNet>
+      <_CodexDotNet Condition="'$(_CodexDotNet)' == ''">dotnet</_CodexDotNet>
+      <_CodexGameDll>$([System.IO.Path]::GetFullPath('$(CodexGameRoot)/.codex/game/$(TargetFileName)'))</_CodexGameDll>
+      <_CodexImport>@(_CodexImportTool->'%(FullPath)')</_CodexImport>
+      <_CodexBake>@(_CodexBakeTool->'%(FullPath)')</_CodexBake>
+    </PropertyGroup>
+    <!-- (the editor's launcher builds the project right into that folder) -->
+    <Copy Condition="'$([System.IO.Path]::GetFullPath($(TargetPath)))' != '$(_CodexGameDll)'" SourceFiles="$(TargetPath)" DestinationFiles="$(_CodexGameDll)" SkipUnchangedFiles="true" />
+    <Exec Command="&quot;$(_CodexDotNet)&quot; &quot;$(_CodexImport)&quot; --project &quot;$(CodexGameRoot)&quot; --quiet" />
+    <Exec Command="&quot;$(_CodexDotNet)&quot; &quot;$(_CodexBake)&quot; --project &quot;$(CodexGameRoot)&quot;" />
+  </Target>
+</Project>

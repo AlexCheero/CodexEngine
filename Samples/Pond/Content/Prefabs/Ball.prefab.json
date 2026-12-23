@@ -1,0 +1,17 @@
+{
+  "Version": 1,
+  "Nodes": [
+    {
+      "Id": 1,
+      "Components": {
+        "Name": {"Value": "ball"},
+        "LocalTransform": {"Rotation": [0, 0, 0, 1], "Position": [0, 0, 0], "Scale": 1},
+        "MeshRef": {"Mesh": "Meshes/ball.brm"},
+        "PhysicsBody": {"Shape": "Sphere", "Continuous": true, "Layer": 1, "HalfExtents": [0.15, 0.15, 0.15], "Mass": 1.5, "Friction": 0.6},
+        "Floating": {"Span": 0.3},
+        "Splashes": {},
+        "Thrown": {}
+      }
+    }
+  ]
+}

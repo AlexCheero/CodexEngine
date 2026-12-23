@@ -1,0 +1,23 @@
+{
+  "Name": "Pond",
+  "Assemblies": [".codex/game/PondGame.dll"],
+  "Build": "Game/PondGame.csproj",
+  // The editor's extensions: an example of a panel, an inspector, a gizmo and commands (Docs/Editor.md, "Extensions")
+  "EditorAssemblies": [".codex/extensions/PondEditor.dll"],
+  "BuildEditor": "Editor/PondEditor.csproj",
+  "Sources": ["Art"],
+  "Play": "Client/bin/Dev/Pond.exe --scene \"{scene}\" --at {at}",
+  "Rebuild": "dotnet build Client/Pond.csproj -c Release -p:CodexDevLink=true -p:NuGetAudit=false -p:OutDir=bin/Dev/",
+  "Watch": "dotnet watch --non-interactive --project Client/Pond.csproj run -c Debug",
+  // What codex-export makes of it (Docs/Export.md)
+  "Export": {
+    "Project": "Client/Pond.csproj",
+    "Product": "Codex Pond",
+    "Version": "1.0.0",
+    "Description": "The sample game of CodexEngine",
+    "Icon": "Client/icon.png",
+    "Scenes": "Baked",
+    "Required": ["Baked/Scenes/pond/**", "Meshes/ground.brm"],
+    "Zip": true
+  }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The simulation: components, systems and the session that ticks them. It references the runtime alone (no window, no
+       graphics, no sound), so it could run on a server. Its build also imports Art/ and bakes the scene. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PondSample</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Runtime/CodexEngine.Runtime.csproj" />
+  </ItemGroup>
+  <Import Project="../../../Tools/GameContent.targets" />
+</Project>

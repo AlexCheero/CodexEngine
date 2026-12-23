@@ -1,0 +1,9 @@
+# The editor's files, and what the build makes of Art/ and Content/Scenes
+.codex/
+/Export/
+/Content/Baked/
+/Content/Meshes/
+/Content/Textures/
+/Content/Sounds/
+/Content/Materials/
+/Content/*.brm
