@@ -26,7 +26,7 @@ static class FarViewTests
             SceneBakeTests.Yard.Cube().Write(Path.Combine(Place.Project.Content, "box.brm"));
             if (ground)
             {
-                var files = TerrainFiles.Create(Directory.CreateDirectory(Ground).FullName, new TerrainSettings { Spacing = 5, TileSamples = 5, Materials = [], Layers = [] });
+                var files = TerrainFiles.Create(Directory.CreateDirectory(Ground).FullName, new TerrainSettings { Base = -10, Spacing = 5, TileSamples = 5, Materials = [], Layers = [] });
                 for (int x = 0; x < 5; x++)
                     for (int z = 0; z < 5; z++)
                     {
@@ -94,6 +94,8 @@ static class FarViewTests
         EachOnce(d, "at a corner");
         Look(d, 5, 4);
         EachOnce(d, "in the middle");
+        // (those far away go again unless the view reaches over them)
+        d.Reach = 200;
         d.LoadCells(d.AllCells.ToArray());
         Look(d, 5, 4);
         Check.That(d.Far.Cells.All(c => c.Shown == 0), "all loaded: nothing from afar");
