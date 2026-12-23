@@ -121,7 +121,7 @@ internal interface ICellCodes
 public static class FlowIntegrator
 {
     public const int Unreached = int.MaxValue;
-    static readonly int[] StepCost = [10, 14, 10, 14, 10, 14, 10, 14];
+    internal static readonly int[] StepCost = [10, 14, 10, 14, 10, 14, 10, 14];
 
     /// <summary>
     /// Distances from the seeds over a w×h grid of costs (0 blocked). <paramref name="distance"/> holds the seeds'
@@ -163,24 +163,28 @@ public static class FlowIntegrator
     public static void Directions(int w, int h, ReadOnlySpan<byte> cost, ReadOnlySpan<int> distance, Span<byte> directions, bool ascend = false)
     {
         for (int z = 0; z < h; z++)
-            for (int x = 0; x < w; x++)
-            {
-                int i = z * w + x;
-                byte best = FlowDirections.None;
-                long bestValue = distance[i];
-                if (cost[i] == 0 || bestValue == Unreached) { directions[i] = best; continue; }
-                for (int k = 0; k < 8; k++)
-                {
-                    int nx = x + FlowDirections.Dx[k], nz = z + FlowDirections.Dz[k];
-                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)h) continue;
-                    int j = nz * w + nx;
-                    if (cost[j] == 0 || distance[j] == Unreached) continue;
-                    if ((k & 1) == 1 && (cost[z * w + nx] == 0 || cost[nz * w + x] == 0)) continue;
-                    long v = distance[j];
-                    if (ascend ? v > bestValue : v < bestValue) { bestValue = v; best = (byte)k; }
-                }
-                directions[i] = best;
-            }
+            for (int x = 0; x < w; x++) directions[z * w + x] = DirectionAt(w, h, cost, distance, x, z, ascend);
+    }
+
+    /// <summary>The same for one cell: it hangs on the costs and distances of that cell and the eight round it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte DirectionAt(int w, int h, ReadOnlySpan<byte> cost, ReadOnlySpan<int> distance, int x, int z, bool ascend = false)
+    {
+        int i = z * w + x;
+        byte best = FlowDirections.None;
+        long bestValue = distance[i];
+        if (cost[i] == 0 || bestValue == Unreached) return best;
+        for (int k = 0; k < 8; k++)
+        {
+            int nx = x + FlowDirections.Dx[k], nz = z + FlowDirections.Dz[k];
+            if ((uint)nx >= (uint)w || (uint)nz >= (uint)h) continue;
+            int j = nz * w + nx;
+            if (cost[j] == 0 || distance[j] == Unreached) continue;
+            if ((k & 1) == 1 && (cost[z * w + nx] == 0 || cost[nz * w + x] == 0)) continue;
+            long v = distance[j];
+            if (ascend ? v > bestValue : v < bestValue) { bestValue = v; best = (byte)k; }
+        }
+        return best;
     }
 }
 

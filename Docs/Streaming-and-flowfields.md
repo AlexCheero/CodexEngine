@@ -57,6 +57,20 @@ example: the task-based mode's two passes as a plan. On its downtown: 6 chunks w
 1 thread and 10 ms on 12, at most about 1 ms a tick spread over 30 ticks.
 `FlowIntegrator.Integrate` has an overload taking a reusable `FlowQueue` (a monotone radix heap). `FlowQueue.Reserve(perBucket)` sizes its buckets up front; `DeterministicFlowField` reserves 1024 entries a bucket for each scratch it makes, so a field started later over busier chunks grows nothing in play.
 
+### A field made again round what changed (`Runtime/Navigation/FlowRepair.cs`)
+
+For a tool that keeps a whole map's fields and changes a few places of it. `FlowRepair(width, height, chunk)`: keep the costs, the directions and
+`Borders(distance)` (the distances within two cells of the chunks' borders) of a field made whole, then
+
+```csharp
+var done = repair.Repair(costsBefore, seedBefore, costsNow, seedNow, ref borders, directions, workspace);   // done.Touched: the chunks to write again
+```
+
+It makes the changed chunks again with the distances just outside held fixed, looks whether the cells right outside still have the least they can, takes in
+the chunks where they have not, and goes round until none is left. The result is `FlowIntegrator`'s over the whole map, to the last bit: every step costs
+something, so there is only one set of distances in which each cell has the least its neighbours allow, and that is what it ends with. How far it
+reaches has no fixed width (closing an island's one bridge reaches all of it); once it has done more than the map's worth of chunks it integrates the map whole. `FlowRepairTests`.
+
 ## RigidBody additions (`Runtime/Physics/Dynamics.cs`)
 
 `AngularVelocity`, `PointVelocity(point)`, `AddAngularImpulse`, `Teleport(position, rotation, linear, angular)` and
