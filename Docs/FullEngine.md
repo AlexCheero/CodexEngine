@@ -22,7 +22,20 @@ are named), *left out* (with the reason).
 | 8 | Parallel systems | built (P0 to P6; measuring and converting a game, P7 to P9, open by the order) | `Docs/Handoff-2-parallel-systems.md`, `Docs/EcsFirstPlaybook.md` section 8 |
 | 9 | Game services | built | `Docs/GameServices.md` |
 | 10 | Export and developer side | in work | `Docs/Export.md`, `Docs/GettingStarted.md` |
-| 11 | Shader graph | not started | |
+| 11 | Shader graph | in work | |
+| 12 | Editing a huge level (added 2026-12-23) | in work | see below |
+
+Package 12, for a level of a thousand cells and over a hundred thousand props:
+
+- 12a. The general streaming code (a cell's life cycle, coarse cells only where the fine ones are not active, ground and skirts) from GTA-Like to the engine.
+- 12b. The baked far cells in the editor beyond the loaded ones, read only, marked where they are out of date.
+- 12c. The editor's terrain loaded by view.
+- 12d. GTA-Like's walk costs, direction fields and navigation baked for a changed area.
+- 12e. Hand edits to the ground in a layer of their own, apart from generated ground.
+- 12f. Prefabs for all of the city's models, and a palette that stays usable with thousands.
+- 12g. The whole city exported as one scene cut into cells. `Content/City` stays what the game loads until the user decides otherwise.
+
+The editor's speed with the whole city open has never been measured.
 
 Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and matchmaking, upscaling.
 
