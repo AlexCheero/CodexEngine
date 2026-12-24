@@ -138,7 +138,7 @@ public sealed class CollisionNode : IDisposable
     }
 }
 
-public sealed class Collider : IDisposable
+public sealed partial class Collider : IDisposable
 {
     private readonly CollisionWorld world;
     // A moving body's collider is reused for a later body once removed (CollisionWorld.TrackMovingBody), with a new id and Life.
@@ -235,10 +235,7 @@ public partial class CollisionWorld : IDisposable
 
     public CollisionWorld(params ReadOnlySpan<CollisionLayerPair> collisions)
     {
-        lock (factoryLock)
-        {
-            if (factoryUsers++ == 0) { Jolt.RegisterDefaultAllocator(); Factory.Instance = Factory.Create(); Jolt.RegisterTypes(); }
-        }
+        TakeSolver();
         layers = BroadPhaseLayerInterfaceTable.Create(64,1);
         pairs = ObjectLayerPairFilterTable.Create(64);
         for (ushort i = 0; i < 64; i++) layers.MapObjectToBroadPhaseLayer(i,0);
@@ -374,13 +371,11 @@ public partial class CollisionWorld : IDisposable
         scene.Dispose();
         for (int i = 0; i < nodes.Capacity; i++) if (nodes.At(i) is Collider left) Remove(left.Id);
         DisposeQuerySettings();
+        ReleaseSolverControl();
         ReleaseDynamics();
         system.Dispose(); ReleaseContacts(); broad.Dispose(); pairs.Dispose(); layers.Dispose();
         if (active.Value == this) active.Value = previous;
-        lock (factoryLock)
-        {
-            if (--factoryUsers == 0) { Jolt.UnregisterTypes(); Factory.DestroyInstance(); }
-        }
+        LetGoOfSolver();
     }
 }
 

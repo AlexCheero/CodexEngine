@@ -12,6 +12,8 @@ tried and what not is in `Docs/FullEngine.md`.
 - Asset import from glTF, OBJ, FBX and `.blend` with settings beside the source, `codex-import` (`Docs/AssetImport.md`).
 - Materials as files with effects of a game's own (`Docs/Materials.md`).
 - Input actions with rebinding, joints, vehicles, cloth and ropes, audio buses with effects (`Docs/InputPhysicsAudio.md`).
+- Physics that can be measured and tuned: contact forces, joint loads, motors with a torque for each direction, overlap depth, solver passes and
+  tolerances, speed limits, mass and inertia by hand, solving on the calling thread, saving and restoring a world (`Docs/InputPhysicsAudio.md`, "Measuring", "Precision").
 - Rendering: motion of moving parts, decals, water, particles in the stock frame, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
 - Play, live editing, reloading and a profiler from the editor (`Docs/PlayInEditor.md`).
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).

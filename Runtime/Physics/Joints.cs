@@ -22,6 +22,8 @@ public struct JointAxis
     public float Min, Max;
     /// <summary>The motor's speed or place, its most force, and its spring toward a place.</summary>
     public float Target, MaxForce, Frequency, Damping;
+    /// <summary>The most force against the axis, where it is not <see cref="MaxForce"/> both ways (0: it is).</summary>
+    public float MaxForceBack;
     public float Friction;
     /// <summary>Above 0 the limits of a move axis give as a spring does. Turn limits are always hard.</summary>
     public float LimitFrequency, LimitDamping;
@@ -43,7 +45,7 @@ public sealed partial class PhysicsConstraint
     private JointDrive drive;
     private float driveTarget, driveForce, driveFrequency, driveDamping;
 
-    private void ResetTuning() { Separated = false; breakForce = breakTorque = 0; drive = JointDrive.Off; }
+    private void ResetTuning() { Separated = false; breakForce = breakTorque = 0; drive = JointDrive.Off; turnsDriven = false; }
 
     internal uint First => first;
     internal uint Second => second;
@@ -264,6 +266,7 @@ public sealed partial class PhysicsConstraint
             var motor = joint.GetMotorSettings(which);
             Set(motor, axis.Frequency, axis.Damping, axis.MaxForce);
             motor.SetForceLimit(axis.MaxForce);
+            if (axis.MaxForceBack > 0) { motor.SetMinForceLimit(-axis.MaxForceBack); motor.SetMinTorqueLimit(-axis.MaxForceBack); }
         }
         joint.SetMotorState(which, State(axis.Drive));
     }
@@ -508,23 +511,39 @@ public partial class CollisionWorld
 
     /// <summary>A joint whose every move and turn is locked, limited, driven or free by itself, along world axes x and y as they are now.</summary>
     public PhysicsConstraint CreateSixAxisJoint(RigidBody first, RigidBody second, Vector3 position, Vector3 axisX, Vector3 axisY, in JointAxes axes)
+        => CreateSixAxisJoint(first, second, position, axisX, axisY, axisX, axisY, axes);
+
+    /// <summary>
+    /// The same with its zero elsewhere than the bodies stand now: each body's axes are given in world space, and the joint's turns are 0 where the two
+    /// sets meet. With <paramref name="cone"/> the turns about y and z are limited together by an ellipse of their <see cref="JointAxis.Max"/> (the same
+    /// either way) instead of each by its own sides: for a socket whose range comes near to half a turn, where two sides would leave a corner in which
+    /// the limb could pass behind itself.
+    /// </summary>
+    public PhysicsConstraint CreateSixAxisJoint(RigidBody first, RigidBody second, Vector3 position, Vector3 axisX, Vector3 axisY, Vector3 axisX2, Vector3 axisY2,
+        in JointAxes axes, bool cone = false)
     {
         var (a, b) = Ends(first, second);
-        axisX = Direction(axisX);
-        axisY -= axisX * Vector3.Dot(axisX, axisY);
-        axisY = axisY.sqrMagnitude > 1e-8f ? axisY.normalized : Across(axisX);
+        (axisX, axisY) = Square(axisX, axisY);
+        (axisX2, axisY2) = Square(axisX2, axisY2);
         using var settings = SixDOFConstraintSettings.Create();
         settings.SetSpace(ConstraintSpace.WorldSpace);
         settings.SetPosition1(Native(position)); settings.SetPosition2(Native(position));
-        settings.SetAxisX1(Native(axisX)); settings.SetAxisX2(Native(axisX));
-        settings.SetAxisY1(Native(axisY)); settings.SetAxisY2(Native(axisY));
+        settings.SetAxisX1(Native(axisX)); settings.SetAxisX2(Native(axisX2));
+        settings.SetAxisY1(Native(axisY)); settings.SetAxisY2(Native(axisY2));
         // (a pyramid's sides may each have a limit of their own; a cone's are the same both ways)
-        settings.SetSwingType(SwingType.Pyramid);
+        settings.SetSwingType(cone ? SwingType.Cone : SwingType.Pyramid);
         Limit(settings, Axis.TranslationX, in axes.MoveX, 1); Limit(settings, Axis.TranslationY, in axes.MoveY, 1); Limit(settings, Axis.TranslationZ, in axes.MoveZ, 1);
         Limit(settings, Axis.RotationX, in axes.TurnX, Mathf.Deg2Rad); Limit(settings, Axis.RotationY, in axes.TurnY, Mathf.Deg2Rad); Limit(settings, Axis.RotationZ, in axes.TurnZ, Mathf.Deg2Rad);
         var joint = Track(settings.Create(a, b), IdOf(first), IdOf(second));
         joint.SetAxes(in axes);
         return joint;
+
+        static (Vector3 X, Vector3 Y) Square(Vector3 x, Vector3 y)
+        {
+            x = Direction(x);
+            y -= x * Vector3.Dot(x, y);
+            return (x, y.sqrMagnitude > 1e-8f ? y.normalized : Across(x));
+        }
 
         static void Limit(SixDOFConstraintSettings settings, Axis which, in JointAxis axis, float unit)
         {
