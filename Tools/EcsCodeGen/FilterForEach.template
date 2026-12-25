@@ -1,0 +1,58 @@
+    /// <summary>One entity's step of a <c>filter.ForEach</c> loop$READS$.</summary>
+    public interface $NAME$<{T#}>
+    {
+        void Run(int id, {$REF#$ T# item#});
+    }
+
+    public sealed partial class EcsFilter
+    {
+        /// <summary>
+        /// Runs job on every matching entity in slot order$READS$. Every pool must be of an include of this filter. Locks the
+        /// world for the loop, as foreach does: Delete is deferred until it ends. The job is copied for the loop and written
+        /// back after it, so what it sums up is in <paramref name="job"/> afterwards (not when it throws).
+        /// </summary>
+        public void ForEach<{T#}, TJob>({$POOL#$<T#> pool#}, ref TJob job) where TJob : struct, $NAME$<{T#}>
+        {
+#if DEBUG
+*            CheckRowType<T#>();
+#endif
+            Run(Chunks(), {pool#}, ref job);
+        }
+
+        private static void Run<{T#}, TJob>(ChunkRange chunks, {$POOL#$<T#> pool#}, ref TJob job) where TJob : struct, $NAME$<{T#}>
+        {
+            var local = job;
+            foreach (var chunk in chunks)
+            {
+                int first = chunk.Base;
+*                ref T# page# = ref MemoryMarshal.GetReference(pool#.Page(chunk));
+                if (chunk.Full)
+                {
+                    for (int i = 0; i < 1 << Layout.PageShift; i++)
+                        local.Run(first + i, {$REF#$ Unsafe.Add(ref page#, i)});
+                }
+                else
+                {
+                    for (ulong mask = chunk.Mask; mask != 0; mask &= mask - 1)
+                    {
+                        int i = Bits.TrailingZeros(mask);
+                        local.Run(first + i, {$REF#$ Unsafe.Add(ref page#, i)});
+                    }
+                }
+            }
+            job = local;
+        }
+
+        public readonly partial struct Batch
+        {
+            /// <summary><see cref="EcsFilter"/>'s ForEach over this batch, without a lock: give each batch a job of its own.</summary>
+            public void ForEach<{T#}, TJob>({$POOL#$<T#> pool#}, ref TJob job) where TJob : struct, $NAME$<{T#}>
+            {
+#if DEBUG
+*                _filter.CheckRowType<T#>();
+#endif
+                Run(Chunks(), {pool#}, ref job);
+            }
+        }
+    }
+

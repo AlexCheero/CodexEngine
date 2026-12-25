@@ -362,7 +362,7 @@ namespace CodexECS
                             break;
                         case Op.Remove:
                             if (world.Have(command.TypeId, id))
-                                world.Remove_Dynamic(ComponentMapping.GetTypeForId(command.TypeId), id);
+                                ComponentMapping.GetDispatcher(command.TypeId).Remove(world, id);
                             break;
                         default:
                             lane.Payloads[command.TypeId].Apply(world, id, command.Value, command.Op == Op.Set);

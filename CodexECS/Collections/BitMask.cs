@@ -2,9 +2,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
-#if BITMASK_USE_BITOPERATIONS
-using System.Numerics;
-#endif
 using CodexECS.Utility;
 
 namespace CodexECS
@@ -93,60 +90,19 @@ namespace CodexECS
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int CountSetBits(MaskInternal value)
         {
-#if BITMASK_USE_BITOPERATIONS
-            return BitOperations.PopCount(unchecked((ulong)value));
-#else
-            int count = 0;
-            while (value != 0)
-            {
-                value &= unchecked(value - 1);
-                count++;
-            }
-
-            return count;
-#endif
+            return Bits.PopCount(unchecked((ulong)value));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int GetHighestSetBitIndex(MaskInternal value)
         {
-#if BITMASK_USE_BITOPERATIONS
-            return value == 0 ? -1 : (SizeOfPartInBits - 1 - BitOperations.LeadingZeroCount(unchecked((ulong)value)));
-#else
-            if (value == 0)
-                return -1;
-
-            int msb = SizeOfPartInBits - 1;
-            // Shift an unsigned mask so bit 63 does not sign-extend.
-            ulong mask = 1UL << msb;
-            while ((mask & unchecked((ulong)value)) == 0 && msb > 0)
-            {
-                msb--;
-                mask >>= 1;
-            }
-
-            return msb;
-#endif
+            return Bits.HighestSetBit(unchecked((ulong)value));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int GetLowestSetBitIndex(MaskInternal value)
         {
-#if BITMASK_USE_BITOPERATIONS
-            return value == 0 ? -1 : BitOperations.TrailingZeroCount(unchecked((ulong)value));
-#else
-            if (value == 0)
-                return -1;
-
-            int bit = 0;
-            while ((value & 1) == 0)
-            {
-                value >>= 1;
-                bit++;
-            }
-
-            return bit;
-#endif
+            return value == 0 ? -1 : Bits.TrailingZeros(unchecked((ulong)value));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

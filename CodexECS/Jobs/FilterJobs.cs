@@ -10,7 +10,7 @@ namespace CodexECS
         /// It takes no world lock and uses no pooled state, so batches of one filter can be read from several
         /// threads at once, provided nothing changes the world's structure until they finish.
         /// </summary>
-        public readonly struct Batch
+        public readonly partial struct Batch
         {
             private readonly EcsFilter _filter;
             public readonly int FirstPage, EndPage;

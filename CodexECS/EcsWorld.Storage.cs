@@ -88,7 +88,17 @@ namespace CodexECS
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ComponentsPool<T> Pool<T>() => (ComponentsPool<T>)GetStorage(ComponentMeta<T>.Id);
+        internal ComponentsPool<T> Pool<T>() => Typed<T>(GetStorage(ComponentMeta<T>.Id));
+
+        // The storage at a data component's id is always its own ComponentsPool<T> (PoolFactory makes it by that id), so
+        // optimized code need not check the cast. A tag has a TagsPool: callers ask IsTag first.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ComponentsPool<T> Typed<T>(ComponentStorage storage) =>
+#if NET7_0_OR_GREATER && !DEBUG
+            ComponentMeta<T>.IsTag ? (ComponentsPool<T>)storage : Unsafe.As<ComponentsPool<T>>(storage);
+#else
+            (ComponentsPool<T>)storage;
+#endif
 
         private ComponentStorage CreateStorage(int typeId)
         {
@@ -127,7 +137,7 @@ namespace CodexECS
                 throw new EcsException($"entity {id} already has {typeof(T).Name}");
 #else
                 if (!ComponentMeta<T>.IsTag)
-                    ((ComponentsPool<T>)storage)[id] = component;
+                    Typed<T>(storage)[id] = component;
                 return;
 #endif
             }
@@ -135,7 +145,7 @@ namespace CodexECS
             if (ComponentMeta<T>.IsTag)
                 storage.Set(id);
             else
-                ((ComponentsPool<T>)storage).AddValue(id, component);
+                Typed<T>(storage).AddValue(id, component);
             OnComponentAdded(id, typeId);
         }
 

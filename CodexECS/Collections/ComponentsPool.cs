@@ -323,7 +323,7 @@ namespace CodexECS
 
         internal override void Remove(int id)
         {
-            ComponentMeta<T>.Cleanup(ref Segments[id >> Layout.SegmentShift][id & Layout.SegmentMask]);
+            ComponentMeta<T>.Clean(ref Segments[id >> Layout.SegmentShift][id & Layout.SegmentMask]);
             Unset(id);
         }
 

@@ -42,6 +42,23 @@ namespace CodexECS
 #endif
         }
 
+        // Index of the highest set bit; -1 for zero.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int HighestSetBit(ulong value)
+        {
+#if NETCOREAPP3_0_OR_GREATER && !ECS_PORTABLE_BITS
+            return 63 - BitOperations.LeadingZeroCount(value);
+#else
+            value |= value >> 1;
+            value |= value >> 2;
+            value |= value >> 4;
+            value |= value >> 8;
+            value |= value >> 16;
+            value |= value >> 32;
+            return PopCount(value) - 1;
+#endif
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int PopCount(ulong value)
         {

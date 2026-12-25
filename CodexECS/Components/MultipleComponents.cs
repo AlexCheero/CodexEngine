@@ -21,7 +21,7 @@ namespace CodexECS
                 return;
 
             for (var i = 0; i < instance.components.Length; i++)
-                ComponentMeta<T>.Cleanup(ref instance.components[i]);
+                ComponentMeta<T>.Clean(ref instance.components[i]);
             instance.components.Clear();
         }
 
@@ -38,7 +38,7 @@ namespace CodexECS
             for (var i = 0; i < source.components.Length; i++)
             {
                 var copiedComponent = default(T);
-                ComponentMeta<T>.Copy(in source.components[i], ref copiedComponent);
+                ComponentMeta<T>.CopyTo(in source.components[i], ref copiedComponent);
                 destination.components.Add(copiedComponent);
             }
         }

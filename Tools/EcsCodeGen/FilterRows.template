@@ -1,0 +1,160 @@
+#if ENABLE_IL2CPP
+    [Il2CppSetOption(Option.NullChecks, false)]
+    [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
+#endif
+    public sealed class FilterRows<{T#}>
+    {
+        private readonly EcsFilter _filter;
+*        internal readonly ComponentsPool<T#> Pool#;
+        private Iterator _free;
+
+        internal FilterRows(EcsFilter filter)
+        {
+#if DEBUG
+*            filter.CheckRowType<T#>();
+#endif
+            _filter = filter;
+*            Pool# = filter.World.Pool<T#>();
+        }
+
+        public EcsFilter Filter => _filter;
+
+        // Locks the world for the loop: Delete is deferred until it ends.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Enumerator GetEnumerator() => new Enumerator(Rent());
+
+        private Iterator Rent()
+        {
+#if CODEX_ACCESS_CHECKS
+*            AccessCheck.WriteAny(_filter.World, ComponentMeta<T#>.Id);
+            AccessCheck.OwningThread(_filter.World, "enumerates rows: iterate with filter.All or the batch");
+#endif
+            var iterator = _free ?? new Iterator(this);
+            _free = iterator.NextFree;
+            iterator.Begin();
+            return iterator;
+        }
+
+#if ENABLE_IL2CPP
+        [Il2CppSetOption(Option.NullChecks, false)]
+        [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
+#endif
+        internal sealed class Iterator : FilterScan
+        {
+*            internal T#[] A# = Array.Empty<T#>();
+            internal Iterator NextFree;
+            private readonly FilterRows<{T#}> _view;
+
+            internal Iterator(FilterRows<{T#}> view) => _view = view;
+
+            internal void Begin()
+            {
+                NextFree = null;
+                Active = true;
+*                A# = Array.Empty<T#>();
+                Begin(_view._filter, 0);
+                _view._filter.World.Lock();
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private protected override int NextPage()
+            {
+                if (!FindPage(out int start))
+                    return 0;
+                int segment = PageBase >> Layout.SegmentShift;
+                if (segment != Segment)
+                {
+                    Segment = segment;
+*                    A# = _view.Pool#.Segments[segment];
+                }
+                return start;
+            }
+
+            internal void Release()
+            {
+                if (!Active)
+                    return;
+                Finish();
+*                A# = Array.Empty<T#>();
+                NextFree = _view._free;
+                _view._free = this;
+                _view._filter.World.Unlock();
+            }
+        }
+
+        // Do not copy: a copy shares the pooled iterator.
+        public ref struct Enumerator
+        {
+            private readonly Iterator _iterator;
+*            private T#[] _a#;
+            private int _id;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal Enumerator(Iterator iterator)
+            {
+                _iterator = iterator;
+                _id = -1;
+*                _a# = null;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool MoveNext()
+            {
+                var iterator = _iterator;
+                int id = _id + 1;
+                if (id >= iterator.End)
+                {
+                    id = iterator.NextRun();
+*                    _a# = iterator.A#;
+                }
+                _id = id;
+                return id < iterator.End;
+            }
+
+            public Row<{T#}> Current
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => new Row<{T#}>({_a#}, _id, _iterator);
+            }
+
+            public void Dispose() => _iterator.Release();
+        }
+    }
+
+#if ENABLE_IL2CPP
+    [Il2CppSetOption(Option.NullChecks, false)]
+    [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
+#endif
+    public readonly ref struct Row<{T#}>
+#if NET7_0_OR_GREATER
+    {
+        private readonly FilterRows<{T#}>.Iterator _iterator;
+        // The components of this entity, bound once per row: reading one costs nothing more.
+*        public readonly ref T# Item#;
+        // The entity id (slot). The world cannot recycle it while the loop runs.
+        public readonly int Id;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal Row({T#[] a#}, int id, FilterRows<{T#}>.Iterator iterator)
+        {
+            Id = id;
+            _iterator = iterator;
+            int at = id & Layout.SegmentMask;
+*            Item# = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(a#), at);
+        }
+        // The versioned handle, built on demand: loops that never read it pay nothing.
+        public Entity Entity { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _iterator.EntityAt(Id); }
+    }
+#else
+    {
+        private readonly int _id;
+        private readonly FilterRows<{T#}>.Iterator _iterator;
+*        private readonly T#[] _a#;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal Row({T#[] a#}, int id, FilterRows<{T#}>.Iterator iterator) { {_a# = a#;| } _id = id; _iterator = iterator; }
+*        public ref T# Item# { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _a#[_id & Layout.SegmentMask]; }
+        // The entity id (slot). The world cannot recycle it while the loop runs.
+        public int Id { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _id; }
+        // The versioned handle, built on demand: loops that never read it pay nothing.
+        public Entity Entity { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _iterator.EntityAt(_id); }
+    }
+#endif

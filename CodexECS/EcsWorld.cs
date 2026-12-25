@@ -131,10 +131,14 @@ namespace CodexECS
                 OnComponentAdded(entity, componentId);
             }
 
-            foreach (var componentId in destinationMask)
-                ComponentMapping.GetDispatcher(componentId).ReactOnAdd(this, entity, false);
+            // (most worlds subscribe to nothing: then neither the typed dispatch nor the walk of the match graph has work)
+            if (_addReactGuard.Length != 0)
+                foreach (var componentId in destinationMask)
+                    if (_addReactGuard.Check(componentId))
+                        ComponentMapping.GetDispatcher(componentId).ReactOnAdd(this, entity, false);
 
-            ReactOnComponentsSetCreated(entity, destinationMask);
+            if (_matchComponents.Length != 0)
+                ReactOnComponentsSetCreated(entity, destinationMask);
 
             return entity;
         }
@@ -356,7 +360,7 @@ namespace CodexECS
             if (removeAt == 0)
             {
                 ref var firstComponent = ref Get<T>(eid);
-                ComponentMeta<T>.Cleanup(ref firstComponent);
+                ComponentMeta<T>.Clean(ref firstComponent);
                 var promotedComponent = components[0];
                 components.SwapRemoveAt(0);
                 firstComponent = promotedComponent;
@@ -364,7 +368,7 @@ namespace CodexECS
             else
             {
                 var additionalIndex = removeAt - 1;
-                ComponentMeta<T>.Cleanup(ref components[additionalIndex]);
+                ComponentMeta<T>.Clean(ref components[additionalIndex]);
                 components.SwapRemoveAt(additionalIndex);
             }
 
@@ -584,14 +588,14 @@ namespace CodexECS
             if (!Have<T>(to))
             {
                 var copiedComponent = default(T);
-                ComponentMeta<T>.Copy(in source, ref copiedComponent);
+                ComponentMeta<T>.CopyTo(in source, ref copiedComponent);
                 Add(to, copiedComponent);
                 return;
             }
 
             ref var destination = ref Get<T>(to);
-            ComponentMeta<T>.Cleanup(ref destination);
-            ComponentMeta<T>.Copy(in source, ref destination);
+            ComponentMeta<T>.Clean(ref destination);
+            ComponentMeta<T>.CopyTo(in source, ref destination);
         }
 
 #if DEBUG
@@ -639,7 +643,7 @@ namespace CodexECS
         public void Replace<T>(EntityType eid, T component)
         {
             ref var current = ref Get<T>(eid);
-            ComponentMeta<T>.Cleanup(ref current);
+            ComponentMeta<T>.Clean(ref current);
             current = component;
         }
 
@@ -663,16 +667,16 @@ namespace CodexECS
             if (ComponentMeta<T>.IsTag)
                 throw new EcsException("can't get specific component from tags pool");
 #endif
-            var pool = (ComponentsPool<T>)Storages[ComponentMeta<T>.Id];
+            var pool = Typed<T>(Storages[ComponentMeta<T>.Id]);
             return ref pool[eid];
         }
 
         /// <summary>The same element to read only.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ref readonly T Look<T>(EntityType eid) => ref ((ComponentsPool<T>)Storages[ComponentMeta<T>.Id]).Peek(eid);
+        internal ref readonly T Look<T>(EntityType eid) => ref Typed<T>(Storages[ComponentMeta<T>.Id]).Peek(eid);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ref T Raw<T>(EntityType eid) => ref ((ComponentsPool<T>)Storages[ComponentMeta<T>.Id]).Raw(eid);
+        internal ref T Raw<T>(EntityType eid) => ref Typed<T>(Storages[ComponentMeta<T>.Id]).Raw(eid);
 
         // The component of the lowest owning id.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -684,7 +688,7 @@ namespace CodexECS
             if (!HasAny<T>())
                 throw new EcsException($"no components of type {typeof(T).Name} in the pool");
 #endif
-            var pool = (ComponentsPool<T>)Storages[ComponentMeta<T>.Id];
+            var pool = Typed<T>(Storages[ComponentMeta<T>.Id]);
             return ref pool[pool.First()];
         }
 
