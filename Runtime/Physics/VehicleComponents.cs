@@ -262,11 +262,19 @@ public sealed class DriveReadSystem : EcsSystem
                 // (the wheel may hang under a part of the vehicle: its place there is what differs from the body's)
                 int parent = world.ParentOf(w);
                 var there = Transforms.Compose(in body, new LocalTransform { Position = at, Rotation = turn, Scale = world.Get<WorldTransform>(w).Scale });
-                var above = parent == id ? body : world.Get<WorldTransform>(parent);
-                above.Scale = world.Get<WorldTransform>(parent).Scale;
+                var above = Below(world, parent, id, in body);
                 world.Get<LocalTransform>(w) = Transforms.Relative(in above, in there);
                 Transforms.Touch(world, w);
             }
         }
+    }
+
+    /// <summary>Where a part of the vehicle is after the step: its own <see cref="WorldTransform"/> is of before it until <see cref="TransformSystem"/> ticks.</summary>
+    static WorldTransform Below(EcsWorld world, int part, int vehicle, in WorldTransform body)
+    {
+        if (part == vehicle || part == 0) return body with { Scale = world.Get<WorldTransform>(vehicle).Scale };
+        if (!world.Have<LocalTransform>(part)) return world.Get<WorldTransform>(part);
+        var above = Below(world, world.ParentOf(part), vehicle, in body);
+        return Transforms.Compose(in above, in world.Get<LocalTransform>(part));
     }
 }
