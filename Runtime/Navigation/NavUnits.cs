@@ -29,9 +29,10 @@ public static class NavMath
     public static ulong Isqrt(UInt128 v)
     {
         if(v<=ulong.MaxValue)return Isqrt((ulong)v);
-        var r=(UInt128)Math.Sqrt((double)v);
+        // (the root of a value next to the largest rounds up to 2^64, whose square is out of range)
+        var r=UInt128.Min((UInt128)Math.Sqrt((double)v),ulong.MaxValue);
         while(r*r>v)r--;
-        while((r+1)*(r+1)<=v)r++;
+        while(r<ulong.MaxValue && (r+1)*(r+1)<=v)r++;
         return (ulong)r;
     }
     /// <summary>floor(a / b) for b &gt; 0.</summary>

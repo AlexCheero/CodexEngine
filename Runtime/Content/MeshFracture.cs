@@ -138,7 +138,8 @@ public static class MeshFracture
             if(inside)polygon[count++]=corners[i];
             if(inside!=nextInside)
             {
-                float t=distance[i]/(distance[i]-distance[j]);
+                // (a corner within epsilon outside counts as inside: the plane is then crossed at it, not before it)
+                float t=Math.Clamp(distance[i]/(distance[i]-distance[j]),0,1);
                 var crossing=Vertex.Lerp(corners[i],corners[j],t);
                 polygon[count++]=crossing;cut.Add(crossing.Position);
             }

@@ -38,7 +38,7 @@ public readonly struct ResponseCurve
     /// <summary>Slow at first, then fast (x^k).</summary>
     public static ResponseCurve Accelerating(float k = 2) => new(CurveKind.Polynomial, 1, k, 0, 0);
     /// <summary>Fast at first, then slow (1 − (1 − x)^k).</summary>
-    public static ResponseCurve Saturating(float k = 2) => new(CurveKind.Polynomial, -1, k, 1, 1);
+    public static ResponseCurve Saturating(float k = 2) => new(CurveKind.Polynomial, k % 2 == 0 ? -1 : 1, k, 1, 1);
     /// <summary>Near 0 below <paramref name="middle"/>, near 1 above it; <paramref name="steepness"/> 1 is a soft S.</summary>
     public static ResponseCurve Above(float middle, float steepness = 1) => new(CurveKind.Logistic, steepness, 1, 0, middle - .5f);
     /// <summary>Near 1 below <paramref name="middle"/>, near 0 above it.</summary>

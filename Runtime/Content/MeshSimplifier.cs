@@ -65,9 +65,9 @@ public static class MeshSimplifier
         }
         int started = live;
 
-        // An edge that only one triangle uses, or whose two sides do not share its vertices, is a border or a seam.
+        // An edge that only one triangle uses, or whose two sides do not share its vertices or their surface, is a border or a seam.
         // A plane through it, square to its triangle, keeps both its places from drifting off it.
-        var edges = new Dictionary<(int, int), (int Count, int V0, int V1, bool Seam)>();
+        var edges = new Dictionary<(int, int), (int Count, int V0, int V1, int Surface, bool Seam)>();
         for (int t = 0; t < triangleCount; t++)
         {
             if (!alive[t]) continue;
@@ -77,8 +77,8 @@ public static class MeshSimplifier
                 int p0 = place[v0], p1 = place[v1];
                 var key = p0 < p1 ? (p0, p1) : (p1, p0);
                 if (p0 > p1) (v0, v1) = (v1, v0);
-                if (edges.TryGetValue(key, out var e)) edges[key] = (e.Count + 1, e.V0, e.V1, e.Seam || e.V0 != v0 || e.V1 != v1);
-                else edges.Add(key, (1, v0, v1, false));
+                if (edges.TryGetValue(key, out var e)) edges[key] = (e.Count + 1, e.V0, e.V1, e.Surface, e.Seam || e.V0 != v0 || e.V1 != v1 || e.Surface != surfaceOf[t]);
+                else edges.Add(key, (1, v0, v1, surfaceOf[t], false));
             }
         }
         for (int t = 0; t < triangleCount; t++)

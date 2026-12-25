@@ -144,6 +144,8 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
         void Window(int minX, int minZ, int maxX, int maxZ)
         {
             ox = minX; oz = minZ; w = maxX - minX + 1; h = maxZ - minZ + 1;
+            // (chunks come and go between queries)
+            chunkX = chunkZ = int.MinValue; chunk = null;
             int n = w * h;
             if (seen.Length < n)
             {

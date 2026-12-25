@@ -57,7 +57,13 @@ public sealed class SeedRandom
     double NextDouble() => Sample() * (1.0 / int.MaxValue);
 
     /// <summary>As <c>System.Random.NextSingle</c> for a seeded generator.</summary>
-    public float NextSingle() => (float)NextDouble();
+    public float NextSingle()
+    {
+        // (a draw next to 1 rounds up to it: the library draws again)
+        float f;
+        do f = (float)NextDouble(); while (f >= 1f);
+        return f;
+    }
 
     /// <summary>As <c>System.Random.Next(max)</c> for a seeded generator: 0 .. max - 1.</summary>
     public int Next(int max) => (int)(NextDouble() * max);
