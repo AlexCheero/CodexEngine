@@ -237,7 +237,8 @@ public sealed class ImportRun
         foreach (var item in items)
         {
             if (item.Problem != null) continue;
-            var words = item.References.Select(r => TextureAsset(bySource, r.Path) is { } its ? $"{project.KeyOf(r.Path)}>{its}" : "")
+            // (in the manifest's order, whichever they come in: read from the source or from there they give one hash)
+            var words = item.References.DistinctBy(r => project.KeyOf(r.Path)).OrderBy(r => project.KeyOf(r.Path), StringComparer.Ordinal).Select(r => TextureAsset(bySource, r.Path) is { } its ? $"{project.KeyOf(r.Path)}>{its}" : "")
                 .Append(item.Asset).Append(item.Use.ToString());
             if (item.Importer.Importer.Sections.Contains("Model")) words = words.Append(project.TextureFolder);
             item.SettingsHash = ImportManifest.Hash(item.Settings, item.Importer.Importer.Sections, words);

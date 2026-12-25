@@ -36,6 +36,9 @@ static class NoticeGathering
         {
             string hash = Convert.ToHexString(SHA256.HashData(text));
             if (known.TryGetValue(hash, out var there)) return there;
+            // (another text may have the name: a package can bring a LICENSE.txt for each thing in it)
+            string ending = Path.GetExtension(name), stem = name[..^ending.Length];
+            for (int i = 2; File.Exists(Path.Combine(folder, name)); i++) name = $"{stem}-{i}{ending}";
             string path = Path.Combine(folder, name.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, text);

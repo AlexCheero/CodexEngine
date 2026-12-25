@@ -25,7 +25,7 @@ public static class PortableExecutable
                 for (int entry = Offset(table.RelativeVirtualAddress); entry >= 0 && entry + size <= file.Length; entry += size)
                 {
                     int name = Offset(BitConverter.ToInt32(file, entry + nameAt));
-                    if (BitConverter.ToInt32(file, entry + nameAt) == 0 || name < 0) return;
+                    if (BitConverter.ToInt32(file, entry + nameAt) == 0 || name < 0 || name >= file.Length) return;
                     int end = Array.IndexOf(file, (byte)0, name);
                     if (end < 0) return;
                     names.Add(Encoding.ASCII.GetString(file, name, end - name));

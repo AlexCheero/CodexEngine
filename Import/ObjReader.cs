@@ -197,10 +197,11 @@ public static class ObjReader
         {
             number++;
             // (a line that ends in a backslash goes on in the next)
-            while (line.EndsWith('\\') && reader.ReadLine() is { } more) line = line[..^1] + " " + more;
+            int at = number;
+            while (line.EndsWith('\\') && reader.ReadLine() is { } more) { line = line[..^1] + " " + more; number++; }
             int comment = line.IndexOf('#');
             if (comment >= 0) line = line[..comment];
-            yield return (line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries), number);
+            yield return (line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries), at);
         }
     }
 }
