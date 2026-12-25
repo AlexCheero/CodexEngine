@@ -485,4 +485,90 @@ static class NetStateSyncTests
         s.Run(120);
         Check.That(client.Client.IsConnected && client.LastAppliedTick > s.Server.Tick - 10, "still in session");
     }
+
+    /// <summary>A burst of events larger than the reliable window arrives whole, and what is truly too much is counted.</summary>
+    [Test]
+    public static void ABurstOfEventsIsNotLost()
+    {
+        var s = new Session(21, 1, NetworkConditions.Create(0.05, 0.01, 0.05, 0));
+        var drones = new List<int>();
+        for (int i = 0; i < 300; i++) drones.Add(s.Game.AddDrone(s.Server.World));
+        s.Run(120);
+        var client = s.Players[0].Client;
+        bool burst = true;
+        s.Game.Extra = (world, tick) => { if (!burst) return; burst = false; foreach (int id in drones) world.Add(id, new Boom { Power = id }); };
+        long power = 0; int seen = 0;
+        var booms = client.World.Filter().With<Boom>().Build(gateSystem: false);
+        s.Run(240, () => { foreach (int id in booms) { power += client.World.Get<Boom>(id).Power; seen++; } });
+        Check.That(s.Server.EventsQueued == 300 && s.Server.EventsDropped == 0, $"queued {s.Server.EventsQueued}, dropped {s.Server.EventsDropped}");
+        Check.That(client.EventsReceived == 300 && seen == 300 && power == drones.Sum(id => (long)id), $"received {client.EventsReceived}, seen {seen}");
+
+        var config = new StateSyncConfig(); config.EventChannel.Backlog = 0;
+        s = new Session(22, 1, NetworkConditions.Create(0.05, 0, 0, 0), config);
+        for (int i = 0; i < 300; i++) s.Game.AddDrone(s.Server.World);
+        s.Run(60);
+        burst = true; drones = s.Game.Drones;
+        s.Game.Extra = (world, tick) => { if (!burst) return; burst = false; foreach (int id in drones) world.Add(id, new Boom { Power = id }); };
+        s.Run(60);
+        Check.That(s.Server.EventsQueued == 64 && s.Server.EventsDropped == 236, $"without a backlog the rest is counted: {s.Server.EventsDropped}");
+    }
+
+    /// <summary>Several events of one kind for one entity are shown one a frame; a client that far behind still gets them all.</summary>
+    [Test]
+    public static void EventsWaitForAClientThatShowsThemOneByOne()
+    {
+        var s = new Session(23, 1, NetworkConditions.Create(0.05, 0, 0, 0));
+        int drone = s.Game.AddDrone(s.Server.World);
+        s.Run(60);
+        // The frames stop (a loading screen) while packets still arrive: more than a window of them.
+        var client = s.Players[0].Client;
+        long before = client.EventsReceived;
+        int sent = 0;
+        s.Game.Extra = (world, tick) => { if (sent < 200) { world.Add(drone, new Boom { Power = ++sent }); } };
+        var clock = s.Players[0];
+        s.Players.Remove(clock);
+        for (int i = 0; i < 200; i++) { s.Run(1); client.Update(s.Now); }
+        s.Players.Add(clock);
+        int last = 0;
+        var booms = client.World.Filter().With<Boom>().Build(gateSystem: false);
+        s.Run(400, () => { foreach (int id in booms) { int power = client.World.Get<Boom>(id).Power; Check.That(power >= last, "in order"); last = power; } });
+        Check.That(client.EventsReceived - before == 200 && last == 200, $"received {client.EventsReceived - before}, the last {last}");
+    }
+
+    public struct Heavy { public Inline24<long> Words; }
+
+    sealed class HeavyServer : IServerStep<Heavy>
+    {
+        public readonly Dictionary<int, long> Got = [];
+        public void Step(EcsWorld world, int tick, ReadOnlySpan<Heavy> inputs, ReadOnlySpan<bool> connected) { if (connected[0]) Got[tick] = inputs[0].Words[23]; }
+    }
+
+    sealed class HeavyClient : IPredictionStep<Heavy> { public void Step(EcsWorld world, int tick, in Heavy input, bool resimulating) { } }
+
+    /// <summary>Inputs of 192 bytes: eight of them, as the redundancy asks, are more than a packet; the newest that fit go.</summary>
+    [Test]
+    public static void InputsLargerThanAPacketTogetherStillGo()
+    {
+        var net = new SimulatedNetwork(4) { Conditions = NetworkConditions.Create(0.02, 0, 0, 0) };
+        var netConfig = new NetConfig { MaxClients = 1 }; var config = new StateSyncConfig();
+        var world = new EcsWorld(); var game = new HeavyServer();
+        var (simulation, replication) = Registries();
+        var server = new StateSyncServer<Heavy>(netConfig, net.CreateSocket(ServerAddress), new XorShiftRandom(1), world, game, simulation, replication, config);
+        int ghost = world.Create(); world.Add(ghost, new Drone()); new GhostTable(world).Register(ghost);
+        server.Start();
+        (simulation, replication) = Registries();
+        var client = new StateSyncClient<Heavy>(netConfig, net.CreateSocket(Address.IPv4(10, 0, 1, 1, 1)), new XorShiftRandom(2), new EcsWorld(), new HeavyClient(), simulation, replication, config);
+        client.Connect(ServerAddress, 0);
+        var random = new Random(1); var truth = new Dictionary<int, long>();
+        for (int i = 1; i <= 200; i++)
+        {
+            net.Update(i * Dt); server.Update(i * Dt); server.Step(); client.Update(i * Dt);
+            var input = new Heavy();
+            for (int k = 0; k < 24; k++) input.Words[k] = random.NextInt64();
+            if (client.IsReady) { truth[client.Tick] = input.Words[23]; client.SubmitInput(input); client.Advance(); }
+            client.SendInputs();
+        }
+        int right = truth.Count(t => game.Got.TryGetValue(t.Key, out long got) && got == t.Value);
+        Check.That(truth.Count > 100 && right > 100, $"the server played {right} of {truth.Count} inputs");
+    }
 }

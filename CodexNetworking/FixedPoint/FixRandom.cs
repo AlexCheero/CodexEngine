@@ -30,7 +30,8 @@ namespace CodexNetworking.FixedPoint
         public int NextInt(int maxExclusive) => (int)((NextUInt64() >> 32) * (ulong)maxExclusive >> 32);
 
         /// <summary>Uniform integer in [minInclusive, maxExclusive).</summary>
-        public int NextInt(int minInclusive, int maxExclusive) => minInclusive + NextInt(maxExclusive - minInclusive);
+        public int NextInt(int minInclusive, int maxExclusive) =>
+            (int)(minInclusive + (long)((NextUInt64() >> 32) * (ulong)((long)maxExclusive - minInclusive) >> 32));
 
         /// <summary>Uniform value in [0, 1) at full 16-bit resolution.</summary>
         public Fix64 NextFix() => Fix64.FromRaw((long)(NextUInt64() >> (64 - Fix64.FractionBits)));

@@ -616,7 +616,8 @@ namespace CodexNetworking.Sync.InputSync
             {
                 if (!serializer.Read(ref reader, out TInput input, IdentityEntityMap.Instance))
                     return false;
-                if (t < 0 || t < _startTick || Defaulted(peer, t) || buffer.IsConfirmed(t) || t >= tooFar)
+                // (settled ticks first: they may have left the ring, and a peer that replays its past sends them again)
+                if (t <= _confirmedThrough[peer] || t < _startTick || Defaulted(peer, t) || buffer.IsConfirmed(t) || t >= tooFar)
                     continue;
                 if (peer == _localPeer && !InClosedInterval(peer, t))
                     continue; // our current inputs are ours alone

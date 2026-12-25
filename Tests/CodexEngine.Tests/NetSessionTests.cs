@@ -33,6 +33,7 @@ static class NetSessionTests
             if (Outgoing != null) bytes = Outgoing(bytes);
             return bytes == null || inner.Send(bytes, to);
         }
+        public void Replay(byte[] data, in Address to) => inner.Send(data, to);
         public void Dispose() => inner.Dispose();
     }
 
@@ -534,5 +535,50 @@ static class NetSessionTests
         client.Disconnect();
         Until(() => host.ConnectedCount == 0);
         Check.That(hostLog.Log[^1] == "-0 RemoteRequest", "and it closes");
+    }
+
+    /// <summary>A denial is one datagram: when it is lost, the client's next try is answered again, not taken for a replayed token.</summary>
+    [Test]
+    public static void ALostDenialIsSentAgain()
+    {
+        foreach (bool tokens in new[] { false, true })
+            foreach (bool late in new[] { false, true })
+            {
+                var (hostConfig, clientConfig) = tokens ? TokenConfigs(() => 5) : (new NetConfig(), new NetConfig());
+                hostConfig.MaxClients = 1;
+                var s = new Setup(hostConfig, clients: 2, clientConfig: clientConfig);
+                var random = new XorShiftRandom(8);
+                void Connect(int i)
+                {
+                    if (tokens) s.Clients[i].Connect(Setup.HostAddress, s.Now, ConnectTokenFactory.Create(TokenKey, hostConfig.ProtocolId, (ulong)i, 100, random));
+                    else s.Clients[i].Connect(Setup.HostAddress, s.Now);
+                }
+                int swallowed = 0;
+                s.HostTap.Outgoing = bytes => Protocol.TryReadPrefix(bytes, hostConfig.ProtocolId, out var type) && type == PacketType.Denied && swallowed++ < 2 ? null : bytes;
+                Connect(0);
+                if (!late) s.Run(0.3); // (late: both are challenged while the slot is free, and one is refused at its answer)
+                Connect(1);
+                s.Run(3);
+                Check.That(s.Host.ConnectedCount == 1 && s.Logs.Count(l => l.Log is ["-0 ServerFull"]) == 1 && swallowed > 2, $"tokens {tokens}, late {late}: told in the end: {string.Join(", ", s.Logs.SelectMany(l => l.Log))}");
+                Check.That(s.Host.RejectedTokens == 0, "its token was never a replay");
+            }
+    }
+
+    /// <summary>Old datagrams sent again by somebody else do not keep a silent client connected.</summary>
+    [Test]
+    public static void ReplayedPacketsDoNotKeepASessionAlive()
+    {
+        var s = new Setup(Keyed());
+        s.Clients[0].Connect(Setup.HostAddress, 0);
+        s.Run(0.5);
+        var caught = new List<byte[]>();
+        s.Taps[0].Outgoing = bytes => { caught.Add(bytes); return bytes; };
+        s.Clients[0].TrySend(Payload(1, 40), out _);
+        s.Clients[0].TrySend(Payload(2, 3000), out _);
+        s.Run(0.2);
+        int whole = caught.Count;
+        s.Taps[0].Outgoing = _ => null;
+        s.Run(20, () => { foreach (var bytes in caught.Take(whole)) s.Taps[0].Replay(bytes, Setup.HostAddress); });
+        Check.That(s.HostLog.Log.Contains("-0 Timeout") && s.HostLog.Packets.Count == 2, $"timed out: {string.Join(", ", s.HostLog.Log)}");
     }
 }

@@ -139,6 +139,10 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Event messages queued for delivery so far.</summary>
         public long EventsQueued { get; private set; }
 
+        /// <summary>Events lost because a client's window and backlog were full (<see cref="StateSyncConfig.EventChannel"/>): a
+        /// client that no longer acknowledges, or more events than its link carries.</summary>
+        public long EventsDropped { get; private set; }
+
         public event Action<int> ClientConnected;
         public event Action<int> ClientDisconnected;
 
@@ -296,8 +300,10 @@ namespace CodexNetworking.Sync.StateSync
             {
                 if (!_connected[client])
                     continue;
-                EventsQueued += _writer.WriteEvents(client, _loop.World, _events[client], _eventScratch);
                 ReliableChannel channel = _events[client];
+                long refused = channel.Refused;
+                EventsQueued += _writer.WriteEvents(client, _loop.World, channel, _eventScratch);
+                EventsDropped += channel.Refused - refused;
                 double rtt = _host.GetStats(client).SmoothedRtt;
                 for (int i = 0; i < _config.MaxEventPacketsPerTick; i++)
                 {

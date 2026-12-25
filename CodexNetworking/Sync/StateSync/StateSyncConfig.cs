@@ -53,8 +53,13 @@ namespace CodexNetworking.Sync.StateSync
         /// </summary>
         public bool EventsCreateGhosts = true;
 
-        /// <summary>Reliable channel carrying event components (both sides must agree on the window).</summary>
-        public Transport.Reliable.ReliableChannelConfig EventChannel = new Transport.Reliable.ReliableChannelConfig { Window = 64, MaxMessageSize = 256 };
+        /// <summary>Client: network ids from here up are taken for a damaged packet (<see cref="GhostMap.IdLimit"/>). A server that
+        /// hands out more raises it together with its <see cref="GhostTable.IdLimit"/>.</summary>
+        public uint NetworkIdLimit = NetworkId.DefaultLimit;
+
+        /// <summary>Reliable channel carrying event components (both sides must agree on the window). Events beyond the window
+        /// wait in its backlog; beyond that they are dropped and counted (<see cref="StateSyncServer{TInput}.EventsDropped"/>).</summary>
+        public Transport.Reliable.ReliableChannelConfig EventChannel = new Transport.Reliable.ReliableChannelConfig { Window = 64, MaxMessageSize = 256, Backlog = 4096 };
 
         /// <summary>Reliable channel for the application's own messages, both ways (requests and their answers: a console
         /// line, a chat line); both sides must agree on the window.</summary>
@@ -78,6 +83,8 @@ namespace CodexNetworking.Sync.StateSync
                 throw new ArgumentOutOfRangeException(nameof(CongestedBudgetFraction));
             if (InterpolationDelayTicks < 0 || MaxEventPacketsPerTick < 1)
                 throw new ArgumentOutOfRangeException(nameof(InterpolationDelayTicks));
+            if (NetworkIdLimit < 2 || NetworkIdLimit > 1u << 30)
+                throw new ArgumentOutOfRangeException(nameof(NetworkIdLimit));
             EventChannel.Validate();
             MessageChannel.Validate();
         }

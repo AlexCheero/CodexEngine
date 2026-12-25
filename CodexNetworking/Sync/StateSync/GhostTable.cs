@@ -32,6 +32,9 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Decides when a released id comes back; null: never.</summary>
         public IGhostIdGate Gate;
 
+        /// <summary>Ids stay under this, as clients refuse the rest (<see cref="GhostMap.IdLimit"/>).</summary>
+        public uint IdLimit = NetworkId.DefaultLimit;
+
         /// <summary>Highest id handed out so far.</summary>
         public uint LastId => _next - 1;
 
@@ -52,6 +55,8 @@ namespace CodexNetworking.Sync.StateSync
                 _freeCount--;
                 Reused++;
             }
+            else if (_next >= IdLimit)
+                throw new InvalidOperationException($"all {IdLimit - 1} network ids are used: set Gate so that released ones come back, or raise IdLimit here and on the clients");
             else
                 id = _next++;
             if (id >= _entities.Length)
@@ -133,6 +138,10 @@ namespace CodexNetworking.Sync.StateSync
 
         public GhostMap(EcsWorld world) => _world = world ?? throw new ArgumentNullException(nameof(world));
 
+        /// <summary>Ids from here up are refused: no server hands them out (<see cref="GhostTable.IdLimit"/>), and tables on this
+        /// side are indexed by them.</summary>
+        public uint IdLimit = NetworkId.DefaultLimit;
+
         /// <summary>Ghosts currently mapped.</summary>
         public int Count => _count;
 
@@ -163,6 +172,8 @@ namespace CodexNetworking.Sync.StateSync
 
         public void Set(uint netId, Entity entity)
         {
+            if (netId >= IdLimit)
+                throw new ArgumentOutOfRangeException(nameof(netId));
             if (netId >= _entities.Length)
                 Array.Resize(ref _entities, Math.Max((int)netId + 1, _entities.Length * 2));
             if (_entities[netId].Val == 0)
@@ -199,7 +210,7 @@ namespace CodexNetworking.Sync.StateSync
         /// <see cref="NetworkId"/>, which the ghost's own snapshot fills in. Without it such a field
         /// reads as null, and a delta carries the null forward until the field changes on the server.
         /// A shell for a ghost that never becomes relevant stays empty (no despawn reaches a ghost the
-        /// client never acknowledged).
+        /// client was never sent).
         /// </summary>
         public bool ShellsForReferences;
 
@@ -213,7 +224,7 @@ namespace CodexNetworking.Sync.StateSync
         {
             if (TryGetEntity(netId, out entity))
                 return true;
-            if (!ShellsForReferences || netId == 0)
+            if (!ShellsForReferences || netId == 0 || netId >= IdLimit)
                 return false;
             int id = _world.Create();
             _world.Add(id, new NetworkId { Value = netId });

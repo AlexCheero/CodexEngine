@@ -583,4 +583,62 @@ static class NetTransportPartsTests
         for (int i = 0; i < 4; i++) a.Send(new byte[1], b.LocalAddress);
         Check.That(network.InFlight == 4, "its address and every buffer are free again");
     }
+
+    /// <summary>
+    /// The transport acknowledges a packet whether or not its messages were read, so a sender's window moves on while a slow reader
+    /// falls behind: nothing may be lost, and the channel must not stop for good.
+    /// </summary>
+    [Test]
+    public static void ASlowReaderLosesNothing()
+    {
+        var config = new ReliableChannelConfig { Window = 4, MaxMessageSize = 16 };
+        ReliableChannel sender = new(config), receiver = new(config);
+        var buffer = new byte[400];
+        ushort sequence = 0;
+        int sent = 0, got = 0;
+        void Read(int most) { while (most-- > 0 && receiver.TryDequeue(out var m)) { Check.That(BitConverter.ToInt32(m) == got && m.Length == 4 + got % 9, $"message {got}"); got++; } }
+        for (int round = 0; round < 50; round++)
+        {
+            for (int i = 0; i < 4; i++) { var m = new byte[4 + sent % 9]; BitConverter.TryWriteBytes(m, sent); Check.That(sender.TrySend(m), "room"); sent++; }
+            Check.That(sender.TryWritePacket(buffer, round, 0, out int size), "a packet");
+            sender.PacketSent(sequence);
+            receiver.OnPacket(buffer.AsSpan(0, size)); receiver.OnPacket(buffer.AsSpan(0, size));
+            sender.OnPacketAcked(sequence++);
+            Read(1);
+        }
+        Check.That(got == 50 && sent == 200, "it read one of four");
+        Read(1000);
+        Check.That(got == 200, $"the rest was kept: {got} of 200");
+        receiver.Reset();
+        Check.That(!receiver.TryPeek(out _), "reset");
+        // A message far ahead of anything a sender could have under way is not kept room for.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Check.That(receiver.OnPacket([1, 0xFF, 0x7F, 1, 0, 9]) && GC.GetAllocatedBytesForCurrentThread() - before < 1000, "ignored");
+    }
+
+    /// <summary>With a backlog, what does not fit the window waits its turn, in order, across the wrap of the ids.</summary>
+    [Test]
+    public static void ABacklogHoldsWhatTheWindowDoesNot()
+    {
+        var config = new ReliableChannelConfig { Window = 4, MaxMessageSize = 16, Backlog = 100 };
+        ReliableChannel sender = new(config), receiver = new(config);
+        var buffer = new byte[400];
+        ushort sequence = 0;
+        int sent = 0, got = 0;
+        bool Send() { var m = new byte[4 + sent % 9]; BitConverter.TryWriteBytes(m, sent); if (!sender.TrySend(m)) return false; sent++; return true; }
+        while (Send()) { }
+        Check.That(sent == 104 && sender.UnackedCount == 104 && !sender.CanSend && sender.Refused == 1, $"the window and the backlog are full: {sent}");
+        for (int round = 0; got < 70_000; round++)
+        {
+            Check.That(sender.TryWritePacket(buffer, round, 0, out int size), "a packet");
+            sender.PacketSent(sequence);
+            if (round % 7 == 3) sender.OnPacketLost(sequence++);
+            else { receiver.OnPacket(buffer.AsSpan(0, size)); sender.OnPacketAcked(sequence++); }
+            while (receiver.TryDequeue(out var m)) { Check.That(BitConverter.ToInt32(m) == got && m.Length == 4 + got % 9, $"message {got}"); got++; }
+            for (int i = 0; i < round % 9; i++) Send();
+        }
+        sender.Reset();
+        Check.That(sender.UnackedCount == 0 && sender.CanSend && !sender.TryWritePacket(buffer, 1e6, 0, out _), "reset");
+        Check.That(Throws<ArgumentOutOfRangeException>(() => new ReliableChannelConfig { Backlog = -1 }.Validate()), "validated");
+    }
 }

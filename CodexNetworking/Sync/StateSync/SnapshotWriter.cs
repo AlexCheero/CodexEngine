@@ -31,7 +31,7 @@ namespace CodexNetworking.Sync.StateSync
         private struct SentRecord
         {
             public int Tick;
-            public int Start;
+            public long Start;
             public int Count;
         }
 
@@ -41,6 +41,9 @@ namespace CodexNetworking.Sync.StateSync
             // Per net id: newest tick acked for this ghost, or -1 when the client does not know it.
             public int[] LastAcked = Array.Empty<int>();
             public bool[] DespawnPending = Array.Empty<bool>();
+            // Per net id: the client may have the ghost. True from its first snapshot, acknowledged or not (one the transport
+            // gave up may have arrived all the same), until a despawn or hide newer than all of them is acknowledged.
+            public bool[] MayHold = Array.Empty<bool>();
             // Per net id: tick of the last despawn or hide record sent, or -1. Snapshots from that
             // tick or earlier are no baseline any more: the client drops what they carried.
             public int[] GoneAt = Array.Empty<int>();
@@ -49,8 +52,9 @@ namespace CodexNetworking.Sync.StateSync
             public readonly SequenceBuffer<SentRecord> Sent;
             public readonly uint[] SentIds;
             public readonly int SentIdMask;
-            public int SentIdCursor;
-            public int StagedStart;
+            // Ids staged so far; the ring keeps the last SentIds.Length of them.
+            public long SentIdCursor;
+            public long StagedStart;
             public int StagedCount;
             public bool StagedPending;
             public int StagedTick;
@@ -73,6 +77,7 @@ namespace CodexNetworking.Sync.StateSync
                 int size = Math.Max((int)netId + 1, Math.Max(256, old * 2));
                 Array.Resize(ref LastAcked, size);
                 Array.Resize(ref DespawnPending, size);
+                Array.Resize(ref MayHold, size);
                 Array.Resize(ref GoneAt, size);
                 Array.Resize(ref LastSent, size);
                 for (int i = old; i < size; i++)
@@ -298,6 +303,7 @@ namespace CodexNetworking.Sync.StateSync
             {
                 state.LastAcked[i] = -1;
                 state.DespawnPending[i] = false;
+                state.MayHold[i] = false;
                 state.GoneAt[i] = -1;
                 state.LastSent[i] = -1;
             }
@@ -365,10 +371,10 @@ namespace CodexNetworking.Sync.StateSync
             cs.StagedTick = _tick;
             cs.StagedPending = true;
 
-            // 1. Despawns: ghosts the client knows that are gone.
+            // 1. Despawns: ghosts the client has, or may have, that are gone.
             for (uint netId = 1; netId < cs.LastAcked.Length && count < MaxGhostsPerPacket; netId++)
             {
-                if (cs.LastAcked[netId] < 0)
+                if (!cs.MayHold[netId])
                     continue;
                 bool alive = netId < _slotStamp.Length && _slotStamp[netId] == _tick;
                 if (alive)
@@ -398,8 +404,8 @@ namespace CodexNetworking.Sync.StateSync
                 if (Relevance != null && !Relevance.IsRelevant(client, _state, slot, netId))
                 {
                     _priority.Reset(client, netId);
-                    // Hide a ghost the client holds; repeated every snapshot until one is acknowledged.
-                    if (DespawnIrrelevant && cs.LastAcked[netId] >= 0 && count < MaxGhostsPerPacket)
+                    // Hide a ghost the client has or may have; repeated every snapshot until one is acknowledged.
+                    if (DespawnIrrelevant && cs.MayHold[netId] && count < MaxGhostsPerPacket)
                     {
                         int before = writer.BitsWritten;
                         writer.WriteBits(netId, _idBits);
@@ -476,6 +482,7 @@ namespace CodexNetworking.Sync.StateSync
                         System.Threading.Interlocked.Increment(ref _sameMasks);
                 }
                 cs.LastSent[netId] = _tick;
+                cs.MayHold[netId] = true;
                 Stage(cs, netId);
                 _priority.Reset(client, netId);
                 count++;
@@ -522,13 +529,22 @@ namespace CodexNetworking.Sync.StateSync
             if (!cs.Sent.Exists(sequence))
                 return;
             ref SentRecord record = ref cs.Sent.Get(sequence);
+            if (cs.SentIdCursor - record.Start > cs.SentIds.Length)
+            {
+                // Later packets wrote over its ids: as good as lost, which costs a larger delta. Reading on would count
+                // other packets' ghosts as received.
+                cs.Sent.Remove(sequence);
+                return;
+            }
             for (int i = 0; i < record.Count; i++)
             {
-                uint id = cs.SentIds[(record.Start + i) & cs.SentIdMask];
+                uint id = cs.SentIds[(int)(record.Start + i) & cs.SentIdMask];
                 if ((id & DespawnFlag) != 0)
                 {
                     uint netId = id & ~DespawnFlag;
                     cs.Ensure(netId);
+                    if (cs.LastSent[netId] <= record.Tick)
+                        cs.MayHold[netId] = false;
                     // A hide that the ghost outlived (it came back and newer data was acknowledged
                     // since) says nothing about what the client holds now.
                     if (cs.LastAcked[netId] <= record.Tick)
@@ -555,7 +571,7 @@ namespace CodexNetworking.Sync.StateSync
         public int ForgetTicks = 2 * ReplicationRegistry.ReceivedHistoryLength;
 
         /// <summary>
-        /// The client holds nothing of the ghost with this id: it never acknowledged it or acknowledged its despawn, and
+        /// The client holds nothing of the ghost with this id: it was never sent it or acknowledged its despawn, and
         /// nothing of it was sent in the last <see cref="ForgetTicks"/> ticks. A released id may be reused once this is
         /// true for every connected client (<see cref="IGhostIdGate"/>).
         /// </summary>
@@ -564,7 +580,7 @@ namespace CodexNetworking.Sync.StateSync
             ClientState cs = _clients[client];
             if (netId >= cs.LastAcked.Length)
                 return true;
-            return cs.LastAcked[netId] < 0 && !cs.DespawnPending[netId] && (cs.LastSent[netId] < 0 || _tick - cs.LastSent[netId] > ForgetTicks);
+            return !cs.MayHold[netId] && cs.LastAcked[netId] < 0 && !cs.DespawnPending[netId] && (cs.LastSent[netId] < 0 || _tick - cs.LastSent[netId] > ForgetTicks);
         }
 
         /// <summary>Newest tick the client acknowledged for a ghost, or -1.</summary>
@@ -718,8 +734,8 @@ namespace CodexNetworking.Sync.StateSync
 
         private static void Stage(ClientState cs, uint id)
         {
-            cs.SentIds[cs.SentIdCursor & cs.SentIdMask] = id;
-            cs.SentIdCursor = (cs.SentIdCursor + 1) & cs.SentIdMask;
+            cs.SentIds[(int)cs.SentIdCursor & cs.SentIdMask] = id;
+            cs.SentIdCursor++;
             cs.StagedCount++;
         }
 

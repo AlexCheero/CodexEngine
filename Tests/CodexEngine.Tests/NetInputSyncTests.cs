@@ -544,4 +544,32 @@ static class NetInputSyncTests
         var big = new InputSyncSession<Pad>(new EcsWorld(), new Game(1), Registry(), new InputSyncConfig { PeerCount = 64, MaxIntervalsPerPeer = 16 }, 0);
         Check.That(Throws(() => new InputSyncRelayHost<Pad>(new NetConfig { MaxFragments = 2, Mtu = 1200 }, relay.Net.CreateSocket(Address.Loopback(4)), new XorShiftRandom(1), big)) && Throws(() => new InputSyncRelayHost<Pad>(new NetConfig { Mtu = 500 }, relay.Net.CreateSocket(Address.Loopback(5)), new XorShiftRandom(1), relay.Session)), "a table or a join message that does not fit");
     }
+
+    /// <summary>The same link connecting again introduces itself anew: it gets its old index and a new session at the host's tick.</summary>
+    [Test]
+    public static void ALinkReconnectsUnderItsIdentity()
+    {
+        foreach (var mode in new[] { JoinMode.Snapshot, JoinMode.InputReplay })
+        {
+            var config = new InputSyncConfig { PeerCount = 3, HashInterval = 10, PeerTimeout = 1, JoinMode = mode, KeepInputLog = mode == JoinMode.InputReplay };
+            var relay = new Relay(config, 5, NetworkConditions.Create(0.02, 0.01, 0.03, 0));
+            var a = relay.Join();
+            var b = relay.Join();
+            relay.Run(300);
+            int peer = b.Link.Peer;
+            var before = b.Link.Session;
+            Check.That(a.Link.Joined && b.Link.Joined, "both in");
+            for (int again = 1; again <= 3; again++) // (three times: by then its first inputs have left the host's ring)
+            {
+                b.Link.Client.Disconnect();
+                relay.Run(120);
+                Check.That(relay.Session.IsPeerDropped(peer) && b.Link.Session == before, $"{mode}: gone, its last session still there to look at");
+                b.Link.Connect(HostAddress, relay.Now);
+                relay.Run(300);
+                Check.That(b.Link.Joined && b.Link.Peer == peer && b.Link.Session != before && relay.Host.Rejoins == again, $"{mode}: back as the same peer in a new session");
+                before = b.Link.Session;
+                relay.Verify($"{mode}, it came back");
+            }
+        }
+    }
 }

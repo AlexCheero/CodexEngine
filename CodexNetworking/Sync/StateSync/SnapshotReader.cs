@@ -132,7 +132,7 @@ namespace CodexNetworking.Sync.StateSync
 
             for (int g = 0; g < header.GhostCount; g++)
             {
-                if (!reader.ReadBits(header.IdBits, out uint netId) || !reader.ReadBits(2, out uint kind) || netId == 0)
+                if (!reader.ReadBits(header.IdBits, out uint netId) || !reader.ReadBits(2, out uint kind) || netId == 0 || netId >= map.IdLimit)
                     return false;
                 if (kind == 0)
                 {

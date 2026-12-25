@@ -6,9 +6,13 @@ namespace CodexNetworking.Transport.Reliable
     /// <summary>Tuning for one <see cref="ReliableChannel"/>. Both ends must use the same Window.</summary>
     public sealed class ReliableChannelConfig
     {
-        /// <summary>Messages that may be unacknowledged at once. Power of two, at most 16384. The receive
-        /// side is sized the same, which is what keeps every in-flight message inside the receiver's window.</summary>
+        /// <summary>Messages that may be unacknowledged at once. Power of two, at most 16384. The receive side starts
+        /// at the same size and grows when its reader falls behind.</summary>
         public int Window = 64;
+
+        /// <summary>Messages that wait for room in the window, for bursts whose sender cannot try again later. 0: a full window
+        /// refuses the message. The memory is taken when it is first needed.</summary>
+        public int Backlog;
 
         /// <summary>Largest message. Must fit in one packet with the 5 bytes of framing.</summary>
         public int MaxMessageSize = 512;
@@ -29,6 +33,8 @@ namespace CodexNetworking.Transport.Reliable
         {
             if (!IsPowerOfTwo(Window) || Window > 16384)
                 throw new ArgumentOutOfRangeException(nameof(Window));
+            if (Backlog < 0)
+                throw new ArgumentOutOfRangeException(nameof(Backlog));
             if (MaxMessageSize < 1 || MaxMessageSize > ushort.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(MaxMessageSize));
             if (MaxMessagesPerPacket < 1 || MaxMessagesPerPacket > 255)
@@ -49,7 +55,9 @@ namespace CodexNetworking.Transport.Reliable
     /// <see cref="NetClient"/>, reports the resulting sequence with <see cref="PacketSent"/>, and routes
     /// the transport's acked/lost callbacks and received payloads back in. Messages are delivered in
     /// send order with <see cref="TryDequeue"/>. One instance per connection, serving both directions.
-    /// All buffers are allocated in the constructor.
+    /// The window's buffers are allocated in the constructor. The transport acknowledges a packet whether or not its messages
+    /// were dequeued yet, so the sender does not wait for a slow reader: what it did not dequeue is kept here, in up to
+    /// <see cref="MostHeld"/> messages. Dequeue regularly.
     /// </summary>
     public sealed class ReliableChannel
     {
@@ -72,6 +80,12 @@ namespace CodexNetworking.Transport.Reliable
             public byte[] Data;
         }
 
+        private struct WaitingEntry
+        {
+            public int Length;
+            public byte[] Data;
+        }
+
         private struct PacketEntry
         {
             public int Start;
@@ -81,10 +95,14 @@ namespace CodexNetworking.Transport.Reliable
         /// <summary>Per packet: message count. Per message: u16 id, u16 length.</summary>
         public const int PacketHeaderSize = 1;
         public const int MessageHeaderSize = 4;
+        /// <summary>Messages kept for a reader that does not dequeue them. Beyond them messages are lost and the channel stops.</summary>
+        public const int MostHeld = 16384;
 
         private readonly ReliableChannelConfig _config;
         private readonly SendEntry[] _send;
-        private readonly ReceiveEntry[] _receive;
+        private ReceiveEntry[] _receive; // a power of two, from Window up to MostHeld
+        private WaitingEntry[] _waiting = Array.Empty<WaitingEntry>(); // a ring, grown up to Backlog
+        private int _waitingHead, _waitingCount;
         private readonly int _windowMask;
         private readonly SequenceBuffer<PacketEntry> _packets;
         private readonly ushort[] _packetIds;
@@ -119,9 +137,14 @@ namespace CodexNetworking.Transport.Reliable
         public ReliableChannelConfig Config => _config;
 
         /// <summary>Messages sent but not yet acknowledged, including ones waiting for their first send.</summary>
-        public int UnackedCount => (ushort)(_nextSendId - _oldestUnacked);
+        public int UnackedCount => InWindow + _waitingCount;
 
-        public bool CanSend => UnackedCount < _config.Window;
+        public bool CanSend => UnackedCount < _config.Window + _config.Backlog;
+
+        /// <summary>Messages refused because the window and the backlog were full.</summary>
+        public long Refused { get; private set; }
+
+        private int InWindow => (ushort)(_nextSendId - _oldestUnacked);
 
         /// <summary>Smallest payload <see cref="TryWritePacket"/> can use for a message of the given size.</summary>
         public static int PacketSizeFor(int messageLength) => PacketHeaderSize + MessageHeaderSize + messageLength;
@@ -129,10 +152,11 @@ namespace CodexNetworking.Transport.Reliable
         public void Reset()
         {
             for (int i = 0; i < _send.Length; i++)
-            {
                 _send[i].Used = false;
+            for (int i = 0; i < _receive.Length; i++)
                 _receive[i].Used = false;
-            }
+            _waitingHead = 0;
+            _waitingCount = 0;
             _packets.Clear();
             _packetIdCursor = 0;
             _stagedCount = 0;
@@ -142,11 +166,53 @@ namespace CodexNetworking.Transport.Reliable
             _nextDeliverId = 0;
         }
 
-        /// <summary>Queues a message. False when it is empty, too large, or the window is full.</summary>
+        /// <summary>Queues a message. False when it is empty, too large, or the window and the backlog are full.</summary>
         public bool TrySend(ReadOnlySpan<byte> message)
         {
-            if (message.Length == 0 || message.Length > _config.MaxMessageSize || !CanSend)
+            if (message.Length == 0 || message.Length > _config.MaxMessageSize)
                 return false;
+            if (!CanSend)
+            {
+                Refused++;
+                return false;
+            }
+            if (_waitingCount > 0 || InWindow >= _config.Window)
+                Wait(message);
+            else
+                Admit(message);
+            return true;
+        }
+
+        private void Wait(ReadOnlySpan<byte> message)
+        {
+            if (_waitingCount == _waiting.Length)
+            {
+                var grown = new WaitingEntry[Math.Min(_config.Backlog, Math.Max(16, _waiting.Length * 2))];
+                for (int i = 0; i < _waitingCount; i++)
+                    grown[i] = _waiting[(_waitingHead + i) % _waiting.Length];
+                _waiting = grown;
+                _waitingHead = 0;
+            }
+            ref WaitingEntry entry = ref _waiting[(_waitingHead + _waitingCount++) % _waiting.Length];
+            if (entry.Data == null || entry.Data.Length < message.Length)
+                entry.Data = new byte[message.Length];
+            entry.Length = message.Length;
+            message.CopyTo(entry.Data);
+        }
+
+        private void AdmitWaiting()
+        {
+            while (_waitingCount > 0 && InWindow < _config.Window)
+            {
+                ref WaitingEntry entry = ref _waiting[_waitingHead];
+                Admit(new ReadOnlySpan<byte>(entry.Data, 0, entry.Length));
+                _waitingHead = (_waitingHead + 1) % _waiting.Length;
+                _waitingCount--;
+            }
+        }
+
+        private void Admit(ReadOnlySpan<byte> message)
+        {
             ushort id = _nextSendId++;
             ref SendEntry entry = ref _send[id & _windowMask];
             entry.Used = true;
@@ -156,7 +222,6 @@ namespace CodexNetworking.Transport.Reliable
             entry.Length = message.Length;
             entry.LastSent = double.NegativeInfinity;
             message.CopyTo(entry.Data);
-            return true;
         }
 
         /// <summary>
@@ -248,6 +313,7 @@ namespace CodexNetworking.Transport.Reliable
                 head.Used = false;
                 _oldestUnacked++;
             }
+            AdmitWaiting();
         }
 
         /// <summary>Route <see cref="NetListener.OnPacketLost"/> here. Unknown sequences are ignored.</summary>
@@ -301,7 +367,7 @@ namespace CodexNetworking.Transport.Reliable
         /// <summary>Next message in order without consuming it, or false.</summary>
         public bool TryPeek(out ReadOnlySpan<byte> message)
         {
-            ref ReceiveEntry entry = ref _receive[_nextDeliverId & _windowMask];
+            ref ReceiveEntry entry = ref _receive[_nextDeliverId & (_receive.Length - 1)];
             if (!entry.Used || entry.Id != _nextDeliverId)
             {
                 message = default;
@@ -314,7 +380,7 @@ namespace CodexNetworking.Transport.Reliable
         /// <summary>Consumes the message <see cref="TryPeek"/> returned.</summary>
         public void Dequeue()
         {
-            ref ReceiveEntry entry = ref _receive[_nextDeliverId & _windowMask];
+            ref ReceiveEntry entry = ref _receive[_nextDeliverId & (_receive.Length - 1)];
             if (!entry.Used || entry.Id != _nextDeliverId)
                 return;
             entry.Used = false;
@@ -325,15 +391,31 @@ namespace CodexNetworking.Transport.Reliable
         {
             if (SequenceMath.LessThan(id, _nextDeliverId))
                 return; // already delivered
-            if (SequenceMath.Diff(id, _nextDeliverId) >= _config.Window)
-                return; // peer window larger than ours; cannot hold it
-            ref ReceiveEntry entry = ref _receive[id & _windowMask];
+            int ahead = SequenceMath.Diff(id, _nextDeliverId);
+            if (ahead >= MostHeld)
+                return; // nobody reads, or the packet is not from a sender with our window
+            if (ahead >= _receive.Length)
+                Hold(ahead + 1);
+            ref ReceiveEntry entry = ref _receive[id & (_receive.Length - 1)];
             if (entry.Used)
-                return; // duplicate (the window invariant guarantees entry.Id == id)
+                return; // duplicate (ids less than the ring's length apart never share an entry)
+            entry.Data ??= new byte[_config.MaxMessageSize];
             entry.Used = true;
             entry.Id = id;
             entry.Length = bytes.Length;
             bytes.CopyTo(entry.Data);
+        }
+
+        // The reader is behind: a larger ring, each held message at its place in it.
+        private void Hold(int count)
+        {
+            var grown = new ReceiveEntry[NextPowerOfTwo(count)];
+            for (int i = 0; i < _receive.Length; i++)
+            {
+                ushort id = (ushort)(_nextDeliverId + i);
+                grown[id & (grown.Length - 1)] = _receive[id & (_receive.Length - 1)];
+            }
+            _receive = grown;
         }
 
         private void MarkForResend(ushort id)

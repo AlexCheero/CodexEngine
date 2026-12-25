@@ -211,7 +211,13 @@ namespace CodexNetworking.Transport
                     return;
                 }
                 long unixNow = _config.UnixTime();
-                if (expiresAt <= unixNow || _replay.SeenOrRemember(token, expiresAt, unixNow))
+                if (expiresAt <= unixNow)
+                {
+                    RejectedTokens++;
+                    return;
+                }
+                // (a full server does not use the token up: the denial may be lost, and the client asks again with it)
+                if (_connectedCount < _clients.Length && _replay.SeenOrRemember(token, expiresAt, unixNow))
                 {
                     RejectedTokens++;
                     return;
@@ -269,13 +275,14 @@ namespace CodexNetworking.Transport
                 }
             }
 
-            _pending[pending].Used = false;
             int slot = FindFreeClient();
             if (slot < 0)
             {
+                // (still pending until it times out: when the denial is lost, the client's next answer gets another)
                 SendDenied(from, clientSalt, DisconnectReason.ServerFull, secret);
                 return;
             }
+            _pending[pending].Used = false;
             Connection client = _clients[slot];
             client.Begin(from, clientSalt, serverSalt, now, secret, true);
             _clientIds[slot] = _pending[pending].ClientId;

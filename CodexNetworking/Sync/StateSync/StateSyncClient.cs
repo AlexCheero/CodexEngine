@@ -76,7 +76,7 @@ namespace CodexNetworking.Sync.StateSync
             _loop = new SimulationLoop(world, new StepAdapter { Owner = this }, simulation, config.ClientHistoryCapacity);
             // (a rollback re-predicts component values; ghosts are made and deleted by snapshots, never by a restore)
             _loop.History.ValuesOnly = true;
-            _map = new GhostMap(world);
+            _map = new GhostMap(world) { IdLimit = config.NetworkIdLimit };
             _reader = new SnapshotReader(replication);
             _inputs = new InputBuffer<TInput>(config.InputBufferCapacity);
             _events = new ReliableChannel(config.EventChannel);
@@ -160,6 +160,14 @@ namespace CodexNetworking.Sync.StateSync
                 count++;
             if (count == 0)
                 return;
+            // (large inputs: as many of the newest as fit one packet)
+            while (count > 0 && !TrySendInputs(newest, count))
+                count--;
+        }
+
+        // False when the last `count` inputs do not fit one packet.
+        private bool TrySendInputs(int newest, int count)
+        {
             _scratch[0] = StateSyncPacket.Primary;
             var writer = new BitWriter(new Span<byte>(_scratch, 1, _scratch.Length - 1));
             writer.WriteInt32(newest);
@@ -176,8 +184,10 @@ namespace CodexNetworking.Sync.StateSync
                     serializer.WriteDelta(ref writer, previous, input, IdentityEntityMap.Instance);
                 previous = input;
             }
-            if (!writer.Overflowed)
-                _client.TrySend(new ReadOnlySpan<byte>(_scratch, 0, writer.Flush() + 1), out _);
+            if (writer.Overflowed)
+                return false;
+            _client.TrySend(new ReadOnlySpan<byte>(_scratch, 0, writer.Flush() + 1), out _);
+            return true;
         }
 
         /// <summary>Queues an application message to the server, sent reliably and in order by the next
@@ -331,7 +341,7 @@ namespace CodexNetworking.Sync.StateSync
             while (_events.TryPeek(out ReadOnlySpan<byte> message))
             {
                 var reader = new BitReader(message);
-                if (!reader.ReadUInt32(out uint netId) || !reader.ReadBits(8, out uint rawIndex) || !reader.ReadInt32(out _))
+                if (!reader.ReadUInt32(out uint netId) || netId == 0 || netId >= _map.IdLimit || !reader.ReadBits(8, out uint rawIndex) || !reader.ReadInt32(out _))
                 {
                     _events.Dequeue();
                     continue;

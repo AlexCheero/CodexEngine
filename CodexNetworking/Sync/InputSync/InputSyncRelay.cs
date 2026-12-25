@@ -478,7 +478,8 @@ namespace CodexNetworking.Sync.InputSync
     /// the session through the factory (started from the host's snapshot, or from tick 0 in replay
     /// mode) and then exchanges packets with the host, which forwards them to the other peers. The
     /// factory receives the peer index and must return a session whose world is the game's initial
-    /// world; a snapshot join replaces that world's contents.
+    /// world; a snapshot join replaces that world's contents. It is called again after a reconnect: a new
+    /// connection introduces itself with the same <see cref="Identity"/> and starts a new session.
     /// </summary>
     public sealed class InputSyncClientLink<TInput> : NetListener, IDisposable where TInput : unmanaged
     {
@@ -518,7 +519,7 @@ namespace CodexNetworking.Sync.InputSync
 
         public NetClient Client => _client;
 
-        /// <summary>Null until the host's join data arrived.</summary>
+        /// <summary>Null until the host's join data arrived. After a disconnect the last session stays until the link connects again.</summary>
         public InputSyncSession<TInput> Session => _session;
 
         public int Peer => _peer;
@@ -559,10 +560,21 @@ namespace CodexNetworking.Sync.InputSync
                 Send(InputSyncPacket.Hash, size);
         }
 
-        public override void OnDisconnected(int connection, DisconnectReason reason)
+        public override void OnConnected(int connection)
+        {
+            // The host knows nothing of this connection yet: say Hello again and wait for new join data.
+            _peer = -1;
+            _session = null;
+            ForgetJoin();
+        }
+
+        public override void OnDisconnected(int connection, DisconnectReason reason) => ForgetJoin();
+
+        private void ForgetJoin()
         {
             _snapshot = null;
             _snapshotOffset = 0;
+            _snapshotSize = 0;
             _join.Reset();
         }
 
@@ -628,14 +640,17 @@ namespace CodexNetworking.Sync.InputSync
                     _joinMode = (JoinMode)message[1];
                     _joinTick = InputSyncRelayHost<TInput>.ReadInt32(message, 2);
                     int bytes = InputSyncRelayHost<TInput>.ReadInt32(message, 6);
-                    _snapshot = bytes > 0 ? new byte[bytes] : null;
+                    // (grown as the chunks arrive: the size is only what the packet says)
+                    _snapshot = bytes > 0 ? new byte[Math.Min(bytes, 1 << 16)] : null;
                     _snapshotSize = Math.Max(bytes, 0);
                     _snapshotOffset = 0;
                     return;
                 case JoinMessage.Chunk:
                     int length = message.Length - 1;
-                    if (_snapshot == null || _snapshotOffset + length > _snapshot.Length)
+                    if (_snapshot == null || length > _snapshotSize - _snapshotOffset)
                         return;
+                    if (_snapshotOffset + length > _snapshot.Length)
+                        Array.Resize(ref _snapshot, (int)Math.Min(_snapshotSize, Math.Max(_snapshotOffset + length, _snapshot.Length * 2L)));
                     message.Slice(1).CopyTo(new Span<byte>(_snapshot, _snapshotOffset, length));
                     _snapshotOffset += length;
                     return;
@@ -643,10 +658,10 @@ namespace CodexNetworking.Sync.InputSync
                     InputSyncSession<TInput> session = _createSession(_peer);
                     if (_joinMode == JoinMode.Snapshot)
                     {
-                        if (_snapshot == null || _snapshotOffset != _snapshot.Length)
+                        if (_snapshot == null || _snapshotOffset != _snapshotSize)
                             return;
                         var state = new WorldState();
-                        if (!state.Deserialize(_snapshot, session.World))
+                        if (!state.Deserialize(new ReadOnlySpan<byte>(_snapshot, 0, _snapshotSize), session.World))
                             return;
                         session.StartFromHost(state, _joinTick);
                     }

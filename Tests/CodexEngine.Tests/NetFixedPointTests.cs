@@ -281,4 +281,14 @@ static class NetFixedPointTests
         Near(actual.Y.ToDouble(), y, tolerance, "y");
         Near(actual.Z.ToDouble(), z, tolerance, "z");
     }
+
+    [Test]
+    public static void ARandomRangeMayBeWiderThanAnInt()
+    {
+        FixRandom wide = new(3), same = new(3), plain = new(3);
+        int low = 0, high = 0;
+        for (int i = 0; i < 1000; i++) { int v = wide.NextInt(-2_000_000_000, 2_000_000_000); Check.That(v is >= -2_000_000_000 and < 2_000_000_000, $"{v}"); if (v < -1_000_000_000) low++; if (v > 1_000_000_000) high++; }
+        Check.That(low is > 200 and < 300 && high is > 200 and < 300, $"spread evenly: {low}, {high}");
+        for (int i = 0; i < 1000; i++) Check.That(same.NextInt(-7, 50) == -7 + plain.NextInt(57), "a usual range gives what it always gave");
+    }
 }

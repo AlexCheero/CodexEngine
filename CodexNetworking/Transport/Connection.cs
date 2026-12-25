@@ -163,7 +163,7 @@ namespace CodexNetworking.Transport
                 _anyReceived = true;
             }
 
-            LastReceiveTime = now;
+            // (LastReceiveTime moves only for what was not received before: a replayed datagram is no sign of life)
             if (header.Type == PacketType.Disconnect)
                 return false;
 
@@ -181,6 +181,7 @@ namespace CodexNetworking.Transport
                     return true; // listener disconnected us from a callback
                 if (Acks.HasReceived(header.Sequence))
                     return true; // a duplicate fragment of a message already delivered
+                LastReceiveTime = now;
                 if (Fragments.TryAdd(header.Sequence, header.FragmentIndex, header.FragmentCount, body, out ReadOnlySpan<byte> message) &&
                     Acks.OnReceive(header.Sequence, now, 0))
                     listener.OnPacket(index, header.Sequence, message);
@@ -189,6 +190,7 @@ namespace CodexNetworking.Transport
 
             if (!Acks.OnReceive(header.Sequence, now, datagram.Length))
                 return true; // duplicate or stale: its acks were already applied
+            LastReceiveTime = now;
             Acks.ProcessAcks(header.Ack, header.AckBits, now, listener, index);
             if (State != ConnectionState.Connected)
                 return true;

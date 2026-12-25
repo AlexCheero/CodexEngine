@@ -697,4 +697,98 @@ static class NetSnapshotTests
         b.Writer.ClearEvents(b.Server);
         Check.That(!b.Server.Have<Bang>(a) && !b.Server.Have<Bang>(none), "cleared from the world");
     }
+
+    /// <summary>A snapshot that arrived though the transport gave it up: the ghosts it brought are still taken away when they die or are hidden.</summary>
+    [Test]
+    public static void AGhostWhoseSnapshotWasWronglyGivenUpIsRemoved()
+    {
+        foreach (bool hide in new[] { false, true })
+        {
+            var b = new Bench(3) { Loss = 0, Delay = 0 };
+            var relevance = new ExplicitRelevance(1);
+            b.Writer.Relevance = relevance; b.Writer.DespawnIrrelevant = true;
+            b.Ghosts.Gate = new Gate(b.Writer);
+            var client = b.Peers[0];
+            int id = b.Spawn();
+            uint net = b.Server.Get<NetworkId>(id).Value;
+            var buffer = new byte[1024];
+            ushort sequence = 0;
+            int Send(bool arrives, bool? reported)
+            {
+                b.Tick++;
+                b.History.Save(b.Server, b.Tick); b.History.TryGet(b.Tick, out var state);
+                b.Writer.BeginTick(state, b.Tick);
+                int size = b.Writer.WriteSnapshot(0, b.History, 0, buffer);
+                if (size == 0) return 0;
+                b.Writer.OnPacketSent(0, ++sequence);
+                if (arrives) Check.That(client.Reader.Apply(client.World, client.Map, buffer.AsSpan(0, size), out _), "it reads");
+                if (reported == true) b.Writer.OnPacketAcked(0, sequence);
+                if (reported == false) b.Writer.OnPacketLost(0, sequence);
+                return size;
+            }
+            Send(arrives: true, reported: false);
+            Check.That(client.Map.TryGetEntity(net, out _) && b.Writer.LastAckedTick(0, net) == -1, "the client has it, the server does not know");
+            if (hide) relevance.Hide(0, net); else b.Kill(id);
+            for (int i = 0; i < 200; i++) { b.Tick++; b.History.Save(b.Server, b.Tick); }
+            b.History.TryGet(b.Tick, out var later); b.Writer.BeginTick(later, b.Tick);
+            Check.That(!b.Writer.HasForgotten(0, net), "so its id is not free, however long ago that was");
+            Check.That(Send(arrives: false, reported: false) > 0 && Send(arrives: true, reported: true) > 0, "it is told until it says it heard");
+            Check.That(!client.Map.TryGetEntity(net, out _) && client.Map.Count == 0, $"gone (hidden: {hide})");
+            Check.That(Send(true, true) == 0, "and that is all");
+            if (!hide) continue;
+            relevance.Show(0, net);
+            Send(true, true);
+            Check.That(client.Map.TryGetEntity(net, out _) && b.Writer.LastAckedTick(0, net) == b.Tick, "shown again");
+        }
+    }
+
+    /// <summary>An id no server hands out is a damaged packet: refused before any table grows to hold it.</summary>
+    [Test]
+    public static void HugeNetworkIdsAreRefused()
+    {
+        var (_, replication) = Registries();
+        foreach (uint net in new[] { NetworkId.DefaultLimit, 100_000_000u, 0x7FFFFFFFu, 0x80000000u, uint.MaxValue })
+            foreach (uint kind in new[] { 0u, 1u, 2u })
+                foreach (bool apply in new[] { true, false })
+                {
+                    var world = new EcsWorld(); var map = new GhostMap(world); var reader = new SnapshotReader(replication);
+                    var bytes = new byte[64];
+                    var w = new BitWriter(bytes);
+                    w.WriteInt32(5); w.WriteBits(0, 16); w.WriteSignedBits(0, 8); w.WriteBits(1, 16); w.WriteBits(32, SnapshotWriter.IdBitsBits);
+                    w.WriteBits(net, 32); w.WriteBits(kind, 2);
+                    w.Flush();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    Check.That(!reader.Apply(world, map, bytes, out _, apply), $"{net} is refused");
+                    long took = GC.GetAllocatedBytesForCurrentThread() - before;
+                    Check.That(took < 10_000 && map.Count == 0 && map.Capacity <= 256, $"{net}: {took} bytes");
+                }
+        var here = new EcsWorld();
+        var small = new GhostMap(here) { ShellsForReferences = true, IdLimit = 10 };
+        Check.That(small.TryToLocal(9, out _) && !small.TryToLocal(10, out _) && !small.TryToLocal(uint.MaxValue, out _) && small.ShellsMade == 1, "nor does a reference make one");
+        var table = new GhostTable(here) { IdLimit = 3 };
+        table.Register(here.Create()); table.Register(here.Create());
+        bool thrown = false;
+        try { table.Register(here.Create()); } catch (InvalidOperationException) { thrown = true; }
+        Check.That(thrown && table.LastId == 2, "a server that runs out says so, rather than sending what clients refuse");
+    }
+
+    /// <summary>More ghosts in the packets under way than the ring of sent ids holds: an acknowledgement whose ids are overwritten counts for nothing.</summary>
+    [Test]
+    public static void AnAcknowledgementWithOverwrittenIdsIsIgnored()
+    {
+        var b = new Bench(5);
+        // Room for 1 packet x 256 ids: the second packet of 200 wraps over the first one's.
+        var writer = new SnapshotWriter(b.Replication, b.Simulation, 1, 1);
+        for (int i = 0; i < 400; i++) b.Spawn();
+        var buffer = new byte[1 << 16];
+        b.Tick = 1;
+        b.History.Save(b.Server, 1); b.History.TryGet(1, out var state);
+        writer.BeginTick(state, 1);
+        writer.WriteSnapshot(0, b.History, 0, buffer);
+        writer.OnPacketSent(0, 1);
+        writer.OnPacketAcked(0, 1);
+        int acked = 0;
+        for (uint id = 1; id <= 400; id++) if (writer.LastAckedTick(0, id) >= 0) acked++;
+        Check.That(acked == 0, $"{acked} of 400 ghosts count as received by a record that lost some of its ids");
+    }
 }
