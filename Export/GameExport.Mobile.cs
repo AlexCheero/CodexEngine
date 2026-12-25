@@ -186,9 +186,8 @@ public sealed partial class GameExport
         // (it may lie under the game's folder, whose settings for its projects are not meant for this one)
         foreach (string none in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" }) File.WriteAllText(Path.Combine(shell, none), "<Project />\n");
         static string Quoted(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
-        File.WriteAllText(Path.Combine(shell, "Start.cs"), Source(IsAndroid ? "Android.cs" : "IOS.cs").Replace("\"@Title\"", Quoted(settings.Product)).Replace("\"@Assembly\"", Quoted(assembly))
-            .Replace("\"@Orientations\"", Quoted(Phone.Orientation switch { ExportOrientation.Landscape => "LandscapeLeft LandscapeRight", ExportOrientation.Portrait => "Portrait", _ => "LandscapeLeft LandscapeRight Portrait" }))
-            .Replace("ScreenOrientation.Unspecified", Phone.Orientation switch { ExportOrientation.Landscape => "ScreenOrientation.SensorLandscape", ExportOrientation.Portrait => "ScreenOrientation.Portrait", _ => "ScreenOrientation.FullSensor" }));
+        File.WriteAllText(Path.Combine(shell, "Start.cs"), Source(IsAndroid ? "Android.cs" : "IOS.cs").Replace("\"@Assembly\"", Quoted(assembly))
+            .Replace("\"@Orientations\"", Quoted(Phone.Orientation switch { ExportOrientation.Landscape => "LandscapeLeft LandscapeRight", ExportOrientation.Portrait => "Portrait", _ => "LandscapeLeft LandscapeRight Portrait" })));
         File.WriteAllText(app, IsAndroid ? AndroidProject(executable, version) : IosProject(executable, version));
         byte[] icon = settings.Icon == null ? null : File.ReadAllBytes(IconPath());
         void Put(string path, byte[] data) { path = Path.Combine(shell, path); Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllBytes(path, data); }
@@ -204,7 +203,18 @@ public sealed partial class GameExport
                   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00403000" android:required="true" />
                   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
                   <uses-feature android:name="android.hardware.gamepad" android:required="false" />
-                {(talks ? "  <uses-permission android:name=\"android.permission.INTERNET\" />\n" : "")}  <application android:label="{SecurityElement.Escape(settings.Product)}"{(icon != null ? " android:icon=\"@mipmap/ic_launcher\"" : "")} android:appCategory="game" android:allowBackup="true" />
+                {(talks ? "  <uses-permission android:name=\"android.permission.INTERNET\" />\n" : "")}  <application android:label="{SecurityElement.Escape(settings.Product)}"{(icon != null ? " android:icon=\"@mipmap/ic_launcher\"" : "")} android:appCategory="game" android:allowBackup="true">
+                    <!-- A change that configChanges does not name ends the game: Android makes the activity anew, and SDL does not start twice. (It is here and
+                         not in Start.cs because .NET's tools leave out the names they do not know.) -->
+                    <activity android:name="codexshell.GameActivity" android:label="{SecurityElement.Escape(settings.Product)}" android:exported="true" android:launchMode="singleInstance"
+                        android:screenOrientation="{Phone.Orientation switch { ExportOrientation.Landscape => "sensorLandscape", ExportOrientation.Portrait => "portrait", _ => "fullSensor" }}" android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+                        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|colorMode|locale|layoutDirection|grammaticalGender|fontScale|fontWeightAdjustment|assetsPaths|mcc|mnc">
+                      <intent-filter>
+                        <action android:name="android.intent.action.MAIN" />
+                        <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                    </activity>
+                  </application>
                 </manifest>
 
                 """);

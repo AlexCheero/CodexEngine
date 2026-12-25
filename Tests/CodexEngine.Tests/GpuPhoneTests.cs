@@ -42,6 +42,42 @@ static class GpuPhoneTests
         return texture;
     }
 
+    /// <summary>As the driver of Android's emulator: draws take ordinary descriptor sets.</summary>
+    [Test(Gpu = true)]
+    public static void ADriverWithoutPushDescriptorsDraws()
+    {
+        if (GpuLifetimeTests.IsChild)
+        {
+            var gpu = GpuLab.Open();
+            // Two textures by turns, more draws in one frame than a pool has sets.
+            using var red = new Texture2D(gpu, 1, 1);
+            using var blue = new Texture2D(gpu, 1, 1);
+            red.SetData([Color.Red]);
+            blue.SetData([Color.Blue]);
+            using var target = new RenderTarget2D(gpu, 64, 48, false, SurfaceFormat.Color, DepthFormat.None);
+            using var effect = new BasicEffect(gpu) { TextureEnabled = true };
+            for (int frame = 0; frame < 4; frame++)
+            {
+                gpu.SetRenderTarget(target);
+                gpu.Clear(Color.Black);
+                for (int i = 0; i < 64 * 48; i++)
+                {
+                    float x = i % 64 / 32f - 1, y = 1 - i / 64 / 24f;
+                    effect.Texture = (i + i / 64 + frame) % 2 == 0 ? red : blue;
+                    effect.CurrentTechnique.Passes[0].Apply();
+                    gpu.DrawUserPrimitives(PrimitiveType.TriangleList, GpuStateTests.Textured(x, y - 1 / 24f, x + 1 / 32f, y), 0, 2);
+                }
+                var seen = GpuLab.Pixels(target);
+                for (int i = 0; i < seen.Length; i++) Check.That(seen[i] == ((i + i / 64 + frame) % 2 == 0 ? Color.Red : Color.Blue), $"frame {frame}, pixel {i}: {seen[i]}");
+                gpu.SetRenderTarget(null);
+                gpu.Present();
+            }
+            gpu.Dispose();
+            return;
+        }
+        GpuLifetimeTests.Run(typeof(GpuPhoneTests), nameof(ADriverWithoutPushDescriptorsDraws), ("CODEX_PUSH_DESCRIPTORS", "0"));
+    }
+
     [Test(Gpu = true)]
     public static void AGpuWithoutBlocksShowsTheSamePicture()
     {

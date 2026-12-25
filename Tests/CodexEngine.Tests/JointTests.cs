@@ -86,6 +86,37 @@ static class JointTests
         Check.That(!strong.Broke(strong.Generation) && strong.Holds(strong.Generation), "but not one of 200 N");
     }
 
+    /// <summary>Every kind of joint measures what it carries: 2 kg that hang from it are 19.6 N, which one of 18 N does not hold and one of 22 N does.</summary>
+    [Test]
+    public static void EveryJointKnowsItsLoad()
+    {
+        var kinds = new (string Name, Func<CollisionWorld, RigidBody, V, PhysicsConstraint> Make)[]
+        {
+            ("fixed", (w, b, at) => w.CreateFixedJoint(default, b)),
+            ("ball", (w, b, at) => w.CreateBallJoint(default, b, at)),
+            ("distance", (w, b, at) => w.CreateDistanceJoint(default, b, at + new V(0, 1, 0), at, 1, 1)),
+            ("hinge", (w, b, at) => w.CreateHingeJoint(default, b, at, new V(0, 0, 1))),
+            ("slider", (w, b, at) => w.CreateSliderJoint(default, b, at, new V(1, 0, 0), -1, 1)),
+            ("slider at its end", (w, b, at) => w.CreateSliderJoint(default, b, at, new V(0, 1, 0), 0, 0)),
+            ("cone", (w, b, at) => w.CreateConeJoint(default, b, at, new V(0, 1, 0), 30, -30, 30)),
+            ("six axes", (w, b, at) => w.CreateSixAxisJoint(default, b, at, new V(1, 0, 0), new V(0, 1, 0), default)),
+        };
+        using var world = new CollisionWorld();
+        for (int i = 0; i < kinds.Length; i++)
+        {
+            var (name, make) = kinds[i];
+            RigidBody heavy = Box(world, i * 5, 5), light = Box(world, i * 5, 10);
+            PhysicsConstraint weak = make(world, heavy, At(heavy)), strong = make(world, light, At(light));
+            weak.SetBreaking(18, 0); strong.SetBreaking(22, 0);
+            int was = weak.Generation, kept = strong.Generation;
+            Run(world, 60);
+            Check.That(weak.Broke(was), $"{name}: 18 N give way");
+            Check.Near(weak.BrokenForce, 19.62f, 1, name + ": to the weight");
+            Check.That(At(heavy).y < 4, name + ": and it falls");
+            Check.That(strong.Holds(kept), name + ": 22 N hold");
+        }
+    }
+
     /// <summary>Bodies that overlap stay together while a joint keeps them apart from colliding, and part when it goes.</summary>
     [Test]
     public static void JoinedBodiesDoNotCollide()

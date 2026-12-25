@@ -399,6 +399,14 @@ namespace Microsoft.Xna.Framework
 		) {
 			bool center = false;
 
+			/* An app on a phone has no window: without this the system's bars
+			 * lie over the picture, and take the touches there.
+			 */
+			if (OSVersion.Equals("Android") || OSVersion.Equals("iOS"))
+			{
+				wantsFullscreen = true;
+			}
+
 			/* The drawable size is now the primary width/height, so
 			 * the window needs to accommodate the GL viewport.
 			 * -flibit

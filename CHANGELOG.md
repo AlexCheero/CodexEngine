@@ -17,12 +17,12 @@ tried and what not is in `Docs/FullEngine.md`.
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
-- Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; apps for
-  phones build (Android) or are written as a project (iOS), and run once there is a Jolt for them, which no package has (`Docs/Export.md`, "Phones").
-  `Tools/Native` builds the two smaller libraries.
+- Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; an app for
+  Android builds, and `Samples/Pond` runs in Google's emulator, not yet tried on a phone; one for iOS is written as a project and needs a Mac (`Docs/Export.md`, "Phones"). `Tools/Native` builds the three
+  native libraries no package has for phones: `vma`, `stb` and `jolt`, the last with a C interface of our own for the functions the engine calls.
 - An export takes the content that is there after the publish: a bake in the game's build that replaced files made it fail.
-- Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, compressed textures unpacked on a GPU without
-  them, and no `VK_KHR_portability_enumeration` where it is not known.
+- Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, the whole screen, compressed textures unpacked on a GPU without
+  them, no `VK_KHR_portability_enumeration` where it is not known, and drivers without `VK_KHR_push_descriptor`, such as the emulator's (`Docs/Vulkan-port.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
 - A template for new games with `Tools/NewGame.ps1` and `.sh`, the sample `Samples/Pond`, content made with a game's build
   (`Tools/GameContent.targets`), `codex-bake` (`Docs/GettingStarted.md`).

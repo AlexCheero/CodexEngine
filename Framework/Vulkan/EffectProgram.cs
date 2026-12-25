@@ -226,7 +226,7 @@ internal sealed unsafe class EffectProgram
         }
         Defaults = defaults.ToArray();
 
-        // One push-descriptor set over everything the program binds, and the device's texture table as set 1 where it is read.
+        // One set, pushed where the driver can, over everything the program binds, and the device's texture table as set 1 where it is read.
         var bindings = stackalloc VkDescriptorSetLayoutBinding[Math.Max(1, Resources.Length)];
         int bound = 0;
         for (int i = 0; i < Resources.Length; i++)
@@ -246,7 +246,7 @@ internal sealed unsafe class EffectProgram
         }
         SetLayout = owner.device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo
         {
-            Flags = VkDescriptorSetLayoutCreateFlags.PushDescriptorBitKHR,
+            Flags = owner.pushDescriptors ? VkDescriptorSetLayoutCreateFlags.PushDescriptorBitKHR : VkDescriptorSetLayoutCreateFlags.None,
             BindingCount = bound,
             Bindings = bindings,
         }, null);

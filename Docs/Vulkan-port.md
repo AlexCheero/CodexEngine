@@ -32,7 +32,9 @@ keep compiling. What sits under it is new.
 - Two frames in flight. Uniforms come from the frame's ring; textures and samplers are pushed per draw with
   `VK_KHR_push_descriptor`. One set: binding 0 the uniforms, 1–15 storage buffers, 16+N pixel texture slot N
   (N < 32, `GraphicsDevice.Textures`), 48+N vertex texture slot N (`GraphicsDevice.VertexTextures`). A storage
-  binding a program declares but nothing bound reads a zero buffer.
+  binding a program declares but nothing bound reads a zero buffer. A driver without the extension, such as the one of Android's emulator, is given
+  an ordinary set for each draw that changes something, from pools of the frame; `CODEX_PUSH_DESCRIPTORS=0` does that anywhere. It costs more
+  of the processor.
 - Layouts are tracked per image; render target switches end and begin dynamic rendering and insert the barriers.
 - Depth is reversed nowhere: XNA conventions hold (0 near, 1 far, `LessEqual`), and the clip-space Y flip and the
   0..1 depth range are handled by a negative-height viewport, so shaders keep D3D conventions.

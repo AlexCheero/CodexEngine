@@ -9,7 +9,7 @@ namespace CodexEngine.Tests;
 /// <summary>The engine's vehicle on a flat floor.</summary>
 static class VehicleTests
 {
-    static PhysicsVehicle Build(CollisionWorld world, DriveKind kind)
+    static PhysicsVehicle Build(CollisionWorld world, DriveKind kind, bool manual = false)
     {
         var floor = world.CreateNode("floor");
         floor.layer = 1;
@@ -17,7 +17,7 @@ static class VehicleTests
         floor.position = new V(0, -.5f, 0);
         var body = world.CreateDynamicBody(CollisionShape.Box(new V(.9f, .3f, 2)), new V(0, 1, 0), CodexEngine.Runtime.Quaternion.identity, 1200, 2, V.zero);
         var drive = ComponentMeta<Drivetrain>.GetDefault();
-        drive.Kind = kind;
+        drive.Kind = kind; drive.ManualGears = manual;
         var wheels = new List<VehicleWheel>();
         for (int axle = 0; axle < 2; axle++)
             for (int side = -1; side <= 1; side += 2)
@@ -76,6 +76,52 @@ static class VehicleTests
         Run(world, tank, 60, 0);
         Run(world, tank, 180, 1);
         Check.That(tank.Motion.Speed > 1, "it drives forward");
+    }
+
+    /// <summary>Two wheels stay up at speed, whatever feels for the road, and lean to where they turn.</summary>
+    [Test]
+    public static void AMotorcycleDrives()
+    {
+        foreach (var probe in new[] { WheelProbe.Ray, WheelProbe.Sphere, WheelProbe.Cylinder })
+        {
+            using var world = new CollisionWorld(new CollisionLayerPair(1, 2));
+            var floor = world.CreateNode("floor");
+            floor.layer = 1;
+            floor.AddBox(new V(400, 1, 400));
+            floor.position = new V(0, -.5f, 0);
+            var body = world.CreateDynamicBody(CollisionShape.Box(new V(.2f, .3f, .8f)), new V(0, .9f, 0), CodexEngine.Runtime.Quaternion.identity, 240, 2, V.zero);
+            var drive = ComponentMeta<Drivetrain>.GetDefault();
+            drive.Kind = DriveKind.Motorcycle; drive.Probe = probe; drive.Torque = 150; drive.LeanSpring = 4000; drive.LeanDamping = 400;
+            var wheels = new VehicleWheel[2];
+            for (int i = 0; i < 2; i++)
+            {
+                var wheel = ComponentMeta<RoadWheel>.GetDefault();
+                wheel.Axle = (byte)i; wheel.Drive = i; wheel.MaxSteer = i == 0 ? 30 : 0; wheel.Width = .08f;
+                wheels[i] = new() { Position = new(0, -.2f, i == 0 ? .75f : -.75f), Wheel = wheel };
+            }
+            var cycle = world.CreateVehicle(body, in drive, wheels);
+            Run(world, cycle, 180, 1);
+            Check.That(cycle.Motion.Speed > 4, $"{probe}: it drives ({cycle.Motion.Speed} m/s)");
+            Check.That(cycle.Motion.Rpm > drive.IdleRpm && cycle.Motion.Gear > 0, $"{probe}: in gear");
+            Check.That((cycle.Body.Collider.transform.rotation * new V(0, 1, 0)).y > .9f, $"{probe}: upright");
+            Run(world, cycle, 30, .3f, 1);
+            // (right of +z with y up is -x)
+            Check.That((cycle.Body.Collider.transform.rotation * new V(0, 1, 0)).x < -.1f, $"{probe}: it leans to the right");
+        }
+    }
+
+    /// <summary>With gears by hand it stays in the one the driver asks for.</summary>
+    [Test]
+    public static void GearsChangeByHand()
+    {
+        using var world = new CollisionWorld(new CollisionLayerPair(1, 2));
+        var car = Build(world, DriveKind.Wheeled, manual: true);
+        Run(world, car, 60, 0);
+        for (int i = 0; i < 120; i++) { car.Drive(1, 0, 0, 0, 2); world.Step(1 / 60f); }
+        Check.That(car.Motion.Gear == 2, $"the second gear ({car.Motion.Gear})");
+        Check.That(car.Motion.Speed > 1, "drives");
+        car.Drive(0, 0, 0, 0, 99);
+        Check.That(car.Motion.Gear is > 2 and < 9, "past the last is the last");
     }
 
     /// <summary>A vehicle goes with its body.</summary>

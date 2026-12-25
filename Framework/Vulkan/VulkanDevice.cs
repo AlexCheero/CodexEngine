@@ -37,6 +37,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     readonly bool instanceRates;
     /// <summary>The GPU has no BC formats, as on many phones: compressed textures are unpacked to RGBA8 as they are written.</summary>
     internal readonly bool decodesBlocks;
+    /// <summary>The driver has VK_KHR_push_descriptor. Without it a draw takes an ordinary set (VulkanDevice.DescriptorSets).</summary>
+    internal readonly bool pushDescriptors;
     // Indirect draws (VulkanDevice.Indirect): several draws per call, and the draw count read from a buffer.
     internal readonly bool multiDrawIndirect, drawIndirectCount;
 
@@ -67,6 +69,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         public bool Pending;
         public readonly List<RingChunk> Chunks = [];
         public readonly List<Garbage> Garbage = [];
+        public readonly List<SetPool> SetPools = [];
+        public int SetPoolAt;
     }
     readonly Frame[] frames = new Frame[FramesInFlight];
     int frameIndex;
@@ -129,13 +133,15 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             && supported12.DescriptorBindingUpdateUnusedWhilePending;
         AdapterName = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) properties.DeviceName);
 
-        var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
+        var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain" };
         VulkanHelpers.AddMandatoryIfSupportedDeviceExtensions(deviceExtensions, physical);
         // Extensions that only add: points a shader gives no size are one pixel wide, and instance data may advance every
         // so many instances.
         var maintenance5 = new VkPhysicalDeviceMaintenance5Features();
         var divisors = new VkPhysicalDeviceVertexAttributeDivisorFeatures();
         var known = DeviceExtensions(physical);
+        pushDescriptors = known.Contains(PushDescriptor) && Environment.GetEnvironmentVariable("CODEX_PUSH_DESCRIPTORS") != "0";
+        if (pushDescriptors) deviceExtensions.Add(PushDescriptor);
         void* optional = null;
         if (known.Contains("VK_KHR_maintenance5"))
         {
@@ -247,7 +253,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         EnabledLayers = layers,
     });
 
-    const string Portability = "VK_KHR_portability_enumeration";
+    const string Portability = "VK_KHR_portability_enumeration", PushDescriptor = "VK_KHR_push_descriptor";
 
     static HashSet<string> InstanceExtensions()
     {
@@ -279,7 +285,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         {
             var properties = candidate.GetProperties();
             if (properties.ApiVersion < (int) VulkanHelpers.Api.VERSION_1_3) continue;
-            if (!candidate.SupportsExtension("VK_KHR_push_descriptor") || !candidate.SupportsExtension("VK_KHR_swapchain")) continue;
+            if (!candidate.SupportsExtension("VK_KHR_swapchain")) continue;
             var families = new VkQueueFamilyProperties[candidate.GetQueueFamilyProperties_Count()];
             candidate.GetQueueFamilyProperties_Write(families);
             for (int i = 0; i < families.Length; i++)
@@ -296,7 +302,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
                 break;
             }
         }
-        if (best == null) throw new NoSuitableGraphicsDeviceException("No Vulkan 1.3 device with push descriptors can draw to the window.");
+        if (best == null) throw new NoSuitableGraphicsDeviceException("No Vulkan 1.3 device can draw to the window.");
         return (best, bestFamily);
     }
 
@@ -520,6 +526,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         // draws still read it. Seen as skinned bodies stretched for a frame where many draws ran (a shootout).
         lock (sync) activeChunk = null;
         device.ResetCommandPool(f.Pool, VkCommandPoolResetFlags.None);
+        ResetSetPools(f);
         f.Upload.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
         f.Main.Begin(new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit });
         uploadsRecorded = false;
@@ -798,6 +805,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             device.DestroyFence(f.Fence, null);
             device.DestroySemaphore(f.Acquired, null);
             device.DestroyCommandPool(f.Pool, null);
+            foreach (var pool in f.SetPools) device.DestroyDescriptorPool(pool.Pool, null);
         }
         DestroyBackbuffer();
         DestroyDefaults();

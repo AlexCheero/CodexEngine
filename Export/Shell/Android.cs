@@ -3,15 +3,13 @@ using System.Formats.Tar;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using Android.App;
-using Android.Content.PM;
 using Android.OS;
 using Org.Libsdl.App;
 
 namespace CodexShell;
 
-[Activity(Label = "@Title", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleInstance, ScreenOrientation = ScreenOrientation.Unspecified, Theme = "@android:style/Theme.NoTitleBar.Fullscreen",
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation | ConfigChanges.UiMode | ConfigChanges.Density)]
+/// <summary>AndroidManifest.xml says what kind of activity it is.</summary>
+[Android.Runtime.Register("codexshell.GameActivity")]
 public class GameActivity : SDLActivity
 {
     protected override string[] GetLibraries() => ["SDL3"];
@@ -37,7 +35,16 @@ public class GameActivity : SDLActivity
         AppDomain.CurrentDomain.SetData("APP_CONTEXT_BASE_DIRECTORY", folder + "/");
         Directory.SetCurrentDirectory(folder);
         var main = Assembly.Load(new AssemblyName("@Assembly")).EntryPoint;
-        main.Invoke(null, BindingFlags.DoNotWrapExceptions, null, main.GetParameters().Length == 0 ? null : [System.Array.Empty<string>()], null);
+        try
+        {
+            main.Invoke(null, BindingFlags.DoNotWrapExceptions, null, main.GetParameters().Length == 0 ? null : [System.Array.Empty<string>()], null);
+        }
+        catch (Exception e)
+        {
+            // (what Android writes of an error on this thread does not name it)
+            Android.Util.Log.Error("Codex", e.ToString());
+            throw;
+        }
         // Android would keep the process and start the game in it again, where it finds what the last one left in memory.
         Process.KillProcess(Process.MyPid());
     }

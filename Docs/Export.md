@@ -7,8 +7,8 @@ Packs any project with a `codex.project.json` into what a player can start.
 | `windows` (win-x64) | any | a folder with `<Executable>.exe` | made; not started by us |
 | `linux` (linux-x64) | any | a folder with the program | `Samples/Pond` runs, on Mesa's software driver |
 | `macos` (osx-arm64) | any; signed for players only on a Mac | `<Executable>.app` | made on Linux; **not tried on a Mac** |
-| `android` (android-arm64) | any with .NET's Android workload | `.apk`, `.aab` | builds; **does not run before there is a Jolt for it**: "Native libraries for phones" |
-| `ios` (ios-arm64) | a Mac with Xcode; its project anywhere | `.ipa` | project written; no app built; needs the same |
+| `android` (android-arm64) | any with .NET's Android workload | `.apk`, `.aab` | `Samples/Pond` runs in the emulator (built for x86-64); **not tried on a phone**. Needs the "Native libraries for phones" |
+| `ios` (ios-arm64) | a Mac with Xcode; its project anywhere | `.ipa` | project written; **no app built yet**. Needs the same libraries |
 
 - In the editor: `TOOLS` (`J`), `EXPORT`.
 - Command: `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <root> --platform linux,macos` (`codex-export`), or `CodexEditor.exe --export --project <root>`.
@@ -138,13 +138,15 @@ The game is the same: its `Main`, its assemblies, its content. The export writes
 | `MinimumVersion` (iOS) | `16.0` | |
 | `SignIdentity`, `Provision` (iOS) | what Xcode finds | |
 
-`--project-only` writes the app's project into the export's folder, to be opened, changed or built elsewhere: `dotnet publish <Executable>.csproj -c Release`. That is how an app for iOS begins on a PC.
+`--project-only` writes the app's project into the export's folder, to be opened, changed or built elsewhere: `dotnet publish <Executable>.csproj -c Release`. That is how an app for iOS begins on a PC. After a change to `Start.cs` of an Android app delete its `bin` and `obj` first: built over the last one, it ends at the start with an `UnsatisfiedLinkError` (seen with .NET's workload 36.1).
 
 What is different on a phone:
 
 - **Android:** content is written out of the app at the first start of each version, as the engine reads files; it takes its size twice. **iOS:** it is read where it is. On both the content folder is `AppContext.BaseDirectory`, and it is not for writing: saves go to `Environment.SpecialFolder.LocalApplicationData`.
 - In the background a game does not draw (its `Update` goes on until the system stops it); Android gives it a new surface when it comes back, and the device goes on with that one.
 - A GPU without BC textures, as most phones have, is given them unpacked: the same picture, four to eight times the memory. `CODEX_DECODE_TEXTURES=1` does the same on a PC, to see how long loading takes.
+- The game fills the screen whatever `IsFullScreen` says; the system's bars come with a swipe.
+- What stops a game on Android is in the system's log under `Codex`: `adb logcat -s Codex`.
 - There is no mouse and keyboard. Touches come through `TouchPanel` and as a mouse; buttons on the screen are the game's to make.
 - `Before` and the imports run on the machine that exports, as for PCs. Child processes, other programs and the link to the editor are not there.
 
@@ -156,9 +158,13 @@ BRUTAL's packages have their native libraries for PCs only. SDL (NuGet `ppy.SDL3
 | --- | --- | --- |
 | `vma` | Vulkan Memory Allocator, `vk_mem_alloc.h` | `Tools/Native` builds it |
 | `stb` | `stb_image.h`, `stb_image_write.h` | `Tools/Native` builds it |
-| `jolt` | **BRUTAL's own C interface to Jolt** (3246 functions) | has to be built from BRUTAL's source, or asked of its makers. **This is what stands between any game with physics and a phone** |
+| `jolt` | Jolt's sources, the version BRUTAL's bindings are of | `Tools/Native` builds it, with a C interface of our own (`jolt.cpp`) |
 
-Their names are `lib<name>.so` for Android (arm64-v8a) and `lib<name>.a` for iOS (arm64). `Tools/Native/CMakeLists.txt` begins with the commands for both. An export without them ends before the app is built and names what is missing; with `--project-only` it warns, and they can be put into the project's folder `natives` (Android: `natives/arm64-v8a`).
+Their names are `lib<name>.so` for Android (arm64-v8a) and `lib<name>.a` for iOS (arm64). `Tools/Native/CMakeLists.txt` begins with the commands for both.
+
+BRUTAL's own C interface to Jolt is not published, only what its C# side asks of it. `jolt.cpp` answers the same names: the 442 functions of `jolt.functions.txt`, which is what the engine reaches, of BRUTAL's 3246. `NativeFunctionTests` fails when the engine calls one that is not among them. A game that calls `Brutal.JoltApi` itself, past the engine, may need more: such a call ends with `EntryPointNotFoundException` on a phone. Write it into `jolt.cpp` and the list. With a new version of `Ahwoo.BRUTAL.Jolt`, take the Jolt its sources name and run the physics tests on the library (put it in place of the package's in a copy of the tests' folder).
+
+An export without them ends before the app is built and names what is missing; with `--project-only` it warns, and they can be put into the project's folder `natives` (Android: `natives/arm64-v8a`).
 
 ## Visual C++ runtime
 
@@ -174,5 +180,5 @@ Windows alone. The native libraries (Jolt, SDL, VMA) need Microsoft's Visual C++
 - No single file, trimming or ahead-of-time compilation, but for iOS, which compiles everything ahead: assets, components and systems are found by reflection.
 - The notices are what the packages say of themselves. Whether that is all a game owes is for whoever gives it away. OpenAL Soft is LGPL: on PCs and Android it stays a library of its own that a player can replace. On iOS it is linked into the program, for which the LGPL asks more: see to that before giving an app away.
 - The other games' own release scripts are untouched; `Before`, `CopyContent: false`, `Remove` and `Required` are there for taking them over.
-- **What was tried** (with `Samples/Pond`): the export for Linux was made and started on Linux (window and picture; the machine had no sound device), also with textures unpacked as on phones and with `vma` and `stb` from `Tools/Native`. The export for macOS was made on Linux and read through; no Mac has started it. For Android the signed `.apk` and `.aab` were built, with `vma` and `stb` from `Tools/Native` and an empty stand-in for `jolt`; **they were not started on a phone, and cannot run before there is a real one**. For iOS the project was written and its start compiled against Apple's assemblies; no app has been built.
+- **What was tried** (with `Samples/Pond`): the export for Linux was made and started on Linux (window and picture; the machine had no sound device), also with textures unpacked as on phones and with `vma` and `stb` from `Tools/Native`. The export for macOS was made on Linux and read through; no Mac has started it. For Android the signed `.apk` and `.aab` were built for arm64 with the three libraries of `Tools/Native`, **which no phone has started yet**. The same app built for x86-64 runs in Google's emulator (Android 14): picture, touches, physics, leaving the game and coming back, a setting changed meanwhile. The arm64 `jolt` passed the physics tests under an emulated ARM processor on Linux. Sound on a phone and the speed there are unknown. For iOS the project was written and its start compiled against Apple's assemblies; no app has been built.
 - `Brutal.Vulkan` looks for Vulkan on Windows, Linux and macOS only. The copy in an app is changed to take a phone for a Linux (`PortableExecutable.FindVulkanOnPhones`); a version that asks in another way ends the export with a word about it.

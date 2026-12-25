@@ -228,8 +228,12 @@ static class ExportPlatformTests
         XNamespace android = "http://schemas.android.com/apk/res/android";
         var manifest = XDocument.Parse(File.ReadAllText(shell + "/AndroidManifest.xml"));
         Check.That(manifest.Descendants("application").Single().Attribute(android + "icon")?.Value == "@mipmap/ic_launcher" && !manifest.Descendants("uses-permission").Any() && File.Exists(shell + "/Resources/mipmap-xxhdpi/ic_launcher.png"), "the icon, and no rights it needs not");
+        var activity = manifest.Descendants("activity").Single();
+        Check.That(activity.Attribute(android + "screenOrientation")?.Value == "sensorLandscape" && activity.Attribute(android + "label")?.Value == "Kite & Co"
+            && new[] { "locale", "fontScale", "colorMode", "assetsPaths" }.All(activity.Attribute(android + "configChanges").Value.Split('|').Contains), "a setting changed while the game runs does not end it");
         string start = File.ReadAllText(shell + "/Start.cs");
-        Check.That(start.Contains("ScreenOrientation.SensorLandscape") && start.Contains("new AssemblyName(\"Kite\")") && start.Contains("\"Kite & Co\"") && !new[] { "@Title", "@Assembly", "@Orientations" }.Any(start.Contains), "the start of this game");
+        Check.That(start.Contains($"Register(\"{activity.Attribute(android + "name").Value}\")"), "the activity is the one of the manifest");
+        Check.That(start.Contains("new AssemblyName(\"Kite\")") && !new[] { "@Assembly", "@Orientations" }.Any(start.Contains), "the start of this game");
         using (var tar = new TarReader(File.OpenRead(shell + "/Assets/game.tar")))
         {
             var names = new List<string>();

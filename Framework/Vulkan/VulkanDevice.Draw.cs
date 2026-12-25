@@ -560,6 +560,8 @@ internal sealed unsafe partial class VulkanDevice
         // Another layout's push may leave the texture table's set (1) unbound.
         if (graphics && !kept) tableProgram = null;
         pushedProgram = graphics ? p : null;
+        // (an ordinary set is written whole)
+        if (!pushDescriptors) kept = false;
         if (count == 0) { descriptorsDirty = false; return; }
         if (pushed.Length < count)
         {
@@ -643,7 +645,8 @@ internal sealed unsafe partial class VulkanDevice
             }
             writes[n++] = write;
         }
-        if (n > 0) cmd.PushDescriptorSetKHR(point, p.Layout, 0, n, writes);
+        if (n > 0 && pushDescriptors) cmd.PushDescriptorSetKHR(point, p.Layout, 0, n, writes);
+        else if (n > 0) BindNewSet(cmd, point, p, new ReadOnlySpan<VkWriteDescriptorSet>(writes, n));
         descriptorsDirty = false;
     }
 
