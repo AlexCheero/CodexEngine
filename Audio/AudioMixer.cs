@@ -107,7 +107,7 @@ namespace CodexEngine.Audio
 
         /// <summary>A named set of volumes (times the buses' own) and low-passes. Buses it does not name are as ever.</summary>
         public void AddSnapshot(string name, params (AudioBus Bus, float Volume, float LowPass)[] settings) =>
-            snapshots[name] = Array.ConvertAll(settings, s => new Setting(s.Bus, s.Volume, s.LowPass));
+            snapshots[name] = Array.ConvertAll(settings, s => new Setting(s.Bus, s.Volume, Math.Max(20, s.LowPass)));
 
         public AudioBus Find(string name)
         {
