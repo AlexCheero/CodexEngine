@@ -10,14 +10,17 @@ namespace CodexEngine.Tests;
 /// </summary>
 static class GpuLabShader
 {
-    static Effect effect, parts;
-    static bool tried, partsTried;
+    static Effect effect, parts, air;
+    static bool tried, partsTried, airTried;
 
     /// <summary>Null (and a line in the output) where the compiler is not at hand: a copy of the tests away from the repository.</summary>
     public static Effect Effect => Made(ref effect, ref tried, Source);
 
     /// <summary>What the renderer's parts give a game's effect (BouncedLight, IrradianceProbes ...), as a picture: for those no stock effect reads.</summary>
     public static Effect Parts => Made(ref parts, ref partsTried, PartsSource);
+
+    /// <summary>The passes a game's effect holds for VolumetricLight and VolumetricClouds, with the plainest air and sky.</summary>
+    public static Effect Air => Made(ref air, ref airTried, AirSource);
 
     static Effect Made(ref Effect made, ref bool tried, string source)
     {
@@ -54,6 +57,55 @@ static class GpuLabShader
         if (process.ExitCode != 0) throw new TestFailure("the tests' effect does not compile: " + said + errors.Result);
         return Path.Combine(folder, "Lab.cfx");
     }
+
+    const string AirSource = """
+        #include "Legacy.inc.slang"
+        #include "VolumetricLight.inc.slang"
+        #include "VolumetricClouds.inc.slang"
+        //! technique VolumeLight
+        //!   pass P0 vertex=Plain fragment=Gather
+        //! technique VolumeAdd
+        //!   pass P0 vertex=Plain fragment=Add
+        //! technique CloudsSky
+        //!   pass P0 vertex=Plain fragment=Clouds
+        //! technique CloudsNear
+        //!   pass P0 vertex=Plain fragment=CloudsMarked
+        //! technique Shade
+        //!   pass P0 vertex=Plain fragment=Shade
+        //! sampler SurfaceMap filter=Point address=Clamp
+        //! sampler VolumeMap filter=Point address=Clamp
+        [[vk::binding(16, 0)]] Sampler2D SurfaceMap;
+        [[vk::binding(17, 0)]] Sampler2D VolumeMap;
+        float3 ViewForward, Eye;
+        float4 VolumeParams;
+        float2 HalfSize;
+
+        struct Corner { float4 position : POSITION0; float2 uv : TEXCOORD0; };
+        struct Pixel { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+        Pixel Plain(Corner v) { return { v.position, v.uv }; }
+
+        // A hundredth of white light a metre, the same everywhere.
+        struct EvenAir : ILitAir { float Density(float3 p) { return .01; } float3 LightAt(float3 p) { return 1; } };
+        float4 Gather(Pixel p) : SV_Target0
+        {
+            EvenAir air;
+            float depth = SurfaceMap.SampleLevel(p.uv, 0).a;
+            return GatherAir(air, Eye, ViewForward, min(depth, VolumeParams.y), depth, .5, 0) * float4(VolumeParams.xxx, 1);
+        }
+        float4 Add(Pixel p) : SV_Target0 { return float4(WidenAir(VolumeMap, SurfaceMap, p.uv, HalfSize), 0); }
+
+        struct EmptySky : ICloudySky { float3 Behind(float3 dir) { return 0; } float3 Hazed(float3 colour, float3 position) { return colour; } };
+        float4 March(Pixel p)
+        {
+            EmptySky sky; CloudLight light; float start;
+            light.toSun = float3(0, 1, 0); light.sun = 1; light.under = .2; light.over = .4; light.flash = 0;
+            return CloudMarch(sky, light, Eye, normalize(ViewForward + float3(p.uv.x - .5, 0, p.uv.y - .5)), p.position.xy, start);
+        }
+        float4 Clouds(Pixel p) : SV_Target0 { return March(p); }
+        // (nothing but green: which pass was drawn)
+        float4 CloudsMarked(Pixel p) : SV_Target0 { return March(p) * float4(0, 1, 0, 1); }
+        float4 Shade(Pixel p) : SV_Target0 { return SunThroughClouds(float3(p.uv.x * 20000, 0, p.uv.y * 20000), float3(0, 1, 0)); }
+        """;
 
     const string PartsSource = """
         #define SCATTERED_SKY_SAMPLER 20
