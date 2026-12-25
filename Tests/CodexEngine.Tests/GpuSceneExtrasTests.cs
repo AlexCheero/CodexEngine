@@ -228,13 +228,13 @@ static class GpuSceneExtrasTests
     [Test(Gpu = true)]
     public static void TheTerrainStandsWhereItsHeightsSayInItsMaterials()
     {
-        using var s = new GpuScene(with: f => f.Terrain = new TerrainRenderer(f.Gpu, f.Effect("Terrain"), Ground("a", "b"), (string _, TextureUse _) => null));
+        GpuScene Scene(Vector3 coarser) => new(with: f => f.Terrain = new TerrainRenderer(f.Gpu, f.Effect("Terrain"), Ground("a", "b"), (string _, TextureUse _) => null) { CoarserBelow = coarser });
+        int coarse;
+        using (var small = Scene(new(120, 60, 30))) coarse = small.Draw().Frame.Terrain.DrawnTriangles;
+        // (in so small a picture the patches would be drawn coarsely, stepping over the ridge)
+        using var s = Scene(Vector3.Zero);
         s.Frame.Backdrop = new Vector3(0, 0, 1);
         s.Frame.SkyColor = new Vector3(.3f);
-        s.Draw();
-        int coarse = s.Frame.Terrain.DrawnTriangles;
-        // (in so small a picture the patches would be drawn coarsely, stepping over the ridge)
-        s.Frame.Terrain.CoarserBelow = Vector3.Zero;
         var light = s.Draw().Light();
         Check.That(coarse > 0 && coarse < s.Frame.Terrain.DrawnTriangles / 2, $"{coarse} triangles where patches are small on the screen, {s.Frame.Terrain.DrawnTriangles} at the finest");
         Vector3 Hue(Vector4 c) { var v = new Vector3(c.X, c.Y, c.Z); return v / (v.X + v.Y + v.Z); }
@@ -251,9 +251,9 @@ static class GpuSceneExtrasTests
         s.World.Get<WorldTransform>(s.Camera) = GpuScene.Look(new(0, 2, 8), new(0, 2, 200));
         s.Draw();
         int ahead = s.Frame.Terrain.DrawnPatches;
-        s.World.Get<WorldTransform>(s.Camera) = GpuScene.Look(new(0, 2, 8), new(0, 200, 8.1f));
+        s.World.Get<WorldTransform>(s.Camera) = GpuScene.Look(new(0, 30, 8), new(0, 200, 8.1f));
         light = s.Draw().Light();
-        Check.That(ahead > 0 && s.Frame.Terrain.DrawnPatches == 0 && light.All(c => c.Z > .9f), "looking up, no patch is drawn");
+        Check.That(ahead > 0 && s.Frame.Terrain.DrawnPatches == 0 && light.All(c => c.Z > .9f), $"looking up from above their spheres no patch is drawn: {s.Frame.Terrain.DrawnPatches} of {ahead}, {light.Min(c => c.Z)}");
     }
 
     [Test(Gpu = true)]
