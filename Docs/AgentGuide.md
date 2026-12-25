@@ -79,6 +79,8 @@ for i in 1 2 3; do dotnet $T --shard $i/3 > /tmp/shard$i.txt & done; wait
 tail -qn1 /tmp/shard?.txt; grep -h FAIL /tmp/shard?.txt
 ```
 
+`RasterRefreshTests.RefreshCost` has a limit in milliseconds and needs four free threads: when it fails beside other shards, run it alone before you blame your change.
+
 | Option | Does |
 | --- | --- |
 | `<text>` | only tests whose `Class.Name` holds it |
