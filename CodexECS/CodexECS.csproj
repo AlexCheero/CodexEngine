@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+  <ItemGroup><InternalsVisibleTo Include="CodexEngine.Tests" /></ItemGroup>
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <Description>Entity component system of CodexEngine: paged storage, filters, systems, pipelines as data, jobs.</Description>

@@ -18,6 +18,8 @@
     <ProjectReference Include="../../Devices/CodexEngine.Devices.csproj" />
     <ProjectReference Include="../../Export/CodexEngine.Export.csproj" />
     <ProjectReference Include="../../EditorApi/CodexEngine.EditorApi.csproj" />
+    <ProjectReference Include="../../CodexNetworking/CodexNetworking.csproj" />
+    <ProjectReference Include="../../Ui/CodexEngine.Ui.csproj" />
   </ItemGroup>
   <!-- The editor's documents without its window: these files need only the runtime. -->
   <ItemGroup>

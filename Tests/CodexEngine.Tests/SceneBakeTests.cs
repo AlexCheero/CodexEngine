@@ -625,8 +625,14 @@ static class SceneBakeTests
         Check.That(ProjectCommand.Fill("\"a b/game.exe\" --map \"{scene}\" --at {at}", "isles/one", "1,2,3") == "\"a b/game.exe\" --map \"isles/one\" --at 1,2,3", "filled in");
         Check.That(ProjectCommand.Split("\"a b/game.exe\" --map x") == ("a b/game.exe", "--map x") && ProjectCommand.Split("dotnet run -- x") == ("dotnet", "run -- x") && ProjectCommand.Split("game") == ("game", ""), "taken apart");
         using var yard = new Yard();
-        File.WriteAllText(Path.Combine(yard.Place.Folder, "bake it.cmd"), "@echo off\r\necho baking %1\r\necho of %CD%\r\necho trouble 1>&2\r\nexit /b 3\r\n");
-        using var command = ProjectCommand.Start("\"bake it.cmd\" land", yard.Place.Folder, read: true);
+        string script = OperatingSystem.IsWindows() ? "bake it.cmd" : "bake it.sh", scriptPath = Path.Combine(yard.Place.Folder, script);
+        if (OperatingSystem.IsWindows()) File.WriteAllText(scriptPath, "@echo off\r\necho baking %1\r\necho of %CD%\r\necho trouble 1>&2\r\nexit /b 3\r\n");
+        else
+        {
+            File.WriteAllText(scriptPath, "#!/bin/sh\necho baking $1\necho of $PWD\necho trouble 1>&2\nexit 3\n");
+            File.SetUnixFileMode(scriptPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        using var command = ProjectCommand.Start($"\"{script}\" land", yard.Place.Folder, read: true);
         Wait(() => !command.Running, "it ends");
         Check.That(command.ExitCode == 3 && !command.Succeeded && command.Lines.Contains("baking land") && command.Lines.Any(l => l.StartsWith("trouble")) && command.Lines.Any(l => l.Contains("codex-scene-cells-test")), Text(command.Lines));
         bool refused = false;
