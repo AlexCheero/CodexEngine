@@ -24,7 +24,7 @@ internal sealed class MaterialEffect
     /// <summary>A small number of its own, to sort by; 0 for a stock one.</summary>
     public readonly int Number;
     public readonly EffectTechnique Opaque, Moving, Glass, Shadow;
-    public readonly EffectParameter ViewProjection, Eye, Seconds, InstanceBase, SkinTint, SkinGlow, SkinCustom, SkinMaterial, World, Palette, BoneNumbers, Tint;
+    public readonly EffectParameter ViewProjection, Eye, Seconds, DitherShift, InstanceBase, SkinTint, SkinGlow, SkinCustom, SkinMaterial, World, Palette, BoneNumbers, Tint;
     /// <summary>The solid surfaces' depth, for an effect that fades out before them (MaterialGraph.inc.slang); null: it does not ask.</summary>
     readonly EffectParameter sceneDepth, sceneDepthShare;
     /// <summary>The parameters that are neither the stock effect's nor of a kind a material cannot give.</summary>
@@ -42,7 +42,7 @@ internal sealed class MaterialEffect
         Opaque = effect.Techniques["Material"]; Moving = effect.Techniques["MaterialMoving"];
         Glass = effect.Techniques["MaterialGlass"]; Shadow = effect.Techniques["MaterialShadow"];
         var p = effect.Parameters;
-        ViewProjection = p["ViewProjection"]; Eye = p["EyePosition"]; Seconds = p["Seconds"]; InstanceBase = p["InstanceBase"];
+        ViewProjection = p["ViewProjection"]; Eye = p["EyePosition"]; Seconds = p["Seconds"]; DitherShift = p["DitherShift"]; InstanceBase = p["InstanceBase"];
         SkinTint = p["SkinTint"]; SkinGlow = p["SkinGlow"]; SkinCustom = p["SkinCustom"]; SkinMaterial = p["SkinMaterial"];
         World = p["World"]; Palette = p["Palette"]; BoneNumbers = p["BoneNumbers"]; Tint = p["Tint"];
         sceneDepth = p["MaterialSceneDepth"]; sceneDepthShare = p["MaterialSceneDepthShare"];

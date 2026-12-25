@@ -25,6 +25,7 @@ tried and what not is in `Docs/FullEngine.md`.
   the loops for several component types come from `Tools/EcsCodeGen` (`Docs/CodeGeneration.md`).
 - An export has the program alone on top and the rest in `Game/` (`Folder`); `Tools/ProgramAbove.targets` does it for a game's own publish. `Sign` signs what
   has no signature. A game built as `Exe` closes the console Windows opened for it alone (`Docs/Export.md`).
+- `DitheredFade`: a fade that is drawn solid, by dots, and blended smooth by temporal smoothing (`RenderQuality.SmoothDither`, on by default; `Docs/Rendering.md`).
 - Tests: `--shard i/n`, tests that draw with `--gpu`, and tests for the framework, networking, rendering and tools. `Docs/AgentGuide.md` for agents.
 - Faster: network bit streams, the default and the generated serializers, snapshots, matrix multiplication, `GridPathfinder`, flow fields and their sampling,
   `Effect.Apply` (`Docs/CodeGeneration.md`). Routes and the bits on the wire are the same; serializers a game has committed read differently when generated again.

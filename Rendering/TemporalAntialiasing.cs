@@ -15,7 +15,7 @@ public sealed class TemporalAntialiasing : IDisposable
 {
     readonly GraphicsDevice gpu;
     readonly Effect effect;
-    readonly EffectParameter scene, history, surfaces, objectIds, sourceSize, reproject, settings;
+    readonly EffectParameter scene, history, surfaces, objectIds, sourceSize, reproject, settings, fadeSteady;
     readonly VertexPositionTexture[] triangle =
         [new(new(-1, 1, 0), new(0, 0)), new(new(3, 1, 0), new(2, 0)), new(new(-1, -3, 0), new(0, 2))];
     RenderTarget2D previous, next;
@@ -39,6 +39,11 @@ public sealed class TemporalAntialiasing : IDisposable
     /// A held weapon is one: its history is read from the same pixel, not from where the world behind it was.
     /// </summary>
     public float ScreenFixedAlpha { get; set; }
+    /// <summary>
+    /// The scene has dithered fades whose pattern moves (<see cref="DitherPattern"/>): their single dots are kept out of <see cref="Burst"/>, which
+    /// would show them one by one.
+    /// </summary>
+    public bool Fades { get; set; }
     /// <summary>This frame's offset in pixels, each axis within half a pixel.</summary>
     public Vector2 Offset { get; private set; }
 
@@ -49,7 +54,7 @@ public sealed class TemporalAntialiasing : IDisposable
         effect = new Effect(gpu, File.ReadAllBytes(effectPath));
         var p = effect.Parameters;
         scene = p["Scene"]; history = p["History"]; surfaces = p["Surfaces"]; objectIds = p["ObjectIds"];
-        sourceSize = p["SourceSize"]; reproject = p["Reproject"]; settings = p["Settings"];
+        sourceSize = p["SourceSize"]; reproject = p["Reproject"]; settings = p["Settings"]; fadeSteady = p["FadeSteady"];
     }
 
     static float Halton(int i, int b)
@@ -116,6 +121,7 @@ public sealed class TemporalAntialiasing : IDisposable
         ObjectMotion.Bind(motion, effect, ids != null);
         sourceSize.SetValue(new Vector4(1f / source.Width, 1f / source.Height, source.Width, source.Height));
         settings.SetValue(new Vector4(hasHistory ? Weight : 1, Tolerance, ScreenFixedAlpha != 0 ? 1 / ScreenFixedAlpha : 0, MathF.Max(Burst, 1.01f)));
+        fadeSteady?.SetValue(Fades ? 1f : 0);
         effect.CurrentTechnique.Passes[0].Apply();
         gpu.DrawUserPrimitives(PrimitiveType.TriangleList, triangle, 0, 1);
         gpu.SetRenderTarget(null);

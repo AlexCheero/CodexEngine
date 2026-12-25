@@ -60,6 +60,7 @@ public sealed class FrameBeginPass : FramePass
         if (!viewer.Take(world, Frame)) Frame.Jittered = Frame.Projection;
         if (Frame.MakeScene() && Frame.Host != null) StockFrame.Check(Frame.Host);
         if (Frame.SmoothsInTime) Frame.Jittered = Frame.Temporal.Jitter(Frame.Projection, Frame.Scene.Width, Frame.Scene.Height);
+        Frame.MoveDither();
         if (Frame.HasTerrain) Frame.SeeTerrain();
         Frame.Materials?.Update();
         Frame.Shown = null;

@@ -28,6 +28,11 @@ public sealed record RenderQuality
     /// and takes the place of both: the scene must not be multisampled.
     /// </summary>
     public bool TemporalSmoothing { get; init; }
+    /// <summary>
+    /// Moves the pattern of dithered fades (<see cref="Runtime.Entities.DitheredFade"/>) every frame, so that <see cref="TemporalSmoothing"/> blends its dots
+    /// into a smooth fade at no further cost. Without that smoothing there are no frames to blend, and the pattern stands still.
+    /// </summary>
+    public bool SmoothDither { get; init; } = true;
     /// <summary>The longest side a surface map is uploaded with. A larger map leaves its finest levels on disk.</summary>
     public int TextureSize { get; init; } = 4096;
     public bool AmbientOcclusion { get; init; }
