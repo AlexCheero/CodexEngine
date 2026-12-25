@@ -81,6 +81,15 @@ tail -qn1 /tmp/shard?.txt; grep -h FAIL /tmp/shard?.txt
 
 `RasterRefreshTests.RefreshCost` has a limit in milliseconds and needs four free threads: when it fails beside other shards, run it alone before you blame your change.
 
+What can exist once in a process (Gum, so `UiHost` and `UiStage`) is tested in a process of its own: `UiRunTests` starts this program again with one part of itself. Add an interface test there, as another part.
+
+Coverage, with the tools `dotnet-coverage` and `dotnet-reportgenerator-globaltool` (it follows those other processes):
+
+```bash
+dotnet-coverage collect -f cobertura -o /tmp/cov.xml "dotnet Tests/CodexEngine.Tests/bin/Release/net10.0/CodexEngine.Tests.dll --gpu"
+reportgenerator -reports:/tmp/cov.xml -targetdir:/tmp/cov "-assemblyfilters:+Codex*;-CodexEngine.Tests"
+```
+
 | Option | Does |
 | --- | --- |
 | `<text>` | only tests whose `Class.Name` holds it |
