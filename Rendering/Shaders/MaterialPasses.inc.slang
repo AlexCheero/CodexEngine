@@ -40,6 +40,7 @@ float Seconds;            // the frame's clock
 #endif
 #include "AmbientSurface.inc.slang"
 #include "MovingSurface.inc.slang"
+#include "DitheredFade.inc.slang"
 
 //! sampler MaterialSkyCross filter=Linear address=Clamp
 [[vk::binding(22, 0)]] Sampler2D MaterialSkyCross;
@@ -55,7 +56,7 @@ struct MaterialInstance
     float4 tint;                     // w: opacity
     float4 glow;                     // w: what the roughness is multiplied by
     float4 custom;
-    int4 row;                        // the material; the moving object's number
+    int4 row;                        // the material; the moving object's number; the bits of its dithered fade
 };
 #ifdef MATERIAL_SKINNED
 // A mesh with bones is a draw of its own, and its values are the effect's.
@@ -260,6 +261,7 @@ LitSurface MaterialFragment(MaterialVertex v)
     MaterialSurface s = MATERIAL_SURFACE(p);
     clip(s.cut);
     MaterialSide(p, behind);
+    DitheredFade(asfloat(MaterialInstanceOf(v.instance).row.z), v.clip.xy);
     float3 radiance = s.color, ambient = 0;
     if (s.shading != ShadingUnlit)
     {
@@ -281,6 +283,7 @@ float4 MaterialGlassFragment(MaterialVertex v) : SV_Target0
     MaterialSurface s = MATERIAL_SURFACE(p);
     clip(s.cut);
     MaterialSide(p, behind);
+    DitheredFade(asfloat(MaterialInstanceOf(v.instance).row.z), v.clip.xy);
     if (s.shading == ShadingUnlit) return float4((s.color + s.glow) * s.alpha, s.alpha) * opacity;
     MaterialLight l = MaterialLit(p, s, sun);
     if (s.shading != ShadingGlass) return float4((l.body + l.shine + s.glow) * s.alpha, s.alpha) * opacity;

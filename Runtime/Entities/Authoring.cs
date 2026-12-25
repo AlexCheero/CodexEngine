@@ -44,6 +44,17 @@ public struct MeshRef : IComponent
 }
 
 /// <summary>
+/// An entity's mesh is partly there, without being blended: only a share of its pixels is drawn, which costs what a solid mesh costs. For things
+/// that come and go (a draw distance, a level of detail, what stands before the camera). Take it off, or set 1, when the fade is over.
+/// </summary>
+public struct DitheredFade : IComponent
+{
+    [Range(0, 1), Tooltip("The share that is drawn. At 0 nothing is")] public float Shown;
+    [Tooltip("Draws the pixels that another thing leaves out: two with Shown k and 1 - k, one of them with this, fill the place together")] public bool Complement;
+    static DitheredFade Default => new() { Shown = 1 };
+}
+
+/// <summary>
 /// Other materials for an entity's mesh than the mesh's own: one for all of it, or one for a surface. Read where the frame draws by
 /// materials (the engine's <c>MaterialLibrary</c>); without them it does nothing.
 /// </summary>

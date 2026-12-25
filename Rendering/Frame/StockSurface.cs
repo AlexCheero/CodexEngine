@@ -8,7 +8,7 @@ internal sealed class StockSurface
 {
     public readonly StaticMeshRenderer Meshes;
     public readonly EffectTechnique Lit, LitMoving, Glass, Shadow;
-    readonly EffectParameter sunDirection, sunColor, skyColor, tint, opacity, shadowMetrics, number;
+    readonly EffectParameter sunDirection, sunColor, skyColor, tint, opacity, shadowMetrics, number, fade, ditherShift;
 
     public StockSurface(StaticMeshRenderer meshes)
     {
@@ -18,6 +18,7 @@ internal sealed class StockSurface
         Lit = effect.Techniques["StaticLit"]; Glass = effect.Techniques["StaticGlass"]; Shadow = effect.Techniques["StaticShadow"];
         sunDirection = effect.Parameters["SunDirection"]; shadowMetrics = effect.Parameters["ShadowMetrics"];
         sunColor = effect.Parameters["SunColor"]; skyColor = effect.Parameters["SkyColor"];
+        fade = effect.Parameters["DitherFade"]; ditherShift = effect.Parameters["DitherShift"];
         tint = effect.Parameters["Tint"]; opacity = effect.Parameters["Opacity"];
     }
 
@@ -34,8 +35,9 @@ internal sealed class StockSurface
         if (frame.LocalShadowsReady) frame.LocalShadows.BindReceiver(effect);
         else LocalShadowAtlas.BindNone(effect, Meshes.Texture(""));
         sunColor.SetValue(frame.SunColor); skyColor.SetValue(frame.SkyColor);
+        ditherShift?.SetValue(frame.DitherShift);
         Meshes.Camera(frame.View, frame.Jittered, frame.Eye);
     }
 
-    public void Paint(in DrawItem item) { tint.SetValue(item.Tint); opacity.SetValue(item.Opacity); number.SetValue((float)item.Motion); }
+    public void Paint(in DrawItem item) { tint.SetValue(item.Tint); opacity.SetValue(item.Opacity); number.SetValue((float)item.Motion); fade?.SetValue(item.Fade); }
 }

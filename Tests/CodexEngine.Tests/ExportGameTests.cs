@@ -114,9 +114,11 @@ static class ExportGameTests
                 [ "$1" = restore ] && exit 0
                 case "$2" in */export/android/*) mkdir -p bin/Release && for f in game.apk game-Signed.apk game-Signed.aab; do echo $f > bin/Release/$f; done; exit 0;; esac
                 case "$*" in *RuntimeIdentifier=osx-arm64*) echo host > "{Game}/.codex/export/machost";; esac
+                program=Kite.exe; case "$*" in *RuntimeIdentifier=linux-x64*) program=Kite;; esac
                 while [ "$1" != -o ]; do shift; done
                 {During}
                 mkdir -p "$2" && cp -r "{Root}/publish/." "$2" && echo published
+                if grep -q "<CodexProgramAbove>true" "{Game}/.codex/export/export.targets" && [ -f "$2/$program" ]; then mv "$2/$program" "$2/.."; fi
                 exit {Ends}
                 """);
             File.SetUnixFileMode(DotNet, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -150,9 +152,12 @@ static class ExportGameTests
         var made = yard.Run();
         string to = Path.Combine(yard.Game, "Export/Kites");
         Check.That(made.Folder == to && made.Program == Path.Combine(to, "Kites.exe") && File.Exists(made.Program) && made.Version == "2.1.0-beta", "the program under its name");
-        bool There(string f) => File.Exists(Path.Combine(to, f));
+        string inside = Path.Combine(to, "Game");
+        bool There(string f) => File.Exists(Path.Combine(inside, f));
+        Check.That(Directory.GetFileSystemEntries(to).Select(Path.GetFileName).Order(StringComparer.Ordinal).SequenceEqual(["Game", "Kites.exe", GameExport.Requirements, GameExport.Manifest]), "the program is easy to find: " + string.Join(", ", Directory.GetFileSystemEntries(to)));
+        Check.That(File.Exists(Path.Combine(yard.Game, ".codex/export/ProgramAbove.targets")), "what puts it there");
         Check.That(There("Content/Meshes/a.brm") && There("Content/Baked/Scenes/town/town.bin") && There("Content/Levels/fresh.bin") && There("Content/Effects/stock.cfx"), "the content, what was made before, and the engine's own");
-        foreach (string f in new[] { "Content/Meshes/a.psd", "Content/Notes/todo.txt", "Content/Scenes/town/scene.json", "Content/.git/x", "Kite.exe", "Kite.pdb", "sub/Lib.pdb", "createdump.exe", "codex-bake.dll", "CodexEngine.ShaderCompiler.exe", "engine.lib", "extra/keep.dat" })
+        foreach (string f in new[] { "Content/Meshes/a.psd", "Content/Notes/todo.txt", "Content/Scenes/town/scene.json", "Content/.git/x", "Kite.exe", "Kites.exe", "Kite.pdb", "sub/Lib.pdb", "createdump.exe", "codex-bake.dll", "CodexEngine.ShaderCompiler.exe", "engine.lib", "extra/keep.dat" })
             Check.That(!There(f), f + " is not for players");
         Check.That(File.ReadAllText(to + "-symbols/sub/Lib.pdb") == "more symbols", "the symbols beside it");
         File.WriteAllText(to + "-symbols/sub/Old.pdb", "of a library it had once"); File.WriteAllText(to + "-symbols/notes.txt", "mine");
@@ -183,11 +188,11 @@ static class ExportGameTests
         yard.Settings("""{ "Notices": ["Fonts/LICENSE.txt", "Sounds/LICENSE.txt"] }""");
         yard.Write("Game/Fonts/LICENSE.txt", "terms of the fonts"); yard.Write("Game/Sounds/LICENSE.txt", "terms of the sounds");
         var made = yard.Run();
-        string index = File.ReadAllText(Path.Combine(made.Folder, "Licenses/THIRD-PARTY.txt"));
-        var texts = Directory.GetFiles(Path.Combine(made.Folder, "Licenses"), "*", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
+        string index = File.ReadAllText(Path.Combine(made.Folder, "Game/Licenses/THIRD-PARTY.txt"));
+        var texts = Directory.GetFiles(Path.Combine(made.Folder, "Game/Licenses"), "*", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
         foreach (string text in new[] { "MIT text", "zlib text", "png text", "notices of .NET", "terms of the fonts", "terms of the sounds" }) Check.That(texts.Count(t => t == text) == 1, $"\"{text}\" is there {texts.Count(t => t == text)} times");
         // Each file the index names is there.
-        foreach (string line in index.Split("\r\n").Select(l => l.Trim()).Where(l => l.StartsWith("Licenses/") || l.StartsWith("Content/"))) Check.That(File.Exists(Path.Combine(made.Folder, line)), $"the index names {line}");
+        foreach (string line in index.Split("\r\n").Select(l => l.Trim()).Where(l => l.StartsWith("Licenses/") || l.StartsWith("Content/"))) Check.That(File.Exists(Path.Combine(made.Folder, "Game", line)), $"the index names {line}");
         Check.That(index.Contains("Two.Texts 1.2.0") && index.Contains("licence: MIT") && index.Contains("Someone 2020") && index.Contains("https://example.com/two") && index.Contains("Microsoft.NETCore.App.Runtime.win-x64 10.0.0") && index.Contains("Content/Licenses/engine.txt"), index);
         Check.That(!index.Contains("Kite 1.0.0") && !index.Contains("deprecateLicenseUrl"), "a project is no package");
         Check.That(made.Warnings.Any(w => w.Contains("Gone 3.0.0")) && made.Warnings.Any(w => w.Contains("Silent 2.0.0")), "what says nothing is told");
@@ -218,6 +223,11 @@ static class ExportGameTests
         Refused("it ended with 7", () => yard.Settings("""{ "Before": ["exit 7"] }"""), Plain);
         Refused("cannot be a program's name", () => yard.Settings("""{ "Executable": "a/b" }"""), Plain);
         Refused("is not like 1.2.3", () => yard.Settings("""{ "Version": "two" }"""), Plain);
+        Refused("cannot be a folder's name", () => yard.Settings("""{ "Folder": "a/b" }"""), Plain);
+        Refused("cannot be a folder's name", () => yard.Settings("""{ "Folder": ".." }"""), Plain);
+        Refused("does not say where the file goes", () => yard.Settings("""{ "Sign": "sign it" }"""), Plain);
+        Refused("has no signature", () => yard.Settings("""{ "Sign": "echo {file}" }"""), Plain);
+        Refused("it ended with 5", () => yard.Settings("""{ "Sign": "exit 5; {file}" }"""), Plain);
         Refused("no notice nothing.txt", () => yard.Settings("""{ "Notices": ["nothing.txt"] }"""), Plain);
         Refused("no icon", () => yard.Settings("""{ "Icon": "none.png" }"""), Plain);
         Refused("holds the project", () => yard.Settings("""{ "Out": ".." }"""), Plain);
@@ -236,13 +246,40 @@ static class ExportGameTests
         using var yard = new Yard();
         yard.During = "rm Content/Baked/Scenes/town/town.bin; echo new > Content/Baked/Scenes/town/other.bin";
         var made = yard.Run();
-        Check.That(File.Exists(made.Folder + "/Content/Baked/Scenes/town/other.bin") && !File.Exists(made.Folder + "/Content/Baked/Scenes/town/town.bin"), "the new files of the bake, and not the old");
+        Check.That(File.Exists(made.Folder + "/Game/Content/Baked/Scenes/town/other.bin") && !File.Exists(made.Folder + "/Game/Content/Baked/Scenes/town/town.bin"), "the new files of the bake, and not the old");
         // A fresh checkout has no bake before its first build.
         Directory.Delete(yard.Game + "/Content/Baked", true);
         yard.During = "mkdir -p Content/Baked/Scenes/town; echo first > Content/Baked/Scenes/town/town.bin";
-        Check.That(File.Exists(yard.Run().Folder + "/Content/Baked/Scenes/town/town.bin"), "the first bake of a checkout");
+        Check.That(File.Exists(yard.Run().Folder + "/Game/Content/Baked/Scenes/town/town.bin"), "the first bake of a checkout");
         yard.During = "rm -r Content/Baked";
         Check.That(yard.Fails()?.Contains("the scene town is not baked") == true, "and what is needed is still asked for");
+    }
+
+    [Test]
+    public static void AllOfItCanLieBesideTheProgram()
+    {
+        if (!CanRun) return;
+        using var yard = new Yard();
+        yard.Settings("""{ "Folder": "" }""");
+        var made = yard.Run();
+        Check.That(File.Exists(made.Program) && File.Exists(made.Folder + "/native.dll") && File.Exists(made.Folder + "/Content/Meshes/a.brm") && File.Exists(made.Folder + "/Licenses/THIRD-PARTY.txt") && !Directory.Exists(made.Folder + "/Game"), "in one folder");
+    }
+
+    /// <summary>The command signs what has no signature, before the manifest is written. (The stand-in only writes the size of one into the head.)</summary>
+    [Test]
+    public static void WhatHasNoSignatureIsSigned()
+    {
+        if (!CanRun) return;
+        using var yard = new Yard();
+        byte[] Signed() { var file = Program(true); file[0x98 + 148] = 8; return file; }
+        yard.Write("publish/theirs.dll", Signed());
+        yard.Settings("""{ "Sign": "echo \"{file}\" >> ../signed; printf '\\010' | dd of=\"{file}\" bs=1 seek=300 conv=notrunc 2>/dev/null" }""");
+        File.Delete(yard.Root + "/publish/codex-bake.dll");
+        var made = yard.Run();
+        var done = File.ReadAllLines(yard.Root + "/signed").Select(Path.GetFileName).ToArray();
+        Check.That(done.SequenceEqual(["native.dll", "Kite.exe"]), "the program and the library that had none: " + string.Join(", ", done));
+        Check.That(PortableExecutable.IsSigned(made.Program) && !PortableExecutable.IsSigned(yard.Root + "/publish/Kite.exe") && !PortableExecutable.IsSigned(yard.Root + "/assets.json"), "and it shows");
+        Check.That(File.ReadAllText(Path.Combine(made.Folder, GameExport.Manifest)).Contains(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(made.Program))).ToLowerInvariant()), "the manifest is of the signed program");
     }
 
     [Test]
@@ -255,7 +292,7 @@ static class ExportGameTests
         Check.That(yard.Fails()?.Contains("msvcp140.dll") == true, "one that is needed by another and is missing is named");
         yard.Write("redist/msvcp140.dll", Program(true, ["VCRUNTIME140.dll"]));
         var made = yard.Run();
-        Check.That(File.Exists(made.Folder + "/vcruntime140.dll") && File.Exists(made.Folder + "/msvcp140.dll") && !File.Exists(made.Folder + "/concrt140.dll"), "those that are needed, and theirs");
+        Check.That(File.Exists(made.Folder + "/Game/vcruntime140.dll") && File.Exists(made.Folder + "/Game/msvcp140.dll") && !File.Exists(made.Folder + "/Game/concrt140.dll"), "those that are needed, and theirs");
         Check.That(!File.ReadAllText(Path.Combine(made.Folder, GameExport.Requirements)).Contains("Visual C++"), "then the PC needs none");
         yard.Settings("""{ "VcRuntime": "AppLocal", "VcRuntimeFolder": "nowhere" }""");
         Check.That(yard.Fails()?.Contains("no folder") == true, "a folder that is not there");
@@ -269,9 +306,9 @@ static class ExportGameTests
         yard.Settings("""{ "CopyContent": false, "Scenes": "Own", "ContentFolder": "Data", "Required": ["a.bin"], "Exclude": ["*.raw"], "Console": true }""");
         yard.Write("publish/Data/a.bin", "a"); yard.Write("publish/Data/raw/a.raw", "a"); yard.Write("publish/Kite.exe", Program(false));
         var made = yard.Run();
-        Check.That(File.Exists(made.Folder + "/Data/a.bin") && !Directory.Exists(made.Folder + "/Data/raw") && !File.Exists(made.Folder + "/Content/Meshes/a.brm"), "its rules are applied, and nothing is copied");
+        Check.That(File.Exists(made.Folder + "/Game/Data/a.bin") && !Directory.Exists(made.Folder + "/Game/Data/raw") && !File.Exists(made.Folder + "/Game/Content/Meshes/a.brm"), "its rules are applied, and nothing is copied");
         yard.Settings("""{ "Scenes": "Source", "Console": true }""");
-        Check.That(File.Exists(yard.Run().Folder + "/Content/Scenes/town/scene.json"), "a game that reads its scenes gets them");
+        Check.That(File.Exists(yard.Run().Folder + "/Game/Content/Scenes/town/scene.json"), "a game that reads its scenes gets them");
     }
 
     [Test]

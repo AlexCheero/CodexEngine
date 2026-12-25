@@ -37,6 +37,17 @@ public sealed class FrameContext : IDisposable
     public Matrix View = Matrix.Identity, Projection = Start, Jittered = Start;
     // (a view that can be drawn with, for frames before there is a camera)
     static readonly Matrix Start = Matrix.CreatePerspectiveFieldOfView(MathHelper.PiOver4, 1, .1f, 1000);
+    /// <summary>Where the pattern of dithered fades is this frame, for an effect's <c>DitherShift</c>: zero, unless <see cref="RenderQuality.SmoothDither"/> has it move.</summary>
+    public Vector2 DitherShift;
+    int ditherFrame;
+    /// <summary>The frame draws something with a <see cref="DrawItem.Fade"/>. <see cref="MeshGatherSystem"/> says so; a system that adds such items itself sets it too.</summary>
+    public bool HasFades;
+    internal void MoveDither()
+    {
+        bool moves = SmoothsInTime && Quality.SmoothDither;
+        DitherShift = moves ? DitherPattern.Shift(ditherFrame++) : Vector2.Zero;
+        if (Temporal != null) Temporal.Fades = moves && HasFades;
+    }
     public Vector3 Eye, Forward = Vector3.Forward;
     /// <summary>What the camera sees. One object, set anew each frame.</summary>
     public readonly BoundingFrustum Frustum = new(Start);

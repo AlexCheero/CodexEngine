@@ -243,6 +243,9 @@ namespace Microsoft.Xna.Framework
 
 		public Game()
 		{
+			// CodexEngine: a console window opened for this game alone is closed (Platform/OwnConsole.cs).
+			OwnConsole.Close();
+
 			AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 
 			LaunchParameters = new LaunchParameters();

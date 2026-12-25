@@ -34,7 +34,9 @@ public sealed class MaterialDraws : IDisposable
     internal struct Instance
     {
         public Vector4 WorldX, WorldY, WorldZ, Tint, Glow, Custom;
-        public int Row, Motion, Spare0, Spare1;
+        public int Row, Motion;
+        public float Fade;
+        public int Spare;
     }
 
     struct Surface
@@ -185,7 +187,7 @@ public sealed class MaterialDraws : IDisposable
         {
             WorldX = new(w.M11, w.M21, w.M31, w.M41), WorldY = new(w.M12, w.M22, w.M32, w.M42), WorldZ = new(w.M13, w.M23, w.M33, w.M43),
             Tint = new(item.Tint.X * c.X, item.Tint.Y * c.Y, item.Tint.Z * c.Z, item.Opacity), Glow = new(e.X, e.Y, e.Z, tweak.Roughness),
-            Custom = new(own.X, own.Y, own.Z, own.W), Row = row, Motion = item.Motion,
+            Custom = new(own.X, own.Y, own.Z, own.W), Row = row, Motion = item.Motion, Fade = item.Fade,
         };
     }
 

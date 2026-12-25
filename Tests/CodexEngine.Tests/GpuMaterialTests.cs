@@ -36,6 +36,19 @@ static class GpuMaterialTests
     }
 
     [Test(Gpu = true)]
+    public static void AMaterialFadesByDots() => Scene(folder => File_(folder, "red", """{ "BaseColor": [1, 0, 0, 1] }"""), (s, folder) =>
+    {
+        int box = Box(s, "red", 0);
+        s.World.Get<WorldTransform>(box).Scale = 6;
+        s.World.Add(box, new DitheredFade { Shown = .25f });
+        s.Draw(3);
+        int drawn = 0;
+        var light = s.Light();
+        for (int y = 24; y < 40; y++) for (int x = 40; x < 56; x++) if (light[y * GpuScene.Width + x].X > .01f) drawn++;
+        Check.That(drawn == 64, $"a quarter of 256 pixels: {drawn}");
+    });
+
+    [Test(Gpu = true)]
     public static void AMaterialGivesColourTextureAndCutout() => Scene(folder =>
     {
         File_(folder, "red", """{"Version": 2, "BaseColor": [1, 0, 0, 1], "Shading": "Unlit"}""");

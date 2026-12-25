@@ -11,6 +11,11 @@ public struct DrawItem
     public Vector3 Tint;
     /// <summary>Below 1 the whole mesh is seen through.</summary>
     public float Opacity;
+    /// <summary>
+    /// 0: all of it is drawn. Above 0, up to 1: this share of its pixels (DitheredFade.inc.slang). Below 0: as large a share, of the pixels that
+    /// something with 1 + this leaves out.
+    /// </summary>
+    public float Fade;
     /// <summary>In the world.</summary>
     public BoundingSphere Bounds;
     /// <summary>The entity it was gathered from, 0 for none.</summary>

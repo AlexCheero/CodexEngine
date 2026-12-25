@@ -365,7 +365,7 @@ public sealed class MaterialLibrary : IDisposable
     {
         if (effect.Turn == turn) return;
         effect.Turn = turn;
-        effect.ViewProjection?.SetValue(viewProjection); effect.Eye?.SetValue(frame.Eye); effect.Seconds?.SetValue(frame.Seconds);
+        effect.ViewProjection?.SetValue(viewProjection); effect.Eye?.SetValue(frame.Eye); effect.Seconds?.SetValue(frame.Seconds); effect.DitherShift?.SetValue(frame.DitherShift);
         if (!lit) return;
         frame.BindLight(effect.Effect);
         var p = effect.Effect.Parameters;

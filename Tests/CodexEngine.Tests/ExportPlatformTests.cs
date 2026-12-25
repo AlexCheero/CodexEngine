@@ -113,13 +113,13 @@ static class ExportPlatformTests
         yard.Write("publish/libjolt.so", Elf(62, "GLIBC_2.31\0GLIBC_2.35\0"));
         var made = yard.Run();
         string to = Path.Combine(yard.Game, "Export/Kite-linux");
-        Check.That(made.Folder == to && made.Program == to + "/Kite" && File.Exists(to + "/Content/Meshes/a.brm") && File.Exists(to + "/Kite.png") && !File.Exists(to + "/createdump"), "the game in a folder of its own");
+        Check.That(made.Folder == to && made.Program == to + "/Kite" && File.Exists(to + "/Game/Content/Meshes/a.brm") && File.Exists(to + "/Kite.png") && !File.Exists(to + "/Game/Kite") && !File.Exists(to + "/Game/createdump"), "the game in a folder of its own");
         string needs = File.ReadAllText(Path.Combine(to, GameExport.Requirements));
         Check.That(needs.Contains("glibc 2.35 or later") && !needs.Contains('\r') && !needs.Contains("Visual C++"), needs);
         Check.That(File.ReadAllText(yard.Root + "/calls").Contains("-p:RuntimeIdentifier=linux-x64"), "published for it");
         var files = Packed(made.Archive);
         Check.That(Path.GetFileName(made.Archive) == "Kite-1.2-linux-x64.tar.gz" && files.Count == made.Files + 1 && files.Keys.All(f => f.StartsWith("Kite-linux/")), "packed in one folder: " + made.Archive);
-        Check.That((files["Kite-linux/Kite"] & Runs) == Runs && (files["Kite-linux/libjolt.so"] & Runs) == Runs && (files["Kite-linux/Kite.dll"] & Runs) == 0, "what may be started is marked so");
+        Check.That((files["Kite-linux/Kite"] & Runs) == Runs && (files["Kite-linux/Game/libjolt.so"] & Runs) == Runs && (files["Kite-linux/Game/Kite.dll"] & Runs) == 0, "what may be started is marked so");
     }
 
     [Test]
@@ -131,7 +131,7 @@ static class ExportPlatformTests
         yard.Write("publish/libMoltenVK.dylib", MachO(11, 0)); yard.Write("publish/libjolt.dylib", MachO(15, 0));
         var made = yard.Run();
         string to = Path.Combine(yard.Game, "Export/Kite-macos"), contents = to + "/Kite.app/Contents";
-        Check.That(made.Program == contents + "/MacOS/Kite" && File.ReadAllText(made.Program) == "host\n" && (File.GetUnixFileMode(made.Program) & Runs) == Runs, "the program, made to look into Resources");
+        Check.That(made.Program == contents + "/MacOS/Kite" && !Directory.Exists(to + "/Game") && File.ReadAllText(made.Program) == "host\n" && (File.GetUnixFileMode(made.Program) & Runs) == Runs, "the program, made to look into Resources");
         Check.That(Directory.GetFileSystemEntries(contents + "/MacOS").Length == 1 && !File.Exists(contents + "/Resources/Kite") && File.Exists(contents + "/Resources/Kite.dll") && File.Exists(contents + "/Resources/Content/Meshes/a.brm"), "all else is under Resources");
         Check.That(File.Exists(contents + "/Resources/libvulkan.1.dylib") && !File.Exists(contents + "/Resources/libMoltenVK.dylib"), "MoltenVK under the name that is looked for");
         var plist = XDocument.Parse(File.ReadAllText(contents + "/Info.plist")).Root.Element("dict").Elements().ToArray();

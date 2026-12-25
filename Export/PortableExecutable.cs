@@ -51,6 +51,17 @@ public static class PortableExecutable
         return reader.PEHeaders.PEHeader?.Subsystem == Subsystem.WindowsGui;
     }
 
+    /// <summary>The file carries a signature. Whether Windows trusts it is not asked. False also for what is no program or library of Windows.</summary>
+    public static bool IsSigned(string path)
+    {
+        try
+        {
+            using var reader = new PEReader(File.OpenRead(path));
+            return reader.PEHeaders.PEHeader?.CertificateTableDirectory.Size > 0;
+        }
+        catch (BadImageFormatException) { return false; }
+    }
+
     /// <summary>A constant of a type in a .NET assembly: a bool's value, or null when there is no such type or constant.</summary>
     public static bool? Constant(string assembly, string space, string type, string field)
     {

@@ -1,0 +1,33 @@
+<Project>
+  <!--
+    The program of a published game one folder above everything else, so that players find it: publish to <somewhere>/Game with
+
+      dotnet publish <game>.csproj -o <somewhere>/Game -p:CodexProgramAbove=true
+
+    and <somewhere>/<AssemblyName>.exe starts <somewhere>/Game/<AssemblyName>.dll. AppContext.BaseDirectory stays the folder of that .dll, so
+    a game finds its content as before; Environment.ProcessPath is the program above. The folder must keep its name.
+    An export does this by itself (Docs/Export.md, "Folder"). A game that publishes in its own way imports this at the end of its program's .csproj.
+  -->
+  <PropertyGroup>
+    <_CodexProgramAboveKnown>true</_CodexProgramAboveKnown>
+  </PropertyGroup>
+  <Target Name="CodexProgramAbove" AfterTargets="Publish" DependsOnTargets="_GetAppHostPaths;_GetAppHostCreationConfiguration" Condition="'$(CodexProgramAbove)' == 'true' And '$(OutputType)' != 'Library'">
+    <Error Condition="'$(PublishSingleFile)' == 'true'" Text="CodexProgramAbove is for a game in many files: PublishSingleFile has its program in one." />
+    <PropertyGroup>
+      <_CodexInside>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(PublishDir)', '$(MSBuildProjectDirectory)'))))</_CodexInside>
+      <_CodexAbove>$([System.IO.Path]::GetFullPath('$(_CodexInside)..'))</_CodexAbove>
+      <_CodexInsideName>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(_CodexInside)'))))</_CodexInsideName>
+      <_CodexProgramFile Condition="$(RuntimeIdentifier.StartsWith('win'))">$(AssemblyName).exe</_CodexProgramFile>
+      <_CodexProgramFile Condition="!$(RuntimeIdentifier.StartsWith('win'))">$(AssemblyName)</_CodexProgramFile>
+    </PropertyGroup>
+    <!-- (the SDK's own task: it writes into the program which .dll it starts, and gives it the icon, version and kind of window) -->
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$([System.IO.Path]::Combine('$(_CodexAbove)', '$(_CodexProgramFile)'))"
+                   AppBinaryName="$(_CodexInsideName)/$(AssemblyName).dll"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="$(_UseWindowsGraphicalUserInterface)"
+                   EnableMacOSCodeSign="$(_EnableMacOSCodeSign)"
+                   DisableCetCompat="$(_DisableCetCompat)" />
+    <Delete Files="$(_CodexInside)$(_CodexProgramFile)" />
+  </Target>
+</Project>

@@ -41,6 +41,26 @@ skinned.Follow(limbs);                                   // SkinnedMeshRenderer 
 - While `frame.NumbersObjects` is true, opaque passes of the game's write a number there or leave that target out of their blend state.
 - Limits: skin between two bones goes with the one that weighs most; 2047 numbers a frame, so track the nearest first; none on a multisampled scene.
 
+## Fades by dots
+
+`DitheredFade` on an entity with a `MeshRef` draws only a share of its pixels (`Shown`, 0 to 1), by a 4x4 pattern. It stays solid: it writes depth, takes
+decals, needs no sorting and shades no pixel twice, which `MeshRef.Opacity` does. Take the component off when the fade is over.
+
+```csharp
+world.Add(id, new DitheredFade { Shown = .4f });
+// a level of detail that takes over from another: together they fill the place
+world.Add(near, new DitheredFade { Shown = 1 - t });
+world.Add(far, new DitheredFade { Shown = t, Complement = true });
+```
+
+- Where the tier smooths over time (`RenderQuality.TemporalSmoothing`), the pattern moves every frame and the frames are blended into a smooth fade. That is
+  `RenderQuality.SmoothDither`, on by default; `quality with { SmoothDither = false }` keeps the pattern still. On `Low`, which does not smooth over time, the dots are seen.
+- Its cost: nothing in the passes that draw; the temporal pass reads 16 pixels in place of 9 while something fades, and then holds moving things a little less tightly.
+- The shadow does not fade: it goes when less than half is shown.
+- A game's own shader: include `DitheredFade.inc.slang`, call `DitheredFade(fade, v.clip.xy)`, and give it `DitherShift` from `FrameContext.DitherShift`. What it draws
+  outside `MeshRef` it announces with `FrameContext.HasFades = true` before `FrameBeginPass`. Outside the stock frame: `DitherPattern.Shift(frame)` and `TemporalAntialiasing.Fades`.
+- Not covered: baked scenery and skinned meshes of the stock materials.
+
 ## Decals
 
 A decal is a box that lays its picture on whatever opaque surface is in it. Looks are in `<content>/Decals/*.decals.json`, pictures beside the file:

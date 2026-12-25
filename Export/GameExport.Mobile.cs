@@ -46,7 +46,7 @@ public sealed partial class GameExport
         string files = Fresh(Path.Combine(work, "managed")), shell = settings.ProjectOnly ? part : Fresh(Path.Combine(work, Platform.Word()));
         Directory.CreateDirectory(shell);
         Publish(program, version, files, work);
-        Tidy(files, executable, assembly, out var symbols);
+        Tidy(files, files, executable, assembly, out var symbols);
         Fill(files, content);
         if (!File.Exists(Path.Combine(files, assembly + ".dll"))) throw new InvalidDataException($"the publish made no {assembly}.dll: does the project publish a single file, or compile ahead of time?");
         Check(files, null);
