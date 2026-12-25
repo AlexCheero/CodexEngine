@@ -121,13 +121,10 @@ public static class CapsuleSweep
         var ab = b - a; var cd = d - c; var ac = c - a;
         float abLen2 = Vec3.Dot(ab, ab), cdLen2 = Vec3.Dot(cd, cd), acAb = Vec3.Dot(ac, ab), acCd = Vec3.Dot(ac, cd), abCd = Vec3.Dot(ab, cd);
         float denom = abLen2 * cdLen2 - abCd * abCd, s, t;
-        if (denom < 1e-6f) { s = 0; t = Math.Clamp(acCd / cdLen2, 0, 1); }
-        else
-        {
-            s = Math.Clamp((acAb * cdLen2 - acCd * abCd) / denom, 0, 1);
-            t = Math.Clamp((acCd + s * abCd) / cdLen2, 0, 1);
-            s = Math.Clamp((t * abCd + acAb) / abLen2, 0, 1);
-        }
+        s = denom < 1e-6f ? 0 : Math.Clamp((acAb * cdLen2 - acCd * abCd) / denom, 0, 1);
+        // (a capsule no taller than its two radii is a ball: its segment has no length to divide by)
+        t = cdLen2 < 1e-12f ? 0 : Math.Clamp((s * abCd - acCd) / cdLen2, 0, 1);
+        s = abLen2 < 1e-12f ? 0 : Math.Clamp((t * abCd + acAb) / abLen2, 0, 1);
         p1 = a + ab * s; p2 = c + cd * t;
         return Vec3.Distance(p1, p2);
     }
