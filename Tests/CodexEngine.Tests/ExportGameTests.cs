@@ -75,6 +75,8 @@ static class ExportGameTests
         public string DotNet => Path.Combine(Root, "dotnet");
         public string Output = "WinExe";
         public int Ends;
+        /// <summary>What the publish does besides, in the project's folder.</summary>
+        public string During = ":";
 
         public Yard()
         {
@@ -113,6 +115,7 @@ static class ExportGameTests
                 case "$2" in */export/android/*) mkdir -p bin/Release && for f in game.apk game-Signed.apk game-Signed.aab; do echo $f > bin/Release/$f; done; exit 0;; esac
                 case "$*" in *RuntimeIdentifier=osx-arm64*) echo host > "{Game}/.codex/export/machost";; esac
                 while [ "$1" != -o ]; do shift; done
+                {During}
                 mkdir -p "$2" && cp -r "{Root}/publish/." "$2" && echo published
                 exit {Ends}
                 """);
@@ -223,6 +226,19 @@ static class ExportGameTests
         Refused("no " + Path.Combine(yard.Game, "Other.csproj"), () => yard.Settings("""{ "Project": "Other.csproj" }"""), Plain);
         yard.Write("Game/Content/Levels/more.bin", "more");
         Check.That(yard.Fails() == null && File.ReadAllText(manifest) != was, "and one that does not fail takes its place");
+    }
+
+    /// <summary>A game's build may bake (Tools/GameContent.targets): what goes along is what is there after it.</summary>
+    [Test]
+    public static void ABakeDuringThePublishCounts()
+    {
+        if (!CanRun) return;
+        using var yard = new Yard();
+        yard.During = "rm Content/Baked/Scenes/town/town.bin; echo new > Content/Baked/Scenes/town/other.bin";
+        var made = yard.Run();
+        Check.That(File.Exists(made.Folder + "/Content/Baked/Scenes/town/other.bin") && !File.Exists(made.Folder + "/Content/Baked/Scenes/town/town.bin"), "the new files of the bake, and not the old");
+        yard.During = "rm -r Content/Baked";
+        Check.That(yard.Fails()?.Contains("the scene town is not baked") == true, "and what is needed is still asked for");
     }
 
     [Test]

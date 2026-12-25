@@ -221,7 +221,7 @@ static class ExportPlatformTests
         Check.That(made.Program == to + "/Kite-1.2.apk" && File.ReadAllText(made.Program) == "game-Signed.apk\n" && File.Exists(to + "/Kite-1.2.aab") && !Directory.Exists(to + "/Content"), "the signed packages alone");
         Check.That(made.Warnings.Any(w => w.Contains("debug key")), "for no store");
         string shell = Path.Combine(yard.Game, ".codex/export/android");
-        Check.That(Directory.GetFiles(shell + "/managed").Select(Path.GetFileName).Order(StringComparer.Ordinal).SequenceEqual(["Brutal.Vulkan.Vma.dll", "Brutal.Vulkan.dll", "Kite.dll"]) && File.Exists(shell + "/natives/libvma.so"), "the game's assemblies and libraries");
+        Check.That(Directory.GetFiles(shell + "/managed").Select(Path.GetFileName).Order(StringComparer.Ordinal).SequenceEqual(["Brutal.Vulkan.Vma.dll", "Brutal.Vulkan.dll", "Kite.dll"]) && File.Exists(shell + "/natives/arm64-v8a/libvma.so"), "the game's assemblies and libraries");
         var app = XDocument.Parse(File.ReadAllText(shell + "/Kite.csproj"));
         string Said(string name) => app.Descendants(name).SingleOrDefault()?.Value;
         Check.That(Said("TargetFramework") == "net10.0-android" && Said("RuntimeIdentifier") == "android-arm64" && Said("ApplicationId") == "com.paper.kite" && Said("ApplicationVersion") == "9" && Said("ApplicationTitle") == "Kite & Co" && Said("SupportedOSPlatformVersion") == "33" && Said("AndroidSdkDirectory") == "/sdk", app.ToString());

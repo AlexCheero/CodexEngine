@@ -17,8 +17,10 @@ tried and what not is in `Docs/FullEngine.md`.
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
-- Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; for phones the app's project is
-  written, and building it needs a Jolt for them that no package has (`Docs/Export.md`, "Phones"). `Tools/Native` builds the two smaller libraries.
+- Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; apps for
+  phones build (Android) or are written as a project (iOS), and run once there is a Jolt for them, which no package has (`Docs/Export.md`, "Phones").
+  `Tools/Native` builds the two smaller libraries.
+- An export takes the content that is there after the publish: a bake in the game's build that replaced files made it fail.
 - Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, compressed textures unpacked on a GPU without
   them, and no `VK_KHR_portability_enumeration` where it is not known.
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").

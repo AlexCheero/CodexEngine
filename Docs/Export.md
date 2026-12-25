@@ -7,8 +7,8 @@ Packs any project with a `codex.project.json` into what a player can start.
 | `windows` (win-x64) | any | a folder with `<Executable>.exe` | made; not started by us |
 | `linux` (linux-x64) | any | a folder with the program | `Samples/Pond` runs, on Mesa's software driver |
 | `macos` (osx-arm64) | any; signed for players only on a Mac | `<Executable>.app` | made on Linux; **not tried on a Mac** |
-| `android` (android-arm64) | any with .NET's Android workload | `.apk`, `.aab` | **needs a Jolt built for it**: "Native libraries for phones" |
-| `ios` (ios-arm64) | a Mac with Xcode; its project anywhere | `.ipa` | the same |
+| `android` (android-arm64) | any with .NET's Android workload | `.apk`, `.aab` | builds; **does not run before there is a Jolt for it**: "Native libraries for phones" |
+| `ios` (ios-arm64) | a Mac with Xcode; its project anywhere | `.ipa` | project written; no app built; needs the same |
 
 - In the editor: `TOOLS` (`J`), `EXPORT`.
 - Command: `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <root> --platform linux,macos` (`codex-export`), or `CodexEditor.exe --export --project <root>`.
@@ -158,7 +158,7 @@ BRUTAL's packages have their native libraries for PCs only. SDL (NuGet `ppy.SDL3
 | `stb` | `stb_image.h`, `stb_image_write.h` | `Tools/Native` builds it |
 | `jolt` | **BRUTAL's own C interface to Jolt** (3246 functions) | has to be built from BRUTAL's source, or asked of its makers. **This is what stands between any game with physics and a phone** |
 
-Their names are `lib<name>.so` for Android (arm64-v8a) and `lib<name>.a` for iOS (arm64). `Tools/Native/CMakeLists.txt` begins with the commands for both. An export without them ends before the app is built and names what is missing; with `--project-only` it warns, and they can be put into the project's folder `natives`.
+Their names are `lib<name>.so` for Android (arm64-v8a) and `lib<name>.a` for iOS (arm64). `Tools/Native/CMakeLists.txt` begins with the commands for both. An export without them ends before the app is built and names what is missing; with `--project-only` it warns, and they can be put into the project's folder `natives` (Android: `natives/arm64-v8a`).
 
 ## Visual C++ runtime
 
@@ -174,5 +174,5 @@ Windows alone. The native libraries (Jolt, SDL, VMA) need Microsoft's Visual C++
 - No single file, trimming or ahead-of-time compilation, but for iOS, which compiles everything ahead: assets, components and systems are found by reflection.
 - The notices are what the packages say of themselves. Whether that is all a game owes is for whoever gives it away. OpenAL Soft is LGPL: on PCs and Android it stays a library of its own that a player can replace. On iOS it is linked into the program, for which the LGPL asks more: see to that before giving an app away.
 - The other games' own release scripts are untouched; `Before`, `CopyContent: false`, `Remove` and `Required` are there for taking them over.
-- **What was tried** (with `Samples/Pond`): the export for Linux was made and started on Linux (window and picture; the machine had no sound device), also with textures unpacked as on phones and with `vma` and `stb` from `Tools/Native`. The export for macOS was made on Linux and read through; no Mac has started it. For Android and iOS the projects were written and their start compiled against the platforms' own assemblies; **no app has been built**, for want of the library above.
+- **What was tried** (with `Samples/Pond`): the export for Linux was made and started on Linux (window and picture; the machine had no sound device), also with textures unpacked as on phones and with `vma` and `stb` from `Tools/Native`. The export for macOS was made on Linux and read through; no Mac has started it. For Android the signed `.apk` and `.aab` were built, with `vma` and `stb` from `Tools/Native` and an empty stand-in for `jolt`; **they were not started on a phone, and cannot run before there is a real one**. For iOS the project was written and its start compiled against Apple's assemblies; no app has been built.
 - `Brutal.Vulkan` looks for Vulkan on Windows, Linux and macOS only. The copy in an app is changed to take a phone for a Linux (`PortableExecutable.FindVulkanOnPhones`); a version that asks in another way ends the export with a word about it.

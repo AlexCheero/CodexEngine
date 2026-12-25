@@ -132,7 +132,11 @@ public sealed partial class GameExport
     void Fill(string files, List<string> content)
     {
         string place = Path.GetFullPath(Path.Combine(files, settings.ContentFolder));
-        if (content != null) CopyContent(content, place); else TrimContent(place);
+        if (content == null) { TrimContent(place); return; }
+        // (chosen again: a build that bakes, as Tools/GameContent.targets has it, may have replaced some of them)
+        content = Chosen(out _);
+        CheckContent(content, again: true);
+        CopyContent(content, place);
     }
 
     // ---------------------------------------------------------------- before the publish
@@ -180,16 +184,22 @@ public sealed partial class GameExport
     List<string> ChooseContent()
     {
         if (!Directory.Exists(project.Content)) throw new InvalidDataException($"no content folder {project.Content}");
-        var include = new FilePatterns(settings.Include);
-        var left = Left();
-        var all = Directory.EnumerateFiles(project.Content, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(project.Content, f).Replace('\\', '/')).Order(StringComparer.Ordinal).ToList();
-        var chosen = all.Where(f => include.Match(f) && !left(f)).ToList();
-        CheckContent(chosen);
-        log($"content: {chosen.Count} of {all.Count} files");
+        var chosen = Chosen(out int all);
+        CheckContent(chosen, again: false);
+        log($"content: {chosen.Count} of {all} files");
         return chosen;
     }
 
-    void CheckContent(List<string> chosen)
+    List<string> Chosen(out int count)
+    {
+        var include = new FilePatterns(settings.Include);
+        var left = Left();
+        var all = Directory.EnumerateFiles(project.Content, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(project.Content, f).Replace('\\', '/')).Order(StringComparer.Ordinal).ToList();
+        count = all.Count;
+        return all.Where(f => include.Match(f) && !left(f)).ToList();
+    }
+
+    void CheckContent(List<string> chosen, bool again)
     {
         var missing = settings.Required.Where(r => !chosen.Any(new FilePatterns(r).Match)).Select(r => $"no content file is {r}, which is required").ToList();
         if (settings.Scenes == SceneExport.Baked)
@@ -198,6 +208,7 @@ public sealed partial class GameExport
                 string folder = $"Baked/Scenes/{key}/";
                 var baked = chosen.Where(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (baked.Count == 0) { missing.Add($"the scene {key} is not baked: CodexEditor.exe --bake {key}"); continue; }
+                if (again) continue;
                 // (only a hint: a fresh checkout gives all files one time)
                 DateTime made = baked.Max(f => File.GetLastWriteTimeUtc(Path.Combine(project.Content, f)));
                 if (Directory.EnumerateFiles(Path.Combine(settings.ScenesFolder, key), "*", SearchOption.AllDirectories).Any(f => File.GetLastWriteTimeUtc(f) > made.AddSeconds(2))) Warn($"the scene {key} was changed after its bake");
@@ -343,7 +354,7 @@ public sealed partial class GameExport
         var there = Directory.Exists(folder) ? Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(folder, f).Replace('\\', '/')).ToList() : [];
         var left = Left();
         foreach (string path in there.Where(left)) File.Delete(Path.Combine(folder, path));
-        CheckContent(there.Where(p => !left(p)).ToList());
+        CheckContent(there.Where(p => !left(p)).ToList(), again: false);
         if (there.Count > 0) DropEmpty(folder);
     }
 

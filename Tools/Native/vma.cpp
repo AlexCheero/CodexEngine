@@ -10,4 +10,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #endif
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+#endif
 #include "vk_mem_alloc.h"

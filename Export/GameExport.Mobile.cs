@@ -36,6 +36,8 @@ public sealed partial class GameExport
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AndroidExportSettings.StorePassword))) throw new InvalidDataException($"the keystore's password is not in the environment as {AndroidExportSettings.StorePassword}");
     }
 
+    /// <summary>In the app's project. The SDK of Android takes every .so below the project along, and tells its processor by its folder.</summary>
+    string NativesPlace => IsAndroid ? "natives/arm64-v8a" : "natives";
     string NativesFolder() => Path.GetFullPath(Path.Combine(project.Root, Phone.Natives));
     string KeystorePath() => Path.GetFullPath(Path.Combine(project.Root, settings.Android.Keystore));
 
@@ -50,7 +52,7 @@ public sealed partial class GameExport
         Check(files, null);
 
         MoveAssemblies(files, Path.Combine(shell, "managed"));
-        GatherNatives(files, Path.Combine(shell, "managed"), Path.Combine(shell, "natives"));
+        GatherNatives(files, Path.Combine(shell, "managed"), Path.Combine(shell, NativesPlace));
         string app = Path.Combine(shell, executable + ".csproj");
         WriteShell(shell, app, executable, assembly, version);
         List<(string, string)> packages = [(SdlPackage, SdlVersion), (OpenAlPackage, OpenAlVersion)];
@@ -141,7 +143,7 @@ public sealed partial class GameExport
         if (missing.Length == 0) return;
         string what = $"{string.Join(", ", missing)} for {Runtime} {(missing.Length == 1 ? "is" : "are")} in no package: build {(missing.Length == 1 ? "it" : "them")} and name the folder with \"{(IsAndroid ? "Android" : "IOS")}\": {{ \"Natives\" }} (Docs/Export.md, \"Native libraries for phones\")";
         // (a project to be built later can be given them later)
-        if (settings.ProjectOnly) Warn(what + ", or put them into the project's folder natives"); else throw new InvalidDataException(what);
+        if (settings.ProjectOnly) Warn(what + ", or put them into the project's folder " + NativesPlace); else throw new InvalidDataException(what);
     }
 
     /// <summary>What the restore of the app's project brought: the licences of these go along too.</summary>
@@ -251,7 +253,6 @@ public sealed partial class GameExport
         {ShellCommon(executable, version)}  </PropertyGroup>
         {References}
           <ItemGroup>
-            <AndroidNativeLibrary Include="natives/*.so" Abi="arm64-v8a" />
             <PackageReference Include="{SdlPackage}" Version="{SdlVersion}" />
             <PackageReference Include="{OpenAlPackage}" Version="{OpenAlVersion}" />
           </ItemGroup>
