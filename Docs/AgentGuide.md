@@ -83,7 +83,7 @@ tail -qn1 /tmp/shard?.txt; grep -h FAIL /tmp/shard?.txt
 | --- | --- |
 | `<text>` | only tests whose `Class.Name` holds it |
 | `--shard i/n` | every n-th test, from the i-th |
-| `--gpu` | also the tests marked `[Test(Gpu = true)]`. They need Vulkan 1.3; without a graphics card, Mesa's software driver does: `apt-get install mesa-vulkan-drivers libvulkan1` |
+| `--gpu` | also the tests marked `[Test(Gpu = true)]`. They need Vulkan 1.3; without a graphics card, Mesa's software driver does: `apt-get install mesa-vulkan-drivers libvulkan1`. No window or display is needed. `CODEX_VULKAN_VALIDATION=1` with the package `vulkan-validationlayers` turns the validation layer on |
 | `Bench...` | benchmarks run only when the text names them |
 
 | Configuration | For |
@@ -211,7 +211,7 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | Random numbers | `SeedRandom` or `FixRandom` seeded from the world's seed; never `System.Random` in a simulation | `Docs/EcsFirstPlaybook.md`, 8 |
 | Network a component | `[SimulationState]`, `[Replicated]`, `[Quantize]` and the like; register, then `Seal` | `Docs/EcsFirstPlaybook.md`, 11 |
 | Port a game to ECS-first | follow the procedure and its gates | `Docs/EcsFirstPlaybook.md`, 13 and 14 |
-| Test drawing | `[Test(Gpu = true)]`, draw into a render target without a window, read pixels back | `Tests/CodexEngine.Tests` |
+| Test drawing | `[Test(Gpu = true)]`, draw into a render target without a window, read pixels back; `GpuLab` has the device and helpers | `Tests/CodexEngine.Tests/GpuLabTests.cs` |
 
 ## 7. Mistakes that cost time
 

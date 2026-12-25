@@ -38,14 +38,25 @@ namespace Microsoft.Xna.Framework.Graphics
 		{
 			get
 			{
-				foreach (EffectParameter elem in elements)
+				// CodexEngine: by a table, as passes look parameters up while they draw. The first of a name counts.
+				if (name == null)
 				{
-					if (name == elem.Name)
-					{
-						return elem;
-					}
+					return null;
 				}
-				return null;
+				Dictionary<string, EffectParameter> names = byName;
+				if (names == null)
+				{
+					names = new Dictionary<string, EffectParameter>(elements.Count);
+					foreach (EffectParameter elem in elements)
+					{
+						if (elem.Name != null)
+						{
+							names.TryAdd(elem.Name, elem);
+						}
+					}
+					byName = names;
+				}
+				return names.GetValueOrDefault(name);
 			}
 		}
 
@@ -53,7 +64,8 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		#region Private Variables
 
-		private List<EffectParameter> elements;
+		private readonly List<EffectParameter> elements; // whole when it comes: nothing is added to it later
+		private Dictionary<string, EffectParameter> byName;
 
 		#endregion
 

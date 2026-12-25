@@ -24,4 +24,19 @@ static class FrameworkBench
             Console.WriteLine($"     {name,-34} {best / count,8:F2} ns");
         }
     }
+
+    [Test(Gpu = true)]
+    public static void BenchEffectParameter()
+    {
+        var gpu = GpuLab.Device;
+        using var effect = new Microsoft.Xna.Framework.Graphics.Effect(gpu, File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "Material.cfx")));
+        var names = effect.Parameters.Select(p => p.Name).ToArray();
+        int found = 0;
+        void All() { foreach (string name in names) if (effect.Parameters[name] != null) found++; }
+        for (int round = 0; round < 4; round++) { for (int i = 0; i < 40; i++) All(); Thread.Sleep(120); }
+        double best = double.MaxValue;
+        for (int i = 0; i < 2000; i++) { long at = Stopwatch.GetTimestamp(); All(); best = Math.Min(best, Stopwatch.GetElapsedTime(at).TotalNanoseconds); }
+        Console.WriteLine($"     Parameters[name], {names.Length} parameters {best / names.Length,8:F2} ns");
+        Check.That(found % names.Length == 0, "each is found");
+    }
 }

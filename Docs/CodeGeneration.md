@@ -139,8 +139,10 @@ By what it would bring. None is started.
    drops the fields of components and types become tags. `ComponentCatalog`, `ComponentField`, `SaveCodecs`, `SimulationRegistry` and
    `PipelineAsset` still find types by reflection, and `FieldLayout` emits code; each needs a generated table of the game's types.
    One generator that lists a game's components and systems would serve all of them, and shorten the start under the JIT as well.
-5. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. The hot
-   passes look parameters up once, so this is for safety, not speed.
+5. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. A lookup
+   costs 16 ns (23 as the scan it was, for the 31 parameters of `Material`), so this is for safety. The part that could save time is
+   `Effect.Apply`: it compares and copies the parameters one by one, which a generated struct for each effect would make a single copy.
+   Nobody has profiled how much of a frame that is.
 
 ## 9. Rules for new code
 
