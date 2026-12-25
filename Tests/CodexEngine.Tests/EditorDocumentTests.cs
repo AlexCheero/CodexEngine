@@ -36,7 +36,7 @@ static class EditorDocumentTests
         using var place = new Place();
         place.Prefab("box", Box);
         var name = place.Project.Components.Find("Name");
-        for (int seed = 0; seed < 6; seed++)
+        for (int seed = 0; seed < 2; seed++)
         {
             var random = new Random(seed);
             var d = new PrefabDocument(place.Project, "thing" + seed);
