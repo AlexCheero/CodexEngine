@@ -203,6 +203,13 @@ namespace CodexNetworking.Sync.StateSync
                 _messages.PacketDropped();
         }
 
+        // A new session numbers its reliable messages from zero on both ends (the server resets its channels too).
+        public override void OnConnected(int connection)
+        {
+            _events.Reset();
+            _messages.Reset();
+        }
+
         public override void OnPacketAcked(int connection, ushort sequence) => _messages.OnPacketAcked(sequence);
 
         public override void OnPacketLost(int connection, ushort sequence) => _messages.OnPacketLost(sequence);

@@ -564,10 +564,23 @@ namespace CodexNetworking.Sync.InputSync
             writer.WriteInt32(to);
             writer.WriteBits((uint)count, 7);
             INetSerializer<TInput> serializer = NetSerializer<TInput>.Instance;
+            int confirmedBits = 32 * _confirmedThrough.Length;
             for (int t = from; t <= to; t++)
             {
                 GetInput(peer, t, out TInput input);
+                int before = writer.BitsWritten;
                 serializer.Write(ref writer, input, IdentityEntityMap.Instance);
+                if (!writer.Overflowed && writer.BitsRemaining >= confirmedBits)
+                    continue;
+                // The rest does not fit: this packet carries the oldest that do, the next ones follow once they are acknowledged.
+                if (t == from)
+                    return 0;
+                writer.Rewind(before);
+                writer.Seek(0);
+                writer.WriteInt32(t - 1);
+                writer.WriteBits((uint)(t - from), 7);
+                writer.Seek(before);
+                break;
             }
             for (int p = 0; p < _confirmedThrough.Length; p++)
                 writer.WriteInt32(_confirmedThrough[p]);
@@ -596,11 +609,14 @@ namespace CodexNetworking.Sync.InputSync
                 return false;
             INetSerializer<TInput> serializer = NetSerializer<TInput>.Instance;
             InputBuffer<TInput> buffer = _inputs[peer];
+            // An input further ahead would take the ring slot of one this peer has yet to simulate (a joiner replaying a
+            // long game while the others play on): it is left unconfirmed and sent again when we get there.
+            int tooFar = _loop.Tick + _config.InputBufferCapacity - _config.HistoryCapacity;
             for (int t = newest - count + 1; t <= newest; t++)
             {
                 if (!serializer.Read(ref reader, out TInput input, IdentityEntityMap.Instance))
                     return false;
-                if (t < 0 || t < _startTick || Defaulted(peer, t) || buffer.IsConfirmed(t))
+                if (t < 0 || t < _startTick || Defaulted(peer, t) || buffer.IsConfirmed(t) || t >= tooFar)
                     continue;
                 if (peer == _localPeer && !InClosedInterval(peer, t))
                     continue; // our current inputs are ours alone

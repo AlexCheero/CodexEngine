@@ -57,6 +57,9 @@ namespace CodexNetworking.History
         {
             if (_sealed)
                 throw new InvalidOperationException("SimulationRegistry is sealed; register every component before sealing");
+            // (the runtime does not check the unmanaged constraint of a method made by reflection)
+            if (System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                throw new InvalidOperationException($"{typeof(T).FullName} is marked [SimulationState] but holds references");
             int id = ComponentMeta<T>.Id;
             for (int i = 0; i < _entries.Count; i++)
             {

@@ -582,7 +582,7 @@ namespace CodexNetworking.Serialization.Generation
             if (AllAssignable(fields))
             {
                 for (int i = 0; i < wire.Count; i++)
-                    EmitReadField(s, wire[i], target + "." + wire[i].Name, encoding.Inherit(wire[i]), indent, Local(target) + i);
+                    EmitReadField(s, wire[i], target + "." + wire[i].Name, encoding.Inherit(wire[i]), indent, Local(target) + "_" + i);
                 return;
             }
             ConstructorInfo constructor = MatchingConstructor(type, fields);
@@ -593,7 +593,7 @@ namespace CodexNetworking.Serialization.Generation
             {
                 if (Counted(fields[i]) != null)
                     throw new InvalidOperationException(type.FullName + "." + fields[i].Name + ": a counted array needs assignable fields");
-                names[i] = Local(target) + i;
+                names[i] = Local(target) + "_" + i;
                 s.Append(pad).Append(CSharpName(fields[i].FieldType)).Append(' ').Append(names[i]).AppendLine(" = default;");
             }
             // (read in the order sent; a skipped field is left at its default)
@@ -1005,11 +1005,18 @@ namespace CodexNetworking.Serialization.Generation
             return "global::" + (type.FullName ?? type.Name).Replace('+', '.');
         }
 
+        // A path as an identifier of its own: `A_B` and `A.B` differ, and a field's number is set off by an underscore
+        // (field 11 of `A` is not field 1 of `A1`).
         private static string Local(string target)
         {
             var name = new StringBuilder("v");
             foreach (char c in target)
-                name.Append(char.IsLetterOrDigit(c) ? c : '_');
+            {
+                if (char.IsLetterOrDigit(c))
+                    name.Append(c);
+                else
+                    name.Append(c == '_' ? "_u" : "_d");
+            }
             return name.ToString();
         }
 
