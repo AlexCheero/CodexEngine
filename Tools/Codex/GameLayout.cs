@@ -34,6 +34,9 @@ public static class GameLayout
             var text = Regex.Replace(Text(file), "<!--.*?-->", "", RegexOptions.Singleline);
             if (ownEngine.Matches(text).Count is > 0 and var count) Say($"{file} names the folder Engine {count} times", "write $(CodexEngineRoot) in its place", blocks: true);
         }
+        // (a linked game would be built with the shared engine and drawn with the shaders of the pinned one)
+        foreach (string file in files.Where(f => f.EndsWith(".slang")))
+            if (Regex.IsMatch(Text(file), @"^\s*#include\s+""(?:\.\.?[/\\])*Engine[/\\]", RegexOptions.Multiline)) Say($"{file} includes shaders out of the folder Engine", "write the file's name alone: the engine's shader folders are searched", blocks: true);
         foreach (string file in files.Where(f => (f.EndsWith(".ps1") || f.EndsWith(".cmd") || f.EndsWith(".bat") || f.EndsWith(".sh")) && f != "Engine.ps1"))
             if (Text(file).Split('\n').Any(l => !Regex.IsMatch(l, @"^\s*(#|::|rem\b)", RegexOptions.IgnoreCase) && scriptEngine.IsMatch(l))) Say($"{file} names the folder Engine", "ask Engine.ps1 for it, as the template's scripts do");
 

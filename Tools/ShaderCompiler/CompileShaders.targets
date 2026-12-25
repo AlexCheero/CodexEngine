@@ -6,7 +6,7 @@
     a project that does (Framework, Rendering).
   -->
   <PropertyGroup>
-    <ShaderSearchPaths Condition="'$(ShaderSearchPaths)'==''">$(MSBuildThisFileDirectory)../../Framework/Shaders</ShaderSearchPaths>
+    <ShaderSearchPaths Condition="'$(ShaderSearchPaths)'==''">$(MSBuildThisFileDirectory)../../Framework/Shaders;$(MSBuildThisFileDirectory)../../Rendering/Shaders</ShaderSearchPaths>
   </PropertyGroup>
   <ItemGroup>
     <!-- The reference reports where it put the compiler. That is not always bin/$(Configuration): a solution that does

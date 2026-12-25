@@ -47,7 +47,8 @@ It does build the game's folder as it is, so finish what does not compile first.
 | `codex.project.json` | `Build`, `Sources`, `Play`, `Rebuild`, `Export`. No `Bake`: scenes are baked by the engine |
 | `.gitattributes` | keeps binary source art in Git LFS |
 
-A project writes `$(CodexEngineRoot)Rendering/CodexEngine.Rendering.csproj`, never `../Engine/Rendering/...`. One path left over and the build has the engine
+A project writes `$(CodexEngineRoot)Rendering/CodexEngine.Rendering.csproj`, never `../Engine/Rendering/...`; a shader writes
+`#include "LitSurface.inc.slang"`, for the engine's shader folders are searched. One path left over and the build has the engine
 twice, so `link`, `check` and `update` refuse a game with such a path.
 
 `Play` is started without a scene too (PLAY in an artist's window, which leaves out options with `{scene}` or `{at}`): the program then takes its first scene.

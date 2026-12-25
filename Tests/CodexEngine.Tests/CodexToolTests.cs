@@ -100,6 +100,8 @@ static class CodexToolTests
         Changes(project, "\"Rebuild\"", "\"Watch2\"", "no \"Rebuild\"", false);
         Changes(project, "\"Project\": \"Client/Kite.csproj\",", "", "no \"Export\" with a \"Project\"", false);
         Changes("Kite/.gitignore", "codex.local.props", "", "lets codex.local.props through", false);
+        yard.Write("Kite/Client/Shaders/Sky.slang", "// see Engine/Rendering\n#include \"LitSurface.inc.slang\"\n");
+        Changes("Kite/Client/Shaders/Sky.slang", "\"Lit", "\"../../Engine/Rendering/Shaders/Lit", "Sky.slang includes shaders out of the folder Engine", true);
         // A comment may say the name, and so may a folder that only ends in it.
         yard.Write("Kite/Client/Kite.csproj", yard.Text("Kite/Client/Kite.csproj").Replace("</Project>", "<!-- see Engine/Docs --><ItemGroup><None Include=\"Parts/MyEngine/x\" /></ItemGroup></Project>"));
         Check.That(GameLayout.Check(GameFolder.Load(yard.At("Kite"))).Count == 0, "a comment and another folder are left alone");

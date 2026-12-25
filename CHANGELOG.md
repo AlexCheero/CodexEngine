@@ -28,6 +28,7 @@ tried and what not is in `Docs/FullEngine.md`.
   `Effect.Apply` (`Docs/CodeGeneration.md`). Routes and the bits on the wire are the same; serializers a game has committed read differently when generated again.
 - `codex` (`Codex.cmd`, `Tools/Codex`): one engine checkout for all games of a PC (`link`), `check` and `update` for all of them, `layout` for the standard layout
   (`Docs/GameLayout.md`). `codex publish` and `CodexHub` give artists a game, its editor and a way to send their work without a compiler (`Docs/Artists.md`).
+  A game's shader includes the engine's by their names alone: `Rendering/Shaders` is searched like `Framework/Shaders`.
   The template says where the engine is in one place and keeps source art in Git LFS. Games as they are build as before; to be linked they follow the layout.
 - `codex-netgen` (`Tools/NetSerializerGen`) writes the serializers of a game's `[Replicated]` components, and checks with `--check` that they are current.
 - About 50 faults found by the new tests and repaired. What a game may notice: nearest points of two capsules (crowds push apart differently), the place of a
