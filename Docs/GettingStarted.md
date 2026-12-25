@@ -11,6 +11,8 @@ Needs Windows with git; a missing .NET 10 SDK is downloaded into the engine's `.
 5. `git add -A; git commit`.
 6. `./Export.ps1 -Version 0.1.0` makes a folder and a zip for players (`Docs/Export.md`).
 
+To change the engine while you work on the game, and to take a new one: `codex link` and `codex update` (`Docs/GameLayout.md`). For artists: `Docs/Artists.md`.
+
 The template can also be used by itself: `dotnet new install <engine>/Templates/CodexGame`, then `dotnet new codex-game -n Kite`.
 
 ## What is in it
@@ -22,7 +24,7 @@ The template can also be used by itself: `dotnet new install <engine>/Templates/
 | `Content/Pipelines/game.pipeline.json` | which systems run, in what order |
 | `Content/Scenes/start`, `Content/Prefabs` | the scene and its prefabs |
 | `Content/Input/actions.json` | keys, mouse, gamepad |
-| `Directory.Build.props` | where the engine is |
+| `Directory.Build.props`, `Engine.ps1` | where the engine is, for projects and for scripts |
 
 `Samples/Pond` shows more in the same shape: joints, water, decals, particles, sound, rebinding, saves, extensions of the editor.
 

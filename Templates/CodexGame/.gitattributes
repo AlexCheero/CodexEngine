@@ -1,0 +1,29 @@
+* text=auto
+*.cmd text eol=crlf
+# Made or read whole
+*.brm binary
+*.btex binary
+*.skin binary
+*.cxanim binary
+*.cfx binary
+*.r16 binary
+*.fine binary
+*.png binary
+*.wav binary
+*.ogg binary
+*.ttf binary
+# Source art that cannot be merged is kept in Git LFS, which also lets one person lock a file (the engine's Docs/Artists.md)
+Art/**/*.blend filter=lfs diff=lfs merge=lfs -text
+Art/**/*.fbx filter=lfs diff=lfs merge=lfs -text
+Art/**/*.glb filter=lfs diff=lfs merge=lfs -text
+Art/**/*.bin filter=lfs diff=lfs merge=lfs -text
+Art/**/*.dae filter=lfs diff=lfs merge=lfs -text
+Art/**/*.png filter=lfs diff=lfs merge=lfs -text
+Art/**/*.jpg filter=lfs diff=lfs merge=lfs -text
+Art/**/*.jpeg filter=lfs diff=lfs merge=lfs -text
+Art/**/*.tga filter=lfs diff=lfs merge=lfs -text
+Art/**/*.bmp filter=lfs diff=lfs merge=lfs -text
+Art/**/*.psd filter=lfs diff=lfs merge=lfs -text
+Art/**/*.kra filter=lfs diff=lfs merge=lfs -text
+Art/**/*.wav filter=lfs diff=lfs merge=lfs -text
+Art/**/*.ogg filter=lfs diff=lfs merge=lfs -text

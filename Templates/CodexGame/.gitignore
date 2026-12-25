@@ -5,6 +5,9 @@ obj/
 # The editor's files and the exported game
 .codex/
 /Export/
+# This PC's engine (codex link)
+codex.local.props
+*.local.slnx
 # What the build makes of Art/ and Content/Scenes
 /Content/Baked/
 /Content/Meshes/

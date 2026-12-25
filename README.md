@@ -14,6 +14,7 @@ Agents and new contributors start with `Docs/AgentGuide.md`: where things are, h
 | `Export` | Packs a game for players on Windows: `codex-export`, or EXPORT in the editor (`Docs/Export.md`) |
 | `EditorApi` | What a game's own editor extensions are written against (`Docs/Editor.md`, "Extensions") |
 | `Samples`, `Templates` | A small complete game, and what `Tools/NewGame` makes a new one from (`Docs/GettingStarted.md`) |
+| `Tools/Codex`, `Tools/Hub` | `codex`: one engine checkout for all games of a PC, taking a new engine, bundles for artists (`Docs/GameLayout.md`); `CodexHub`, the artists' window (`Docs/Artists.md`) |
 | `Import` | Importers that turn glTF, OBJ, FBX and `.blend` files (the last two through Blender), textures and sounds into the engine's own formats (`Docs/AssetImport.md`) |
 | `Devices` | The keyboard, mouse and gamepads that feed `Runtime`'s input actions, and the system that plays sound components (`Docs/InputPhysicsAudio.md`) |
 | `Editor` | `CodexEditor.exe`, the native prefab editor: entity trees and every component of a game, an editor of particle effects (`Docs/Particles.md`) and an editor of its ECS pipelines, with no game code in it (`Docs/Editor.md`) |

@@ -1,6 +1,8 @@
 <Project>
+  <!-- Where the engine is: the submodule, or the checkout that codex.local.props names. "codex link" writes that file for one PC; it is not
+       committed. -p:CodexEngineRoot=<folder>/ builds with another one. Nothing else belongs here: the engine's projects read this file too. -->
+  <Import Project="codex.local.props" Condition="Exists('$(MSBuildThisFileDirectory)codex.local.props')" />
   <PropertyGroup>
-    <!-- Where the engine is: a submodule of this repository. -p:CodexEngineRoot=<folder>/ builds with another checkout. -->
     <CodexEngineRoot Condition="'$(CodexEngineRoot)' == ''">$(MSBuildThisFileDirectory)@ENGINE@</CodexEngineRoot>
   </PropertyGroup>
 </Project>

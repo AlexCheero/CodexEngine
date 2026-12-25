@@ -40,6 +40,10 @@ try {
 
 & git -C $Path init --quiet
 if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+$ErrorActionPreference = 'Continue'
+& git -C $Path lfs install --local 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host 'Git LFS is not installed: get it (https://git-lfs.com) before art is committed, which .gitattributes keeps in it' }
+$ErrorActionPreference = 'Stop'
 if (-not $Engine) {
     & git -C $Path submodule add $EngineUrl Engine
     if ($LASTEXITCODE -ne 0) { throw "The engine did not come from $EngineUrl" }
@@ -55,5 +59,6 @@ if (-not $Engine) {
     if ($LASTEXITCODE -ne 0) { throw 'The submodules did not come' }
     & git -C $Path add Engine
 }
+Write-Host "To work on it with a shared engine checkout: codex games add `"$Path`", then codex link (Docs/GameLayout.md)"
 Write-Host "$Path is made. Next: cd there, ./Run.ps1 to play, ./Edit.ps1 for the editor, and git commit."
 exit 0

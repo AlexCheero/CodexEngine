@@ -79,6 +79,7 @@ jobs:
       - name: A new game out of the template
         run: |
           Tools/NewGame.sh Kite "$RUNNER_TEMP/Kite" --engine "$GITHUB_WORKSPACE"
+          Tools/Codex.sh layout "$RUNNER_TEMP/Kite"
           dotnet build "$RUNNER_TEMP/Kite/Client/Kite.csproj" -c Release -p:NuGetAudit=false -p:CodexDevLink=false --nologo -v minimal
       - name: API docs
         run: dotnet run --project Tools/ApiDocs/CodexEngine.ApiDocs.csproj -c Release -p:NuGetAudit=false -p:CodexDocs=true -p:CodexDevLink=false

@@ -34,6 +34,7 @@ dotnet new install "$own/Templates/CodexGame" --debug:custom-hive "$hive" > /dev
 dotnet new codex-game --name "$name" --output "$path" --engine "$place" --debug:custom-hive "$hive"
 
 git -C "$path" init --quiet
+git -C "$path" lfs install --local > /dev/null 2>&1 || echo "Git LFS is not installed: get it (https://git-lfs.com) before art is committed, which .gitattributes keeps in it"
 if [ -z "$engine" ]; then
     git -C "$path" submodule add "$url" Engine
     commit=$(git -C "$own" rev-parse HEAD)
@@ -42,4 +43,5 @@ if [ -z "$engine" ]; then
     git -C "$path" submodule update --init --recursive
     git -C "$path" add Engine
 fi
+echo "To work on it with a shared engine checkout: Tools/Codex.sh games add $path, then link (Docs/GameLayout.md)"
 echo "$path is made. Build it: dotnet build $path/Client/$name.csproj -c Release -p:NuGetAudit=false"

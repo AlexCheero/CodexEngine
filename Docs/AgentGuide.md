@@ -110,6 +110,7 @@ does not depend on wall-clock time.
 | Tool | Command |
 | --- | --- |
 | a new game | `Tools/NewGame.sh Kite ~/Kite` (Windows: `Tools/NewGame.ps1 -Name Kite -Path C:\Games\Kite`) |
+| the games of a PC: link, check, update | `Tools/Codex.sh --help` (Windows: `Codex.cmd`); `Docs/GameLayout.md` |
 | import assets | `dotnet run --project Tools/AssetImport -c Release -- --project <game>` |
 | bake scenes | `dotnet run --project Tools/SceneBake -c Release -- --help` |
 | pack for players | `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <game> --out <folder>` |
@@ -276,6 +277,8 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | `Docs/Modularity.md` | designing a new feature or a seam |
 | `Docs/CodeGeneration.md` | performance of loops, generated code, Native AOT |
 | `Docs/GettingStarted.md` | a new game |
+| `Docs/GameLayout.md` | the layout all games have, one engine checkout for all of them, taking a new engine |
+| `Docs/Artists.md` | what an artist gets and sends: bundles, `CodexHub`, locks |
 | `Docs/FullEngine.md` | what state each part is in, known limits, the games on the engine |
 | `Docs/Rendering.md`, `Docs/Materials.md`, `Docs/ShaderGraph.md`, `Docs/Particles.md` | the picture |
 | `Docs/Vulkan-port.md` | the graphics backend and shader compiler |

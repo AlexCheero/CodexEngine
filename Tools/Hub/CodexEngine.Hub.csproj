@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CodexHub.exe: an artist's window on the games: get the latest, open the editor, play, send (Docs/Artists.md). "codex hub" puts it into the
+       folder artists see. What it does is in Tools/Codex; it is drawn with the editor's panels. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AssemblyName>CodexHub</AssemblyName>
+    <RootNamespace>CodexEngine.Hub</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Framework/CodexEngine.Framework.csproj" />
+    <Compile Include="../Codex/*.cs" Exclude="../Codex/Program.cs" LinkBase="Codex" />
+    <Compile Include="../../Editor/Shell/EditorFont.cs;../../Editor/Shell/EditorUi.cs;../../Editor/Shell/EditorUi.Canvas.cs" LinkBase="Shell" />
+    <Content Include="../../Editor/Fonts/*" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../EnsureVcRuntime.ps1" Link="EnsureVcRuntime.ps1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

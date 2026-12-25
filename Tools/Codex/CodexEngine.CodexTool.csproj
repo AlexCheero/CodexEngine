@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- codex: the games of this PC and the engine they are built with, and what an artist gets of a game (Docs/GameLayout.md, Docs/Artists.md).
+       It references nothing, so it starts at once and builds while the engine does not. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>codex</AssemblyName>
+    <RootNamespace>CodexEngine.Tools</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+</Project>

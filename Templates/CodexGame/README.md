@@ -9,12 +9,15 @@ A game on [CodexEngine](@ENGINE@README.md).
 | `Art/` | sources; the build imports them into `Content/Meshes` and `Content/Textures` |
 | `Content/` | prefabs, scenes, the pipeline, input |
 | `codex.project.json` | what the engine's tools know of the game |
+| `Directory.Build.props`, `Engine.ps1` | where the engine is, for projects and for scripts |
 
 On Windows, in PowerShell:
 
 - `./Build.ps1` builds, imports `Art/` and bakes the scenes. `./Run.ps1` builds and starts the game.
 - `./Edit.ps1` opens the editor.
 - `./Export.ps1 -Version 0.1.0` makes a folder and a zip for players in `Export/`.
+
+To work on the engine too, with one checkout for all games: `codex link` (`@ENGINE@Docs/GameLayout.md`). For artists: `@ENGINE@Docs/Artists.md`.
 
 After cloning: `git submodule update --init --recursive`.
 
