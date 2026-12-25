@@ -2,6 +2,8 @@
 
 CodexEngine is the reusable C# runtime and native authoring layer shared by eight games (`Docs/FullEngine.md` lists them). A game checks out this repository as its `Engine` submodule. Open `CodexEngine.sln` to work on runtime code independently, or open the consuming game's Godot C# solution to debug engine and game code together.
 
+Agents and new contributors start with `Docs/AgentGuide.md`: where things are, how to build and test, the ECS on one page, recipes and pitfalls.
+
 | Directory | Responsibility |
 | --- | --- |
 | `CodexECS` | Entity storage, filters, systems and the pipeline, plus jobs, command buffers and pipeline assets |

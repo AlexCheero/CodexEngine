@@ -27,6 +27,7 @@ Project files:
    that was 296 of the 328 bytes a frame Gum allocated.
 3. No XML documentation output, analyzers off, the upstream projects' warnings quieted (`NoWarn`), and
    `System.Numerics.Vectors` 4.5.0 dropped (part of .NET 10).
+4. `FnaGum.csproj` knows the engine's `Checked` configuration and treats it as Release (without it the build lacks the project's symbols and fails).
 
 Sources, each removing an allocation that happened every frame:
 

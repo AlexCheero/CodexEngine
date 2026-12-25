@@ -15,7 +15,7 @@
 		
 		<IncludeSymbols>true</IncludeSymbols>
 		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
-		<Configurations>Debug;Release;Release_No_Diagnostics</Configurations>
+		<Configurations>Debug;Release;Checked;Release_No_Diagnostics</Configurations>
 
 	</PropertyGroup>
 
@@ -24,7 +24,8 @@
 	</PropertyGroup>
 
 	<!-- CodexEngine: no FULL_DIAGNOSTICS in Release; the NuGet package kept them on, and they run checks that allocate every frame. -->
-	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+	<!-- (Checked is the engine's Release with its access trap: Directory.Build.props) -->
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU' Or '$(Configuration)|$(Platform)'=='Checked|AnyCPU'">
 		<DefineConstants>$(DefineConstants);FNA;USE_GUMCOMMON;XNA4;XNALIKE</DefineConstants>
 	</PropertyGroup>
 

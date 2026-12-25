@@ -21,7 +21,11 @@ tried and what not is in `Docs/FullEngine.md`.
 - A template for new games with `Tools/NewGame.ps1` and `.sh`, the sample `Samples/Pond`, content made with a game's build
   (`Tools/GameContent.targets`), `codex-bake` (`Docs/GettingStarted.md`).
 - One version, NuGet packages, XML documentation, API docs as Markdown (`Docs/Packages.md`), a build on GitHub.
+- ECS: `filter.ForEach` and `batch.ForEach` with struct jobs, cheaper `Get`, `Add`, `Remove` and command buffers, the core runs under Native AOT;
+  the loops for several component types come from `Tools/EcsCodeGen` (`Docs/CodeGeneration.md`).
+- Tests: `--shard i/n`, tests that draw with `--gpu`, and tests for the framework, networking, rendering and tools. `Docs/AgentGuide.md` for agents.
 
 **Breaks**
 
 - The engine's assemblies are version 0.1.0; they were 1.0.0. Only what names their version notices, such as a binary built against the old ones.
+- `ComponentMeta<T>` can be read but not written from outside the ECS. The games were not searched for it.

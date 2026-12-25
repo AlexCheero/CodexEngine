@@ -92,11 +92,21 @@ namespace CodexECS
         // A component type is registered at its first use, and two jobs can each be the first to use one.
         public static void Add(Type type, int id)
         {
-            lock (TypeToId)
-                AddLocked(type, id);
+            var closedType = typeof(WorldCallDispatcher<>).MakeGenericType(type);
+            Add(type, id, (IWorldCallDispatcher)Activator.CreateInstance(closedType));
         }
 
-        private static void AddLocked(Type type, int id)
+        // The same where the type is known when the code is compiled: no type is put together at run time, which is faster and
+        // which native AOT cannot do.
+        internal static void Add<T>(int id) => Add(typeof(T), id, new WorldCallDispatcher<T>());
+
+        private static void Add(Type type, int id, IWorldCallDispatcher dispatcher)
+        {
+            lock (TypeToId)
+                AddLocked(type, id, dispatcher);
+        }
+
+        private static void AddLocked(Type type, int id, IWorldCallDispatcher dispatcher)
         {
 #if DEBUG && !ECS_PERF_TEST
             if (TypeToId.ContainsKey(type))
@@ -112,8 +122,6 @@ namespace CodexECS
                 type.GetGenericTypeDefinition() == typeof(MultipleComponents<>))
                 MultipleStorageIds[type.GetGenericArguments()[0]] = id;
             
-            var closedType = typeof(WorldCallDispatcher<>).MakeGenericType(type);
-            var dispatcher = (IWorldCallDispatcher)Activator.CreateInstance(closedType);
             CallDispatchers[type] = dispatcher;
             if (id >= _dispatchersById.Length)
                 Array.Resize(ref _dispatchersById, Math.Max(id + 1, _dispatchersById.Length * 2));

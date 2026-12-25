@@ -1,3 +1,6 @@
+Agents: `Docs/AgentGuide.md` says where things are, how to build and test, which calls to use and which document covers what. Read it
+before a first change here. The rules below win over it.
+
 # Components
 
 - Pass components by `ref` or `in`. Read them from the world with `ref` or `ref readonly`, as in `ref var pose = ref world.Get<Pose>(id);`.

@@ -371,7 +371,10 @@ static class SceneBakeTests
     {
         using var yard = new Yard();
         yard.Bake();
-        var start = new ProcessStartInfo(Environment.ProcessPath, "TheOtherProcess") { RedirectStandardOutput = true, UseShellExecute = false };
+        // (this program, whether it runs by itself or as "dotnet CodexEngine.Tests.dll")
+        var start = new ProcessStartInfo(Environment.ProcessPath) { RedirectStandardOutput = true, UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(typeof(SceneBakeTests).Assembly.Location);
+        start.ArgumentList.Add("TheOtherProcess");
         start.Environment["CODEX_BAKED"] = yard.Baked; start.Environment["CODEX_PREFABS"] = yard.Project.Prefabs.Folder;
         using var other = Process.Start(start);
         string Seen() { while (other.StandardOutput.ReadLine() is { } line) if (line.StartsWith("SEES ")) return line[5..]; return "nothing more"; }
