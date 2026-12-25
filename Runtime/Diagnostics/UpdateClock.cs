@@ -21,7 +21,8 @@ public sealed class UpdateClock
     public UpdateClock(string[] names, int warm = 600, int count = 600)
     {
         clock = new SectionClock(names) { On = true };
-        this.warm = warm; total = new double[count]; whole = new double[count]; outside = new double[count];
+        // (the profile begins at the end of a warm frame, so there is one at least)
+        this.warm = Math.Max(1, warm); total = new double[count]; whole = new double[count]; outside = new double[count];
         sections = new double[names.Length][];
         for (int i = 0; i < names.Length; i++) sections[i] = new double[count];
     }

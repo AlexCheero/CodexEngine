@@ -107,7 +107,7 @@ public sealed class TextTable
         if (!rows.TryGetValue(key, out var row)) return key;
         string source = row.GetValueOrDefault(Source) ?? key;
         if (Current == Pseudo) return Pseudolocalize(source);
-        return row.TryGetValue(Current, out var text) && text.Length > 0 ? text : source;
+        return row.TryGetValue(Current, out var text) && !string.IsNullOrEmpty(text) ? text : source;
     }
 
     public string Format(string key, params object[] args) => string.Format(CultureInfo.InvariantCulture, Get(key), args);
@@ -126,9 +126,10 @@ public sealed class TextTable
         {
             var match = pattern.Match(text);
             if (!match.Success) continue;
-            var values = new object[match.Groups.Count - 1];
-            for (int i = 1; i < match.Groups.Count; i++)
-                values[int.Parse(match.Groups[i].Name[1..], CultureInfo.InvariantCulture)] = match.Groups[i].Value;
+            // (a text need not use its fields from the first on: "{1} kills")
+            static int Field(Group group) => int.Parse(group.Name[1..], CultureInfo.InvariantCulture);
+            var values = new object[match.Groups.Values.Skip(1).Max(Field) + 1];
+            foreach (var group in match.Groups.Values.Skip(1)) values[Field(group)] = group.Value;
             try { return string.Format(CultureInfo.InvariantCulture, Get(templateKey), values); }
             catch (FormatException) { return text; }
         }
@@ -171,7 +172,7 @@ public sealed class TextTable
     {
         var set = new SortedSet<char>();
         foreach (var row in rows.Values)
-            if (row.TryGetValue(language, out var text)) foreach (char c in text) set.Add(c);
+            if (row.TryGetValue(language, out var text) && text != null) foreach (char c in text) set.Add(c);
         return set;
     }
 
