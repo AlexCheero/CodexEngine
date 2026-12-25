@@ -242,11 +242,7 @@ namespace Microsoft.Xna.Framework
 				return ContainmentType.Contains;
 			}
 
-			// Check if the distance from sphere center to frustrum face is less than radius.
-			double dmin = 0;
-			// TODO : calcul dmin
-
-			if (dmin <= Radius * Radius)
+			if (frustum.Intersects(this))
 			{
 				return ContainmentType.Intersects;
 			}
@@ -269,7 +265,7 @@ namespace Microsoft.Xna.Framework
 			{
 				return ContainmentType.Disjoint;
 			}
-			else if (sqDistance <= (Radius - sphere.Radius) * (Radius - sphere.Radius))
+			else if (Radius >= sphere.Radius && sqDistance <= (Radius - sphere.Radius) * (Radius - sphere.Radius))
 			{
 				return ContainmentType.Contains;
 			}

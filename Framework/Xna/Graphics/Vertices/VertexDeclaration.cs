@@ -75,7 +75,8 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		~VertexDeclaration()
 		{
-			handle.Free();
+			// (a constructor that threw never pinned anything)
+			if (handle.IsAllocated) handle.Free();
 		}
 
 		#endregion

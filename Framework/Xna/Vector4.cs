@@ -1285,6 +1285,8 @@ namespace Microsoft.Xna.Framework
 			ref Quaternion rotation,
 			out Vector4 result
 		) {
+			// (read first: the result may be the value itself)
+			float x = value.X, y = value.Y, z = value.Z;
 			double xx = rotation.X + rotation.X;
 			double yy = rotation.Y + rotation.Y;
 			double zz = rotation.Z + rotation.Z;
@@ -1298,19 +1300,19 @@ namespace Microsoft.Xna.Framework
 			double yzz = rotation.Y * zz;
 			double zzz = rotation.Z * zz;
 			result.X = (float) (
-				(double) value.X * (1.0 - yyy - zzz) +
-				(double) value.Y * (xyy - wzz) +
-				(double) value.Z * (xzz + wyy)
+				(double) x * (1.0 - yyy - zzz) +
+				(double) y * (xyy - wzz) +
+				(double) z * (xzz + wyy)
 			);
 			result.Y = (float) (
-				(double) value.X * (xyy + wzz) +
-				(double) value.Y * (1.0 - xxx - zzz) +
-				(double) value.Z * (yzz - wxx)
+				(double) x * (xyy + wzz) +
+				(double) y * (1.0 - xxx - zzz) +
+				(double) z * (yzz - wxx)
 			);
 			result.Z = (float) (
-				(double) value.X * (xzz - wyy) +
-				(double) value.Y * (yzz + wxx) +
-				(double) value.Z * (1.0 - xxx - yyy)
+				(double) x * (xzz - wyy) +
+				(double) y * (yzz + wxx) +
+				(double) z * (1.0 - xxx - yyy)
 			);
 			result.W = value.W;
 		}

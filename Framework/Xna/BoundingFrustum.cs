@@ -465,22 +465,43 @@ namespace Microsoft.Xna.Framework
 			ContainmentType ctype;
 			Contains(ref ray.Position, out ctype);
 
-			if (ctype == ContainmentType.Disjoint)
-			{
-				result = null;
-				return;
-			}
 			if (ctype == ContainmentType.Contains)
 			{
 				result = 0.0f;
 				return;
 			}
-			if (ctype != ContainmentType.Intersects)
-			{
-				throw new ArgumentOutOfRangeException("ctype");
-			}
 
-			throw new NotImplementedException();
+			// From outside: the stretch of the ray that is behind all six planes.
+			result = null;
+			float enter = 0.0f;
+			float leave = float.MaxValue;
+			for (int i = 0; i < PlaneCount; i += 1)
+			{
+				float along = Vector3.Dot(ray.Direction, planes[i].Normal);
+				float distance = planes[i].DotCoordinate(ray.Position);
+				if (Math.Abs(along) < 1E-5f)
+				{
+					if (distance > 0.0f)
+					{
+						return;
+					}
+					continue;
+				}
+				float at = -distance / along;
+				if (along < 0.0f)
+				{
+					enter = Math.Max(enter, at);
+				}
+				else
+				{
+					leave = Math.Min(leave, at);
+				}
+				if (enter > leave)
+				{
+					return;
+				}
+			}
+			result = enter;
 		}
 
 		#endregion

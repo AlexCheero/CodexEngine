@@ -220,6 +220,14 @@ namespace Microsoft.Xna.Framework
 				 */
 				i = ~i;
 			}
+			else
+			{
+				// Keys at one position keep the order they were added in, as in XNA.
+				while (i < innerlist.Count && innerlist[i].CompareTo(item) == 0)
+				{
+					i += 1;
+				}
+			}
 			this.innerlist.Insert(i, item);
 		}
 

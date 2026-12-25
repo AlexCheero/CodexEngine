@@ -122,56 +122,22 @@ namespace Microsoft.Xna.Framework
 			{
 				throw new ArgumentNullException("frustum", "This method does not accept null for this parameter.");
 			}
-			/* TODO: bad done here need a fix.
-			 * Because the question is not if frustum contains box but the reverse and
-			 * this is not the same.
-			 */
-			int i;
-			ContainmentType contained;
-			Vector3[] corners = frustum.corners;
-
-			// First we check if frustum is in box.
-			for (i = 0; i < corners.Length; i += 1)
+			if (!frustum.Intersects(this))
 			{
+				return ContainmentType.Disjoint;
+			}
+
+			// The box is convex: it holds the frustum when it holds all its corners.
+			Vector3[] corners = frustum.corners;
+			for (int i = 0; i < corners.Length; i += 1)
+			{
+				ContainmentType contained;
 				this.Contains(ref corners[i], out contained);
 				if (contained == ContainmentType.Disjoint)
 				{
-					break;
-				}
-			}
-
-			// This means we checked all the corners and they were all contain or instersect
-			if (i == corners.Length)
-			{
-				return ContainmentType.Contains;
-			}
-
-			// If i is not equal to zero, we can fastpath and say that this box intersects
-			if (i != 0)
-			{
-				return ContainmentType.Intersects;
-			}
-
-
-			/* If we get here, it means the first (and only) point we checked was
-			 * actually contained in the frustum. So we assume that all other points
-			 * will also be contained. If one of the points is disjoint, we can
-			 * exit immediately saying that the result is Intersects
-			 */
-			i += 1;
-			for (; i < corners.Length; i += 1)
-			{
-				this.Contains(ref corners[i], out contained);
-				if (contained != ContainmentType.Contains)
-				{
 					return ContainmentType.Intersects;
 				}
-
 			}
-
-			/* If we get here, then we know all the points were actually contained,
-			 * therefore result is Contains.
-			 */
 			return ContainmentType.Contains;
 		}
 
