@@ -111,6 +111,35 @@ static class GpuLifetimeTests
     }
 
     [Test(Gpu = true)]
+    public static void TheDeviceHasWhatStockShadersDeclare()
+    {
+        if (IsChild)
+        {
+            var gpu = GpuLab.Open();
+            // (each of them cuts by alpha somewhere)
+            foreach (string name in new[] { "Surface", "CharacterLit", "Decals" })
+            {
+                using var effect = new Effect(gpu, File.ReadAllBytes(Path.Combine(GpuScene.Content, name + ".cfx")));
+                foreach (var technique in effect.Techniques)
+                {
+                    effect.CurrentTechnique = technique;
+                    foreach (var pass in technique.Passes)
+                    {
+                        pass.Apply();
+                        try { gpu.DrawUserPrimitives(PrimitiveType.TriangleList, GpuLab.Quad(-1, -1, 1, 1, .5f, Color.Red), 0, 2); }
+                        catch (InvalidOperationException) { }   // a technique of another vertex format
+                    }
+                }
+            }
+            gpu.Present();
+            gpu.Dispose();
+            return;
+        }
+        string said = Run(nameof(TheDeviceHasWhatStockShadersDeclare), "0", validation: true);
+        Check.That(!said.Contains("pCode-08740"), "a shader needs a feature the device was made without: " + said[..Math.Min(said.Length, 1500)]);
+    }
+
+    [Test(Gpu = true)]
     public static void PipelinesOfOneRunAreWarmInTheNext()
     {
         if (IsChild)
