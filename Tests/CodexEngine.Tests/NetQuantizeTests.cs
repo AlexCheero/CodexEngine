@@ -249,7 +249,7 @@ static class NetQuantizeTests
         var range = new NetRangeAttribute(-7, 9);
         Check.That(quantize is { Min: -1, Max: 2, Precision: 0.5f } && others is { Min: -3, Max: 4, Precision: 0.25f } && range is { Min: -7, Max: 9 }, "ranges");
         Check.That(new NetBitsAttribute(5).Bits == 5 && new NetCountAttribute("Count").CountField == "Count", "bits and count");
-        Check.That(new ReplicatedAttribute().Flags == ReplicationFlags.None && new ReplicatedAttribute(ReplicationFlags.Predicted | ReplicationFlags.OwnerOnly).Flags == (ReplicationFlags)5, "flags");
+        Check.That(new CodexNetworking.Serialization.ReplicatedAttribute().Flags == ReplicationFlags.None && new CodexNetworking.Serialization.ReplicatedAttribute(ReplicationFlags.Predicted | ReplicationFlags.OwnerOnly).Flags == (ReplicationFlags)5, "flags");
         Check.That(new NetEntityAttribute() is Attribute && new NetSkipAttribute() is Attribute && new NetOwnerAttribute() is Attribute, "markers");
     }
 }

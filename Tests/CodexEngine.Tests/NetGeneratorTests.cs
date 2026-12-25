@@ -18,7 +18,7 @@ public static class NetShapes
     public enum Side { Left = -5, Right = 5 }
     public enum Huge : ulong { One = 1, Most = ulong.MaxValue }
 
-    [Replicated]
+    [CodexNetworking.Serialization.Replicated]
     public struct Plain : IComponent
     {
         public bool Flag;
@@ -29,7 +29,7 @@ public static class NetShapes
         public Fix64 O;
     }
 
-    [Replicated(ReplicationFlags.Predicted)]
+    [CodexNetworking.Serialization.Replicated(ReplicationFlags.Predicted)]
     public struct Packed : IComponent
     {
         [Quantize(-100, 100, 0.01f)] public float X;
@@ -56,7 +56,7 @@ public static class NetShapes
         public Sealed(int id, Vec at, byte local) { Id = id; At = at; Local = local; }
     }
 
-    [Replicated]
+    [CodexNetworking.Serialization.Replicated]
     public struct Nested : IComponent
     {
         [Quantize(-10, 10, 0.001f)] public Vec Where;
@@ -67,7 +67,7 @@ public static class NetShapes
         public FixVector3 Way;
     }
 
-    [Replicated]
+    [CodexNetworking.Serialization.Replicated]
     public struct Arrays : IComponent
     {
         [Quantize(-1, 1, 0.001f)] public Inline8<float> Curve;
@@ -79,7 +79,7 @@ public static class NetShapes
         [NetCount("Used")] public Inline6<short> Counted;
     }
 
-    [Replicated]
+    [CodexNetworking.Serialization.Replicated]
     public struct Private : IComponent
     {
         public int Seen;
@@ -96,7 +96,7 @@ public static class NetShapes
     public readonly struct Frozen { public readonly int A, B; public Frozen(int a, int b) { A = a; B = b; } }
 
     /// <summary>Field names that run into each other once a path is spelled as one identifier.</summary>
-    [Replicated]
+    [CodexNetworking.Serialization.Replicated]
     public struct Names : IComponent
     {
         public Twelve A, A1;
@@ -105,7 +105,7 @@ public static class NetShapes
         public Frozen Y, Y1, Y_;
     }
 
-    [Replicated] public struct Empty : IComponent { }
+    [CodexNetworking.Serialization.Replicated] public struct Empty : IComponent { }
 
     public struct NoConstructor : IComponent { public readonly int A; public int B; }
     public struct Hidden : IComponent { int _a; public int B; public Hidden(int a) { _a = a; B = _a; } }
