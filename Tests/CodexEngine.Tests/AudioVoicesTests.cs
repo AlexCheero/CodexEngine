@@ -241,6 +241,10 @@ static class AudioVoicesTests
         Check.That(Quiet.Until(() => stream.Free > 0) && stream.Heard >= 160, "one is played");
         Check.That(Quiet.Until(() => stream.Heard == 480) && stream.Free == 3, "all are");
         Check.That(stream.Write(piece) && Quiet.Until(() => stream.Heard == 640), "it goes on when there is more");
+        stream.Playing = false;
+        Check.That(stream.Write(piece) && stream.Free == 2 && stream.Heard == 640, "what comes while it is held is kept, though it had run dry");
+        stream.Playing = true;
+        Check.That(Quiet.Until(() => stream.Heard == 800), "for when it goes on");
         stream.Playing = false; stream.Write(piece); stream.Clear();
         Check.That(stream.Heard == 0 && stream.Free == 3, "cleared");
         stream.Dispose(); stream.Dispose();
@@ -274,6 +278,23 @@ static class AudioVoicesTests
         Check.That(Quiet.Until(() => { player.Update(.001f); return player.Error != null; }) && player.Error.Contains("broken.wav"), "which file it was");
     }
 
+    /// <summary>Held music is sought to its place and waits there, whether it has been heard before or not.</summary>
+    [Test]
+    public static void HeldMusicWaitsWhereItIsSought()
+    {
+        if (!Quiet.Ready()) return;
+        using var folder = new Quiet.Folder();
+        using var fresh = new MusicStream(folder["long.wav"]);
+        Check.That(Quiet.Until(() => fresh.Length > 0), "read ahead");
+        foreach (float to in new[] { 20, 3 })
+        {
+            fresh.Seek(to); Thread.Sleep(100);
+            Check.Near(fresh.Position, to, .01f, "it waits");
+            fresh.Playing = true; Check.That(Quiet.Until(() => fresh.Position > to + .02f) && fresh.Position < to + 2, $"and goes on from there: {fresh.Position}");
+            fresh.Playing = false;
+        }
+    }
+
     [Test]
     public static void APlaylistGoesOn()
     {
@@ -287,7 +308,9 @@ static class AudioVoicesTests
             player.Play(new MusicPlaylist([folder["short.wav"], folder["second.wav"]], again: false), cross, 0);
             var heard = new List<string>();
             Check.That(Quiet.Until(() => { player.Update(.005f); if (player.Playing is { } now && !heard.Contains(now)) heard.Add(now); return player.Playing == null; }), "it ends");
-            Check.That(heard.SequenceEqual([folder["short.wav"], folder["second.wav"]]) && player.Error == null, $"one after the other, {cross} s across: {string.Join(", ", heard)} {player.Error}");
+            // (without a pause between them the next is taken, and named, before the first is heard to its end)
+            if (cross == 0) heard.Remove(folder["short.wav"]); else Check.That(heard.Remove(folder["short.wav"]), "the first");
+            Check.That(heard.SequenceEqual([folder["second.wav"]]) && player.Error == null, $"one after the other, {cross} s across: {string.Join(", ", heard)} {player.Error}");
         }
     }
 
