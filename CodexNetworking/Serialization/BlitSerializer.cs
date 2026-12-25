@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace CodexNetworking.Serialization
@@ -38,8 +39,17 @@ namespace CodexNetworking.Serialization
             T valueLocal = value;
             ReadOnlySpan<byte> before = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref baselineLocal, 1));
             ReadOnlySpan<byte> after = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref valueLocal, 1));
-            for (int word = 0; word < WordCount; word++)
-                writer.WriteBool(Word(before, word) != Word(after, word));
+            for (int start = 0; start < WordCount; start += 32)
+            {
+                int count = Math.Min(32, WordCount - start);
+                uint changed = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (Word(before, start + i) != Word(after, start + i))
+                        changed |= 1u << i;
+                }
+                writer.WriteBits(changed, count);
+            }
             for (int word = 0; word < WordCount; word++)
             {
                 uint current = Word(after, word);
@@ -52,15 +62,15 @@ namespace CodexNetworking.Serialization
         {
             value = baseline;
             Span<byte> bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref value, 1));
-            Span<bool> changed = stackalloc bool[WordCount];
-            for (int word = 0; word < WordCount; word++)
+            Span<uint> changed = stackalloc uint[(WordCount + 31) >> 5];
+            for (int start = 0; start < WordCount; start += 32)
             {
-                if (!reader.ReadBool(out changed[word]))
+                if (!reader.ReadBits(Math.Min(32, WordCount - start), out changed[start >> 5]))
                     return false;
             }
             for (int word = 0; word < WordCount; word++)
             {
-                if (!changed[word])
+                if ((changed[word >> 5] & (1u << (word & 31))) == 0)
                     continue;
                 if (!reader.ReadBits(WordBits(word), out uint current))
                     return false;
@@ -78,7 +88,9 @@ namespace CodexNetworking.Serialization
         private static uint Word(ReadOnlySpan<byte> bytes, int word)
         {
             int offset = word << 2;
-            int count = Math.Min(4, bytes.Length - offset);
+            if (offset + 4 <= bytes.Length)
+                return Unsafe.ReadUnaligned<uint>(ref MemoryMarshal.GetReference(bytes.Slice(offset, 4)));
+            int count = bytes.Length - offset;
             uint result = 0;
             for (int i = 0; i < count; i++)
                 result |= (uint)bytes[offset + i] << (i * 8);
@@ -88,7 +100,12 @@ namespace CodexNetworking.Serialization
         private static void SetWord(Span<byte> bytes, int word, uint value)
         {
             int offset = word << 2;
-            int count = Math.Min(4, bytes.Length - offset);
+            if (offset + 4 <= bytes.Length)
+            {
+                Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(bytes.Slice(offset, 4)), value);
+                return;
+            }
+            int count = bytes.Length - offset;
             for (int i = 0; i < count; i++)
                 bytes[offset + i] = (byte)(value >> (i * 8));
         }

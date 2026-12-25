@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 
 namespace CodexNetworking.Serialization
 {
@@ -45,6 +46,12 @@ namespace CodexNetworking.Serialization
                 _overflowed = true;
                 value = 0;
                 return false;
+            }
+            if (_scratchBits < bits && _buffer.Length - _byteIndex >= 4)
+            {
+                _scratch |= (ulong)BinaryPrimitives.ReadUInt32LittleEndian(_buffer.Slice(_byteIndex)) << _scratchBits;
+                _byteIndex += 4;
+                _scratchBits += 32;
             }
             while (_scratchBits < bits)
             {
@@ -221,8 +228,12 @@ namespace CodexNetworking.Serialization
                 _overflowed = true;
                 return false;
             }
-            if (_scratchBits == 0)
+            if (IsAligned)
             {
+                // (whole bytes read ahead go back)
+                _byteIndex = _bitsRead >> 3;
+                _scratch = 0;
+                _scratchBits = 0;
                 _buffer.Slice(_byteIndex, destination.Length).CopyTo(destination);
                 _byteIndex += destination.Length;
                 _bitsRead += destination.Length * 8;

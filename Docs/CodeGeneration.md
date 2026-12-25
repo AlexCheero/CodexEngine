@@ -31,7 +31,7 @@ Contents: 1 the short answer, 2 what C# does by itself, 3 what was changed, 4 th
 
 ## 3. What was changed
 
-All in `CodexECS`; no public name went away except the setters of `ComponentMeta<T>` (nothing outside may write them).
+In `CodexECS` (the network's bit streams, which now move whole words, are in section 4); no public name went away except the setters of `ComponentMeta<T>` (nothing outside may write them).
 
 1. `ComponentMeta<T>`: get-only, with `HasInit`, `HasCleanup`, `HasCopy` as constants. A component without a static `Cleanup` pays
    nothing for the possibility.
@@ -66,6 +66,15 @@ All in `CodexECS`; no public name went away except the setters of `ComponentMeta
 | `filter.Chunks()` and spans | 1.10 |
 | two plain arrays, no ECS | 1.03 |
 | `filter.Chunks()` and `Vector<float>` | 0.46 |
+
+The network's bit streams, with the bits on the wire unchanged (`BenchNetSerializers`), nanoseconds for each call:
+
+| | Before | After |
+| --- | --- | --- |
+| `BlitSerializer.WriteDelta`, a 48-byte component with 3 words changed | 159 | 49 |
+| `BlitSerializer.ReadDelta` of it | 97 | 57 |
+| `WriteBits(32)`, `ReadBits(32)` | 3.1, 3.1 | 1.4, 1.4 |
+| `WriteRange(0..1023)` | 5.8 | 1.9 |
 
 Run them with `dotnet run --project Tests/CodexEngine.Tests -c Release -- BenchLoops` on a quiet machine. A real tick spends most of
 its time in what a system computes, so expect less than these ratios from a whole game: profile first (`pipeline.Profile`).
@@ -119,11 +128,15 @@ By what it would bring. None is started.
    page loop. The simulation needs the scalar code's bits: `Docs/EcsFirstPlaybook.md`, 8, rule 9.
 2. **A command for `NetSerializerGenerator`** (a tool beside `Tools/EcsCodeGen`, with `--check` as well). Today each game wires it up, and a type nobody generated
    for falls back to `BlitSerializer<T>`, which sends every byte.
-3. **Native AOT for a whole game.** The ECS core works when the game's assembly is a `TrimmerRootAssembly`; without that, trimming
+3. **A generated replication table for each game.** Replication reaches every component of every ghost for every client through a delegate, an
+   interface and a type test (`ReplicationRegistry`, called by `SnapshotWriter` and `SnapshotReader`). Generated code could name the types
+   directly. Nobody has profiled a full server: do that first. Smaller steps of the same kind, without a generator, are struct type parameters in place
+   of `IRelevance`, `IPriorityWeight`, `IOffsetMath` and `IInterpolator`, and change bits of generated serializers sent as one `WriteBits`.
+4. **Native AOT for a whole game.** The ECS core works when the game's assembly is a `TrimmerRootAssembly`; without that, trimming
    drops the fields of components and types become tags. `ComponentCatalog`, `ComponentField`, `SaveCodecs`, `SimulationRegistry` and
    `PipelineAsset` still find types by reflection, and `FieldLayout` emits code; each needs a generated table of the game's types.
    One generator that lists a game's components and systems would serve all of them, and shorten the start under the JIT as well.
-4. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. The hot
+5. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. The hot
    passes look parameters up once, so this is for safety, not speed.
 
 ## 9. Rules for new code

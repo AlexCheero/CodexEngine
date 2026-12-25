@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace CodexNetworking.Serialization
@@ -54,6 +56,13 @@ namespace CodexNetworking.Serialization
                 value &= (1u << bits) - 1;
             _scratch |= (ulong)value << _scratchBits;
             _scratchBits += bits;
+            if (_scratchBits >= 32)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(_buffer.Slice(_byteIndex), (uint)_scratch);
+                _byteIndex += 4;
+                _scratch >>= 32;
+                _scratchBits -= 32;
+            }
             while (_scratchBits >= 8)
             {
                 _buffer[_byteIndex++] = (byte)_scratch;
@@ -239,13 +248,7 @@ namespace CodexNetworking.Serialization
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int BitsRequired(uint maxValue)
         {
-            int bits = 0;
-            while (maxValue != 0)
-            {
-                maxValue >>= 1;
-                bits++;
-            }
-            return bits;
+            return 32 - BitOperations.LeadingZeroCount(maxValue);
         }
     }
 }

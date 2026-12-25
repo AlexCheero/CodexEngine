@@ -184,13 +184,7 @@ namespace CodexNetworking.Sync.StateSync
 
         private static int TrailingZeros(ulong value)
         {
-            int count = 0;
-            while ((value & 1) == 0)
-            {
-                value >>= 1;
-                count++;
-            }
-            return count;
+            return System.Numerics.BitOperations.TrailingZeroCount(value);
         }
     }
 }
