@@ -63,6 +63,29 @@ body is the nearest at or above its entity, so a body with several joints has a 
 In code: `world.CreateHingeJoint(a, b, point, axis, -110, 0)` and its siblings return a `PhysicsConstraint`; `default` for a body
 is the world. `SetMotor`, `SetLimits`, `SetFriction`, `SetBreaking`, `Position`, `Separate` are on it or on the world.
 
+A six-axis joint's turns and a hinge can be driven as muscles are: `DriveTurns(new TurnDrive { Stiffness, Damping, Most, Back })` takes springs in N·m per
+radian and a greatest torque for each axis **and each direction**, `DriveTo` the target; the torques may change every step. `JointAxis.MaxForceBack` is
+the same for one axis of `SetAxes`. The x axis is the twist; an axis lies on the second body.
+
+### Measuring
+
+- `PhysicsConstraint.ReadLoad()`: what the joint held (`Hold`), what its limits (`Limit`) and motors (`Motor`) gave in the last step, as impulses on the second body.
+- `CollisionWorld.ReadContactForces(list)`: every contact of the last step, new or old, with its push, its friction, its depth and the point. Bodies asleep tell nothing.
+  It reads the solver's own record of its state, which costs a copy of all contacts: for tools, tests and measuring. Its layout is Jolt's; the test
+  `ContactsTellTheirForces` weighs a stack with it, so a Jolt that writes it differently shows there.
+- `RigidBody.Penetration(other, out point, out normal, reach)`: how deep two bodies overlap, or the gap within reach.
+- Divide impulses by the seconds of one solver step: `Step(dt, 4)` solves four of `dt / 4`, and what is read is the last.
+
+### Precision
+
+- `world.Tuning = SolverTuning.Default with { VelocitySteps = 30, PositionSteps = 8, PenetrationSlop = .002f }`: passes, slop, Baumgarte factor, speculative distance, sleep.
+  `PhysicsConstraint.SetSolverSteps` asks for more passes for one heap of bodies only.
+- `RigidBody.SetSpeedLimits(linear, angular)` for what turns faster than 47.1 rad/s; `SetMass(mass, inertia)` for a body that is not as its shape says; `Collider.SetFriction` for the static world.
+- `CollisionLimits.SolverThreads = CollisionWorld.OnCallingThread`: no threads of its own, for many small worlds side by side. `CollisionWorld.KeepSolverLoaded()` keeps the library
+  between worlds.
+- `SaveState(state)` and `RestoreState(state)` go back to an earlier moment and on from there bit for bit, for as long as no body or joint is made or removed.
+- Not there: contacts that give as a spring does (Jolt's are rigid), and joint limits of a turn that do.
+
 ### Vehicles
 
 `Drivetrain` on the entity with the body, `RoadWheel` on child entities where the wheels are. Kinds: `Wheeled`, `Motorcycle`,

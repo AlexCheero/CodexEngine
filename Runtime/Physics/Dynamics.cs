@@ -9,7 +9,7 @@ public readonly record struct CollisionLayerPair(ushort First, ushort Second);
 /// <summary>
 /// Jolt capacities: bodies, simultaneous broad-phase pairs and contact constraints, the solver's per-step scratch
 /// memory in bytes, and the threads a step is shared between. Zero threads takes one for every two logical
-/// processors, a thread to a core on most machines. The solver's results do not depend on their number, only its
+/// processors, a thread to a core on most machines; <see cref="CollisionWorld.OnCallingThread"/> none at all. The solver's results do not depend on their number, only its
 /// speed: with more threads than cores a crowded step itself got faster, but what a game does with the bodies
 /// right after it got slower by as much or more.
 /// </summary>
@@ -259,12 +259,20 @@ public sealed partial class PhysicsConstraint : IDisposable
     }
 
     /// <summary>
-    /// The orientation a driven swing-twist joint pulls toward: the second body's rotation relative to the first's
+    /// The orientation a driven swing-twist or six-axis joint or a hinge pulls toward: the second body's rotation relative to the first's
     /// (R2 = R1 * <paramref name="relative"/>, both world rotations), clamped by the solver to the joint's limits.
     /// </summary>
     public void DriveTo(Quaternion relative)
     {
-        if (disposed || !isSwingTwist) return;
+        if (disposed) return;
+        if (!isSwingTwist)
+        {
+            var any = (Constraint)Joint;
+            var kind = any.GetSubType();
+            if (kind == ConstraintSubType.SixDOF) any.AsSixDOFConstraint().SetTargetOrientationBS(CollisionWorld.Native(relative));
+            else if (kind == ConstraintSubType.Hinge) any.AsHingeConstraint().SetTargetOrientationBS(CollisionWorld.Native(relative));
+            return;
+        }
         swingTwist.SetTargetOrientationBS(CollisionWorld.Native(relative));
     }
     public void Dispose()
@@ -290,6 +298,8 @@ public partial class CollisionWorld
     private readonly object groupLock = new();
     private TempAllocatorImpl temporaryMemory;
     private JobSystemThreadPool solverJobs;
+    private JobSystemSingleThreaded solverTurns;
+    private JobSystem solver;
     private bool solverInitialized;
     private int nextCollisionGroup;
 
@@ -363,10 +373,10 @@ public partial class CollisionWorld
     }
 
     public RigidBody CreateDynamicCompound(ReadOnlySpan<CompoundPart> parts, Vector3 position, Quaternion rotation, float mass,
-        ushort layer, Vector3 velocity, DynamicBodyMotion motion)
+        ushort layer, Vector3 velocity, DynamicBodyMotion motion,BodyCollisionGroup group=null,int member=0)
     {
         using var shape=CreateCompoundShape(parts);
-        return CreateDynamicBody(shape,position,rotation,mass,layer,velocity,motion);
+        return CreateDynamicBody(shape,position,rotation,mass,layer,velocity,motion,group,member);
     }
 
     internal static Shape CreateCompoundShape(ReadOnlySpan<CompoundPart> parts)
@@ -544,7 +554,8 @@ public partial class CollisionWorld
         if (!solverInitialized)
         {
             temporaryMemory = TempAllocatorImpl.Create((uint)limits.SolverMemory);
-            solverJobs = JobSystemThreadPool.Create(2048, 8, limits.SolverThreads > 0 ? limits.SolverThreads : Math.Max(1, Environment.ProcessorCount / 2));
+            if (limits.SolverThreads < 0) solver = (JobSystem)(solverTurns = JobSystemSingleThreaded.Create(2048));
+            else solver = (JobSystem)(solverJobs = JobSystemThreadPool.Create(2048, 8, limits.SolverThreads > 0 ? limits.SolverThreads : Math.Max(1, Environment.ProcessorCount / 2)));
             solverInitialized = true;
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(subdivisions,1);
@@ -552,7 +563,7 @@ public partial class CollisionWorld
         float interval=dt/subdivisions;
         for(int i=0;i<subdivisions;i++)
         {
-            system.Update(interval,1,temporaryMemory,solverJobs);
+            system.Update(interval,1,temporaryMemory,solver);
             if(breakable>0)BreakOverloaded(interval);
         }
         Steps++;
@@ -566,7 +577,8 @@ public partial class CollisionWorld
             spareGroups.Clear(); releasedGroups.Clear();
         }
         if (!solverInitialized) return;
-        solverJobs.Dispose();
+        if (!solverJobs.IsNull()) solverJobs.Dispose();
+        if (!solverTurns.IsNull()) solverTurns.Dispose();
         temporaryMemory.Dispose();
     }
 }
