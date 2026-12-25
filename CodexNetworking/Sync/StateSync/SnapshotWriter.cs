@@ -100,7 +100,7 @@ namespace CodexNetworking.Sync.StateSync
             }
         }
 
-        private struct Candidate
+        internal struct Candidate
         {
             public uint NetId;
             public int Priority;
@@ -163,6 +163,51 @@ namespace CodexNetworking.Sync.StateSync
                 }
                 items[j + 1] = item;
             }
+        }
+
+        // Puts the `count` first of items[from..end) in front and in order: a packet takes a few dozen of a thousand
+        // candidates, so the others need no order. The order is total: what comes out is what a full sort gives.
+        internal static void SortFirst(Candidate[] items, int from, int end, int count)
+        {
+            int low = from;
+            int high = end - 1;
+            int last = from + count - 1;
+            // Quickselect: afterwards nothing past `last` comes before anything up to it.
+            while (high - low > 12)
+            {
+                int middle = low + ((high - low) >> 1);
+                if (Before(items[middle], items[low]))
+                    Swap(items, low, middle);
+                if (Before(items[high], items[low]))
+                    Swap(items, low, high);
+                if (Before(items[high], items[middle]))
+                    Swap(items, middle, high);
+                Candidate pivot = items[middle];
+                int i = low;
+                int j = high;
+                while (i <= j)
+                {
+                    while (Before(items[i], pivot))
+                        i++;
+                    while (Before(pivot, items[j]))
+                        j--;
+                    if (i <= j)
+                    {
+                        Swap(items, i, j);
+                        i++;
+                        j--;
+                    }
+                }
+                if (last <= j)
+                    high = j;
+                else if (last >= i)
+                    low = i;
+                else
+                    break;
+            }
+            if (high - low <= 12)
+                SortCandidates(items, low, high);
+            SortCandidates(items, from, last);
         }
 
         private static void Swap(Candidate[] items, int a, int b)
@@ -454,13 +499,20 @@ namespace CodexNetworking.Sync.StateSync
                     priority = int.MaxValue - ReplicationRegistry.ReceivedHistoryLength + Math.Min(ReplicationRegistry.ReceivedHistoryLength - 1, _tick - acked);
                 cs.Candidates[candidateCount++] = new Candidate { NetId = netId, Priority = priority };
             }
-            if (UsePriority && candidateCount > 1)
-                SortCandidates(cs.Candidates, 0, candidateCount - 1);
+            int sorted = UsePriority ? 0 : candidateCount; // candidates in order so far
 
             int ghosts = 0, misses = 0;
             const int refreshFloor = int.MaxValue - ReplicationRegistry.ReceivedHistoryLength;
             for (int c = 0; c < candidateCount && count < MaxGhostsPerPacket; c++)
             {
+                if (c == sorted)
+                {
+                    int take = Math.Max(64, sorted * 2);
+                    if (take > (candidateCount - sorted) / 2)
+                        take = candidateCount - sorted;
+                    SortFirst(cs.Candidates, sorted, candidateCount, take);
+                    sorted += take;
+                }
                 uint netId = cs.Candidates[c].NetId;
                 int slot = _slotByNetId[netId];
                 int before = writer.BitsWritten;

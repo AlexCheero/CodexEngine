@@ -83,6 +83,8 @@ internal sealed unsafe class EffectProgram
     public readonly int Id;
     public readonly int UniformSize, StorageSize;
     public readonly Parameter[] Parameters;
+    /// <summary>What to copy from an effect's storage to its uniform buffer: parameters that lie one after the other in both as one run.</summary>
+    public readonly (int From, int To, int Bytes)[] UniformRuns;
     /// <summary>The indices of the parameters that are textures (<see cref="Parameter.Slot"/> set).</summary>
     public readonly int[] TextureParameters;
     public readonly Resource[] Resources;
@@ -101,6 +103,19 @@ internal sealed unsafe class EffectProgram
     /// the pipeline recipes recorded for it (VulkanDevice.PipelineCache) still apply after its shaders change.
     /// </summary>
     public readonly string Fingerprint;
+
+    static (int, int, int)[] Runs(Parameter[] parameters)
+    {
+        var runs = new List<(int From, int To, int Bytes)>();
+        foreach (var p in parameters)
+        {
+            if (p.Offset < 0) continue;
+            int bytes = Math.Min(p.Size, p.StorageSize);
+            if (runs.Count > 0 && runs[^1] is var last && last.From + last.Bytes == p.StorageOffset && last.To + last.Bytes == p.Offset) runs[^1] = (last.From, last.To, last.Bytes + bytes);
+            else runs.Add((p.StorageOffset, p.Offset, bytes));
+        }
+        return runs.ToArray();
+    }
 
     public EffectProgram(VulkanDevice owner, byte[] code)
     {
@@ -130,6 +145,7 @@ internal sealed unsafe class EffectProgram
             storage += p.StorageSize;
         }
         StorageSize = storage;
+        UniformRuns = Runs(Parameters);
         TextureParameters = Array.FindAll(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, Parameters.Length)), i => Parameters[i].Slot >= 0);
 
         Resources = new Resource[reader.ReadInt32()];

@@ -79,12 +79,37 @@ namespace CodexECS
         /// <summary>Version of every slot below SlotCount, alive or not.</summary>
         public ReadOnlySpan<uint> Versions => new ReadOnlySpan<uint>(VersionsArray, 0, SlotCount);
 
+        // By component id: where it stood when last looked for. A hint only, checked at each use, so it needs no care when the
+        // component set changes or readers on other threads write it.
+        private int[] _places = Array.Empty<int>();
+
         public int IndexOf(int componentId)
+        {
+            int[] places = _places;
+            if ((uint)componentId < (uint)places.Length)
+            {
+                int at = places[componentId];
+                if ((uint)at < (uint)ComponentCount && ComponentIdArray[at] == componentId)
+                    return at;
+            }
+            return Find(componentId);
+        }
+
+        private int Find(int componentId)
         {
             for (int i = 0; i < ComponentCount; i++)
             {
                 if (ComponentIdArray[i] == componentId)
+                {
+                    int[] places = _places;
+                    if (componentId >= places.Length)
+                    {
+                        Array.Resize(ref places, componentId + 16);
+                        _places = places;
+                    }
+                    places[componentId] = i;
                     return i;
+                }
             }
             return -1;
         }

@@ -304,15 +304,7 @@ public sealed class DeterministicFlowField : IDisposable
     {
         readonly DeterministicFlowField field;
         public TakenCodes(DeterministicFlowField field) => this.field = field;
-        public byte Code(int cx, int cz)
-        {
-            var grid = field.grid;
-            var (x, z) = grid.ChunkOf(cx, cz);
-            var s = field.SlotOf(x, z);
-            if (s == null) return FlowDirections.None;
-            int n = grid.ChunkSize;
-            return s.Code[(cz - z * n) * n + cx - x * n];
-        }
+        public byte[] Codes(int x, int z) => field.SlotOf(x, z)?.Code;
     }
 
     static int ByKey(Slot a, Slot b) => a.Major != b.Major ? a.Major.CompareTo(b.Major)

@@ -102,12 +102,13 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
     /// <summary>One thread's working memory: arrays stamped by a generation so a query clears nothing.</summary>
     sealed class Search
     {
-        static readonly int[] StepCost = [10, 14, 10, 14, 10, 14, 10, 14];
         readonly GridPathfinder owner;
         readonly ChunkedFlowGrid grid;
-        int[] seen = [], closed = [], g = [], parent = [], costStamp = [];
-        byte[] cost = [];
-        int[] heapCell = new int[256], heapF = new int[256];
+        // What a query knows of a window cell, side by side in memory; of another query while Stamp is not this one's.
+        struct Node { public int Stamp, G, Parent; public byte Cost; public State State; }
+        enum State : byte { New, Open, Closed }
+        Node[] nodes = [];
+        ulong[] heap = new ulong[256];
         int heapCount;
         int[] route = new int[256];
         int generation;
@@ -133,13 +134,16 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
             return chunk.Cost[(cz - z * n) * n + cx - x * n];
         }
 
-        /// <summary>A window cell's cost, read from the grid the first time this query asks.</summary>
+        /// <summary>A window cell, its cost read from the grid the first time this query asks.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        byte Cost(int i)
+        ref Node At(int i, int x, int z)
         {
-            if (costStamp[i] != generation) { costStamp[i] = generation; cost[i] = GlobalCost(ox + i % w, oz + i / w); }
-            return cost[i];
+            ref var node = ref nodes[i];
+            if (node.Stamp != generation) node = new Node { Stamp = generation, Cost = GlobalCost(ox + x, oz + z) };
+            return ref node;
         }
+
+        byte Cost(int i) => At(i, i % w, i / w).Cost;
 
         void Window(int minX, int minZ, int maxX, int maxZ)
         {
@@ -147,15 +151,14 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
             // (chunks come and go between queries)
             chunkX = chunkZ = int.MinValue; chunk = null;
             int n = w * h;
-            if (seen.Length < n)
+            if (nodes.Length < n)
             {
-                int size = Math.Max(n, seen.Length * 2);
-                seen = new int[size]; closed = new int[size]; g = new int[size]; parent = new int[size]; costStamp = new int[size]; cost = new byte[size];
+                nodes = new Node[Math.Max(n, nodes.Length * 2)];
                 generation = 0;
             }
             if (++generation == int.MaxValue)
             {
-                Array.Clear(seen); Array.Clear(closed); Array.Clear(costStamp);
+                Array.Clear(nodes);
                 generation = 1;
             }
         }
@@ -207,41 +210,41 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
             int hx = goal >= 0 ? goal % w : lgx, hz = goal >= 0 ? goal / w : lgz;
 
             heapCount = 0;
-            seen[start] = generation; g[start] = 0; parent[start] = -1;
+            ref var first = ref At(start, start % w, start / w);
+            first.State = State.Open; first.Parent = -1;
             Push(start, Octile(start % w - hx, start / w - hz));
-            int best = start, bestH = Octile(start % w - hx, start / w - hz);
+            int best = start, bestH = Octile(start % w - hx, start / w - hz), bestG = 0;
             bool reached = false;
             int budget = owner.MaxExpanded;
             while (heapCount > 0)
             {
                 int c = Pop();
-                if (closed[c] == generation) continue;
-                closed[c] = generation;
+                ref var node = ref nodes[c];
+                if (node.State == State.Closed) continue;
+                node.State = State.Closed;
                 if (c == goal) { best = c; reached = true; break; }
                 if (++Expanded > budget) break;
-                int x = c % w, z = c / w;
-                int hc = Octile(x - hx, z - hz);
-                if (hc < bestH || hc == bestH && g[c] < g[best]) { bestH = hc; best = c; }
-                int gc = g[c];
-                for (int k = 0; k < 8; k++)
+                int z = c / w, x = c - z * w;
+                int hc = Octile(x - hx, z - hz), gc = node.G;
+                if (hc < bestH || hc == bestH && gc < bestG) { bestH = hc; bestG = gc; best = c; }
+                // (a step out of the window is as one into a blocked cell)
+                bool east = x + 1 < w && Step(c, c + 1, x + 1, z, 10, gc, hx, hz), west = x > 0 && Step(c, c - 1, x - 1, z, 10, gc, hx, hz);
+                bool down = z + 1 < h && Step(c, c + w, x, z + 1, 10, gc, hx, hz), up = z > 0 && Step(c, c - w, x, z - 1, 10, gc, hx, hz);
+                if (down)
                 {
-                    int nx = x + FlowDirections.Dx[k], nz = z + FlowDirections.Dz[k];
-                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)h) continue;
-                    int j = nz * w + nx;
-                    if (closed[j] == generation) continue;
-                    byte cj = Cost(j);
-                    if (cj == 0) continue;
-                    if ((k & 1) == 1 && (Cost(z * w + nx) == 0 || Cost(nz * w + x) == 0)) continue;
-                    int ng = gc + StepCost[k] * cj;
-                    if (seen[j] == generation && ng >= g[j]) continue;
-                    seen[j] = generation; g[j] = ng; parent[j] = c;
-                    Push(j, ng + Octile(nx - hx, nz - hz));
+                    if (east) Step(c, c + w + 1, x + 1, z + 1, 14, gc, hx, hz);
+                    if (west) Step(c, c + w - 1, x - 1, z + 1, 14, gc, hx, hz);
+                }
+                if (up)
+                {
+                    if (east) Step(c, c - w + 1, x + 1, z - 1, 14, gc, hx, hz);
+                    if (west) Step(c, c - w - 1, x - 1, z - 1, 14, gc, hx, hz);
                 }
             }
 
             // The cell route, start to end.
             int n = 0;
-            for (int c = best; c >= 0; c = parent[c])
+            for (int c = best; c >= 0; c = nodes[c].Parent)
             {
                 if (n == route.Length) Array.Resize(ref route, n * 2);
                 route[n++] = c;
@@ -252,6 +255,20 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
             var end = status == PathStatus.Complete && grid.Cell(to) == (ox + goal % w, oz + goal / w) ? to : Center(route[n - 1], to.Y);
             Emit(from, to, end, n, corners, ref count);
             return status;
+        }
+
+        /// <summary>Tries the way to cell <paramref name="j"/> through <paramref name="c"/>; false where the cell is blocked.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool Step(int c, int j, int x, int z, int price, int gc, int hx, int hz)
+        {
+            ref var node = ref At(j, x, z);
+            if (node.Cost == 0) return false;
+            if (node.State == State.Closed) return true;
+            int g = gc + price * node.Cost;
+            if (node.State == State.Open && g >= node.G) return true;
+            node.State = State.Open; node.G = g; node.Parent = c;
+            Push(j, g + Octile(x - hx, z - hz));
+            return true;
         }
 
         Vector3 Center(int i, float y)
@@ -336,39 +353,43 @@ public sealed class GridPathfinder : IPathfinder, IDisposable
             return Clear(ax, az, bx, bz, byte.MaxValue);
         }
 
-        // ---- a binary heap of (cell, f), ties broken by the cell index (a fixed order)
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static bool Less(int fa, int ca, int fb, int cb) => fa < fb || fa == fb && ca < cb;
-
+        // ---- a heap with four children a node, of f and the cell in one number: ties are broken by the cell index, a fixed
+        // order, so what comes out does not depend on the heap's shape
         void Push(int cell, int f)
         {
-            if (heapCount == heapCell.Length) { Array.Resize(ref heapCell, heapCount * 2); Array.Resize(ref heapF, heapCount * 2); }
+            if (heapCount == heap.Length) Array.Resize(ref heap, heapCount * 2);
+            ulong key = (ulong)(uint)f << 32 | (uint)cell;
+            var a = heap;
             int i = heapCount++;
             while (i > 0)
             {
-                int p = (i - 1) >> 1;
-                if (!Less(f, cell, heapF[p], heapCell[p])) break;
-                heapCell[i] = heapCell[p]; heapF[i] = heapF[p];
+                int p = (i - 1) >> 2;
+                if (key >= a[p]) break;
+                a[i] = a[p];
                 i = p;
             }
-            heapCell[i] = cell; heapF[i] = f;
+            a[i] = key;
         }
 
         int Pop()
         {
-            int top = heapCell[0];
-            int lastCell = heapCell[--heapCount], lastF = heapF[heapCount];
+            var a = heap.AsSpan(0, heapCount--);
+            int top = (int)(uint)a[0];
+            ulong key = a[^1];
+            a = a[..^1];
             int i = 0;
             while (true)
             {
-                int l = 2 * i + 1;
-                if (l >= heapCount) break;
-                int r = l + 1, m = r < heapCount && Less(heapF[r], heapCell[r], heapF[l], heapCell[l]) ? r : l;
-                if (!Less(heapF[m], heapCell[m], lastF, lastCell)) break;
-                heapCell[i] = heapCell[m]; heapF[i] = heapF[m];
+                int m = 4 * i + 1;
+                if (m >= a.Length) break;
+                ulong least = a[m];
+                int end = Math.Min(m + 4, a.Length);
+                for (int k = m + 1; k < end; k++) if (a[k] < least) { least = a[k]; m = k; }
+                if (least >= key) break;
+                a[i] = least;
                 i = m;
             }
-            if (heapCount > 0) { heapCell[i] = lastCell; heapF[i] = lastF; }
+            if (a.Length > 0) a[i] = key;
             return top;
         }
     }

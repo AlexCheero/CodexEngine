@@ -85,4 +85,27 @@ static class FlowIntegratorTests
             Console.WriteLine($"     {name,-26} {best,8:F0} us for {size} x {size} cells");
         }
     }
+
+    /// <summary>The quick loop over the inner cells gives each what the rule for one cell gives, up and down hill, on grids of any shape.</summary>
+    [Test]
+    public static void DirectionsAreThoseOfEachCell()
+    {
+        var random = new Random(12);
+        for (int round = 0; round < 300; round++)
+        {
+            int w = random.Next(1, 14), h = random.Next(1, 14);
+            // Few distances, so that ties are common, some in blocked cells.
+            byte[] cost = [.. Enumerable.Range(0, w * h).Select(_ => (byte)random.Next(4))];
+            int[] distance = [.. Enumerable.Range(0, w * h).Select(_ => random.Next(6) is var d && d == 5 ? FlowIntegrator.Unreached : d)];
+            var got = new byte[w * h];
+            foreach (bool ascend in new[] { false, true })
+            {
+                FlowIntegrator.Directions(w, h, cost, distance, got, ascend);
+                for (int i = 0; i < got.Length; i++) Check.That(got[i] == FlowIntegrator.DirectionAt(w, h, cost, distance, i % w, i / w, ascend), $"round {round}, cell {i % w}, {i / w} of {w} x {h}");
+            }
+        }
+        bool refused = false;
+        try { FlowIntegrator.Directions(4, 4, new byte[16], new int[16], new byte[15]); } catch (ArgumentException) { refused = true; }
+        Check.That(refused, "a grid too small is refused");
+    }
 }

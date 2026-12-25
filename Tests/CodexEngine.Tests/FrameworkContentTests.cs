@@ -526,7 +526,7 @@ static class FrameworkContentTests
         // Frames whose first block is of a kind there is not.
         byte[] Pack(byte[] plain) { byte[] block = new byte[40]; block[1] = 0x70; return [0xFF, (byte)(plain.Length >> 8), (byte)plain.Length, 0, 40, .. block]; }
         using var content = new Memory { Files = { ["bad"] = new Xnb("StringReader").Object(1).Write("a word").Packed(Pack) } };
-        Check.That(Thrown(() => content.Load<string>("bad")) is ContentLoadException e && e.Message.Contains("bad"), "it says which");
+        Check.That(Thrown(() => content.Load<string>("bad")) is ContentLoadException e && e.Message.Contains("bad failed: its data is damaged"), "it says which, and that it is not the way in that failed");
     }
 
     [Test]

@@ -56,7 +56,7 @@ A port is done when all of these hold:
 | Freeing a handle a component holds | a static `Cleanup(ref T)` method on the component struct: the ECS calls it when the component is removed, its entity deleted, or a restore drops the slot | `ComponentMeta.cs` |
 | Services | `world.SetService<T>(obj)`, `world.Service<T>()`, `world.TryService<T>(out s)` | `EcsWorld.Jobs.cs` |
 | Snapshot / rollback | `SimulationRegistry` (`RegisterFromAttributes`, `Seal`), `SimulationLoop` (`Start`, `Advance`, `Rollback`, `TryHash`), `WorldHash` | `CodexNetworking/History/` |
-| Replication | `[Replicated(ReplicationFlags.X)]`, `ReplicationRegistry.Register<T>()`, `Seal(simulation)`; field attributes `[Quantize]`, `[NetBits]`, `[NetRange]`, `[NetEntity]`; serializers from `NetSerializerGenerator` or the default `BlitSerializer<T>` | `CodexNetworking/Serialization/`, `Sync/StateSync/ReplicationRegistry.cs` |
+| Replication | `[Replicated(ReplicationFlags.X)]`, `ReplicationRegistry.Register<T>()`, `Seal(simulation)`; field attributes `[Quantize]`, `[NetBits]`, `[NetRange]`, `[NetEntity]`; serializers from `Tools/NetSerializerGen` (`codex-netgen`) or the default `BlitSerializer<T>` | `CodexNetworking/Serialization/`, `Sync/StateSync/ReplicationRegistry.cs` |
 | Server / client | `StateSyncServer<TInput>` + `IServerStep<TInput>`; `StateSyncClient<TInput>` + `IPredictionStep<TInput>`; `StateSyncConfig`; `TickClock` | `Sync/StateSync/`, `History/TickClock.cs` |
 | Identity on the wire | `NetworkId`, `NetworkOwner` components; `GhostTable` (server), `GhostMap` (client) | `Sync/StateSync/NetworkId.cs`, `GhostTable.cs` |
 | Relevance and priority | `GridRelevance<TPosition>`, `RadiusRelevance<TPosition>`, `ExplicitRelevance`, `PriorityAccumulator` / `IPriorityWeight` | `Sync/StateSync/` |
@@ -444,7 +444,7 @@ relevance and players who come and go. Input sync (`InputSyncSession`) is only f
    each client's viewpoint every tick. Entities without that component go to everyone, so only true globals lack it.
    With `SnapshotWriter.DespawnIrrelevant` on, set `StateSyncConfig.EventsCreateGhosts = false`.
 9. **Quantization**: replicated floats carry `[Quantize]` with a range and a precision chosen from what the field
-   means; then generate serializers with `NetSerializerGenerator`. Components left on `BlitSerializer` are sent raw
+   means; then generate serializers with `Tools/NetSerializerGen`. Components left on `BlitSerializer` are sent raw
    and cannot translate `Entity` fields: any replicated component with an `Entity` field needs a generated or
    hand-written serializer.
 10. **Hit tests** of a client's shots use `LagCompensator` with the view lag stamped in the input (`ViewLag.Encode`).

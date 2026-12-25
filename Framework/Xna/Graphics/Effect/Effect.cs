@@ -182,7 +182,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			}
 			VulkanDevice device = Gpu.Device(GraphicsDevice.GLDevice);
 
-			// Uniforms: one copy per numeric parameter into the frame's ring.
+			// Uniforms: a copy per run of numeric parameters into the frame's ring.
 			UniformSlice uniforms = default;
 			if (p.UniformSize > 0 && appliedSerial == device.recordingSerial
 				&& new ReadOnlySpan<byte>((void*) storage, storageSize).SequenceEqual(new ReadOnlySpan<byte>((void*) applied, storageSize)))
@@ -193,21 +193,9 @@ namespace Microsoft.Xna.Framework.Graphics
 			{
 				uniforms = device.AllocateUniforms(p.UniformSize);
 				byte* dst = (byte*) uniforms.Pointer;
-				EffectProgram.Parameter[] parameters = p.Parameters;
-				for (int i = 0; i < parameters.Length; i += 1)
+				foreach (var (from, to, bytes) in p.UniformRuns)
 				{
-					ref EffectProgram.Parameter info = ref parameters[i];
-					if (info.Offset < 0)
-					{
-						continue;
-					}
-					int bytes = Math.Min(info.Size, info.StorageSize);
-					Buffer.MemoryCopy(
-						(void*) (storage + info.StorageOffset),
-						dst + info.Offset,
-						bytes,
-						bytes
-					);
+					Buffer.MemoryCopy((void*) (storage + from), dst + to, bytes, bytes);
 				}
 				Buffer.MemoryCopy((void*) storage, (void*) applied, storageSize, storageSize);
 				appliedUniforms = uniforms;

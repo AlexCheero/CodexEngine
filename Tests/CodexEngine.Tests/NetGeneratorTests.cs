@@ -110,6 +110,10 @@ public static class NetShapes
 
     [CodexNetworking.Serialization.Replicated] public struct Empty : IComponent { }
 
+    /// <summary>More fields than one word has change bits.</summary>
+    [CodexNetworking.Serialization.Replicated]
+    public struct Many : IComponent { public int F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24, F25, F26, F27, F28, F29, F30, F31, F32, F33, F34; }
+
     public struct NoConstructor : IComponent { public readonly int A; public int B; }
     public struct Hidden : IComponent { int _a; public int B; public Hidden(int a) { _a = a; B = _a; } }
     public struct BadCount : IComponent { [NetCount("Nowhere")] public Inline4<int> Items; }
@@ -123,7 +127,7 @@ static class NetGeneratorTests
 {
     const double Tick = 1 / 60.0;
 
-    static readonly Type[] Shapes = [typeof(NetShapes.Plain), typeof(NetShapes.Packed), typeof(NetShapes.Nested), typeof(NetShapes.Arrays), typeof(NetShapes.Private), typeof(NetShapes.Names), typeof(NetShapes.Empty)];
+    static readonly Type[] Shapes = [typeof(NetShapes.Plain), typeof(NetShapes.Packed), typeof(NetShapes.Nested), typeof(NetShapes.Arrays), typeof(NetShapes.Private), typeof(NetShapes.Names), typeof(NetShapes.Empty), typeof(NetShapes.Many)];
 
     /// <summary>The generated source, in the default encodings and in the compact ones, compiled once for every test.</summary>
     static readonly Lazy<Assembly> Generated = new(() => Compile("NetGenerated",
@@ -358,5 +362,78 @@ static class NetGeneratorTests
         Check.That(Error("NetWrongA", "[SimulationState] public struct Loose { public int X; }").Contains("does not implement IComponent"), "not a component");
         Check.That(Error("NetWrongB", "[SimulationState] public struct Holds : IComponent { public Thing X; }").Contains("holds references"), "not unmanaged");
         Check.That(Error("NetWrongC", "[SimulationState] public struct Fine : IComponent { public int X; } public struct Unmarked : IComponent { public Thing X; }") == "", "a good one is taken, an unmarked one left");
+    }
+
+    /// <summary>codex-netgen on this very assembly: what it writes compiles and is found current, and a change is noticed.</summary>
+    [Test]
+    public static void TheCommandWritesAndChecksAFile() => RenderingTextureTests.InFolder(folder =>
+    {
+        string dll = typeof(NetShapes).Assembly.Location, file = Path.Combine(folder, "made", "Net.cs");
+        (int Code, string Said) Run(params string[] args) { var to = new StringWriter(); int code = CodexEngine.Tools.NetSerializerCommand.Run(args, to); return (code, to.ToString()); }
+        Check.That(Run(dll, file, "--check").Code == 1 && !File.Exists(file), "nothing is there yet, and a check writes nothing");
+        string[] options = ["--namespace", "FromTool", "--class", "All", "--suffix", "Wire", "--tick-seconds", "0.05", "--var-ints"];
+        var (code, said) = Run([dll, file, .. options]);
+        Check.That(code == 0 && said.Contains("wrote"), "written: " + said);
+        string source = File.ReadAllText(file);
+        Check.That(source == NetSerializerGenerator.Generate(NetSerializerGenerator.FindReplicated(typeof(NetShapes).Assembly), new GeneratorOptions { Namespace = "FromTool", RegistryClass = "All", ClassSuffix = "Wire", TickSeconds = .05, VarInts = true }).ReplaceLineEndings("\n"),
+            "read from a copy of the assembly it is what the generator gives for the one that runs");
+        Check.That(Compile("NetFromTool", source).GetType("FromTool.All") != null, "and it compiles");
+        File.WriteAllText(file, source.ReplaceLineEndings("\r\n"));
+        Check.That(Run([dll, file, "--check", .. options]).Code == 0, "other line ends are no difference");
+        Check.That(Run(dll, file, "--check").Code == 1, "other options are");
+        Check.That(Run([dll, file, "--empty", .. options]).Code == 0 && Compile("NetEmpty", File.ReadAllText(file)).GetType("FromTool.All").GetMethod("RegisterAll") != null, "an empty one, to build again after a change");
+        foreach (string[] wrong in new string[][] { [], [dll], [dll, file, "--what"], [dll, file, "--namespace"], [dll, file, "--tick-seconds", "none"], [file, dll], [Path.Combine(folder, "none.dll"), file], [file, Path.Combine(folder, "x.cs")] })
+            Check.That(Run(wrong) is (2, var why) && why.Length > 5, string.Join(" ", wrong.Select(Path.GetFileName)));
+    });
+
+    /// <summary>A change in any one of 35 fields comes back, and costs a bit for each field and the value.</summary>
+    [Test]
+    public static void ChangeBitsBeyondOneWord()
+    {
+        var serializer = Serializer<NetShapes.Many>(false);
+        for (int field = 0; field < 35; field++)
+        {
+            NetShapes.Many before = default, after = default; before.F3 = 9; after.F3 = 9;
+            MemoryMarshal.Cast<NetShapes.Many, int>(new Span<NetShapes.Many>(ref after))[field] = -77 - field;
+            var bytes = new byte[400]; var w = new BitWriter(bytes);
+            serializer.WriteDelta(ref w, before, after, null); w.Flush();
+            var r = new BitReader(bytes);
+            Check.That(w.BitsWritten == 35 + 32 && r.ReadBits(32, out uint low) && r.ReadBits(3, out uint high) && (low | (ulong)high << 32) == 1UL << field, $"field {field}: its bit alone, the first field's first");
+            var back = new BitReader(bytes);
+            Check.That(serializer.ReadDelta(ref back, before, out var got, null) && MemoryMarshal.AsBytes(new Span<NetShapes.Many>(ref got)).SequenceEqual(MemoryMarshal.AsBytes(new Span<NetShapes.Many>(ref after))), $"field {field} comes back");
+            var cut = new BitReader(bytes.AsSpan(0, 4));
+            Check.That(!serializer.ReadDelta(ref cut, before, out _, null), "cut off between the words");
+        }
+    }
+
+    /// <summary>What a delta of generated serializers costs, a few bytes changed. Run by name only.</summary>
+    [Test]
+    public static void BenchGeneratedDelta()
+    {
+        Bench<NetShapes.Plain>(); Bench<NetShapes.Names>(); Bench<NetShapes.Nested>();
+        static void Bench<T>() where T : unmanaged
+        {
+            const int count = 1000;
+            var random = new Random(4);
+            var serializer = Serializer<T>(false);
+            var before = new T[count]; var after = new T[count]; var bytes = new byte[count * 400];
+            for (int i = 0; i < count; i++)
+            {
+                after[i] = before[i];
+                for (int k = 0; k < 2; k++) { int at = random.Next(System.Runtime.CompilerServices.Unsafe.SizeOf<T>() / 4) * 4; MemoryMarshal.AsBytes(new Span<T>(ref after[i]))[at] = 1; }
+            }
+            int bits = 0;
+            void Write() { var w = new BitWriter(bytes); for (int i = 0; i < count; i++) serializer.WriteDelta(ref w, in before[i], in after[i], IdentityEntityMap.Instance); w.Flush(); bits = w.BitsWritten; }
+            void Read() { var r = new BitReader(bytes); for (int i = 0; i < count; i++) if (!serializer.ReadDelta(ref r, in before[i], out _, IdentityEntityMap.Instance)) throw new TestFailure("read"); }
+            Write();
+            string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.AsSpan(0, (bits + 7) / 8)))[..12];
+            foreach (var (name, body) in new (string, Action)[] { ("WriteDelta", Write), ("ReadDelta", Read) })
+            {
+                for (int round = 0; round < 4; round++) { for (int i = 0; i < 40; i++) body(); Thread.Sleep(120); }
+                double best = double.MaxValue;
+                for (int i = 0; i < 1000; i++) { long at = System.Diagnostics.Stopwatch.GetTimestamp(); body(); best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(at).TotalNanoseconds); }
+                Console.WriteLine($"     {name} of {typeof(T).Name}, {bits / count} bits, digest {digest} {best / count,8:F2} ns");
+            }
+        }
     }
 }

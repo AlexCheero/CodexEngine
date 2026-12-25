@@ -117,6 +117,7 @@ does not depend on wall-clock time.
 | check pipelines without a window | `CodexEditor --check-pipelines` (`Docs/Editor.md`) |
 | the public API as Markdown | `Tools/ApiDocs.ps1` writes `artifacts/api` |
 | generated ECS loops | `dotnet run --project Tools/EcsCodeGen`, with `-- --check` to compare only |
+| a game's network serializers | `dotnet run --project Tools/NetSerializerGen -c Release -- Game.dll Net.g.cs`, with `--check` to compare only |
 
 GitHub builds every pull request but runs the tests only when the workflow is started by hand with `tests` ticked. **Nobody runs them for you.**
 

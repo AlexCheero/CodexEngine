@@ -23,9 +23,10 @@
     <ProjectReference Include="../../CodexNetworking/CodexNetworking.csproj" />
     <ProjectReference Include="../../Ui/CodexEngine.Ui.csproj" />
   </ItemGroup>
-  <!-- The templates of CodexECS's generated files, to hold those files to them. -->
+  <!-- The templates of CodexECS's generated files, to hold those files to them, and the serializers' command. -->
   <ItemGroup>
     <Compile Include="../../Tools/EcsCodeGen/EcsTemplates.cs" LinkBase="Tools" />
+    <Compile Include="../../Tools/NetSerializerGen/NetSerializerCommand.cs" LinkBase="Tools" />
     <EmbeddedResource Include="../../Tools/EcsCodeGen/*.template" LogicalName="%(Filename).template" />
   </ItemGroup>
   <!-- The editor's documents without its window: these files need only the runtime. -->

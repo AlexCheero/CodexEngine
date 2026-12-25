@@ -83,6 +83,21 @@ Flow fields (`FlowIntegrator.Integrate`, `BenchFlowIntegrator`): 710 microsecond
 a penalty" is a struct type parameter now, and the steps to the neighbours are fixed offsets in place of tables. The distances are the same to the last unit
 (`FlowIntegratorTests`). What is left is mostly the queue.
 
+Paths, crowds, snapshots and effects (`OptimizationBench`, `BenchGeneratedDelta`; its effects part needs `--gpu`). Each bench prints a digest of what came
+out, the same before and after: routes, directions and packets did not change.
+
+| | Before | After | How |
+| --- | --- | --- | --- |
+| `GridPathfinder.FindPath`, a cell; open, a fifth blocked, a third blocked | 234, 212, 206 ns | 175, 146, 140 ns | a cell's facts side by side in one struct, fixed offsets, a heap with four children a node |
+| `ChunkedFlowGrid.Sample` | 71 ns | 36 ns | the chunk looked up once, directions from a table |
+| `DynamicFlowField.Sample` | 76 ns | 23 ns | the same |
+| `FlowIntegrator.Directions`, a cell | 22 ns | 7 to 10 ns | fixed offsets for inner cells |
+| a flee field over 64 chunks | 18 to 20 ms | 14 to 15 ms | rows copied, not cells |
+| `WriteSnapshot`, 1500 ghosts, 1200 bytes, a client | 56 us | 35 us | only the ghosts that may fit are sorted |
+| `WriteSnapshot`, all that changed, a client | 308 us | 254 us | no entry copied from the registry, components found at once |
+| a generated `ReadDelta` | 29 to 57 ns | 12 to 35 ns | the change bits read as one number |
+| a generated `WriteDelta` | 35 to 64 ns | 25 to 76 ns | the same; within the noise |
+| `Effect.Apply`, one matrix changed | 119 ns | 85 ns | parameters side by side copied in one go |
 Run them with `dotnet run --project Tests/CodexEngine.Tests -c Release -- BenchLoops` on a quiet machine. A real tick spends most of
 its time in what a system computes, so expect less than these ratios from a whole game: profile first (`pipeline.Profile`).
 
@@ -113,7 +128,7 @@ movers.ForEach(positions, velocities, ref move);         // a ComponentsPool<Pos
 | Generator | Makes | Run it |
 | --- | --- | --- |
 | `Tools/EcsCodeGen` | `CodexECS/Structures/FilterRows.cs`, `FilterForEach.cs` from the `.template` files beside it | `dotnet run --project Tools/EcsCodeGen`; `-- --check` says whether they are current. `EcsLoopTests` checks it too |
-| `NetSerializerGenerator` (`CodexNetworking/Serialization/Generation`) | C# source of an `INetSerializer<T>` for each `[Replicated]` struct, from reflection over the compiled game | a library: the game calls it from a tool or a test, and commits the output |
+| `Tools/NetSerializerGen` (`codex-netgen`), over `NetSerializerGenerator` in `CodexNetworking/Serialization/Generation` | one C# file with an `INetSerializer<T>` for each `[Replicated]` struct of a built game, by reflection | `dotnet run --project Tools/NetSerializerGen -c Release -- Game.dll Net.g.cs`; `--check` returns 1 when the file is not current; `--help` has the rest. When a changed component stops the game from building, `--empty` writes a file it builds with |
 | shader graphs (`Runtime/ShaderGraphs`) | Slang from `*.shadergraph.json` | with the game's build (`Docs/ShaderGraph.md`) |
 | `Tools/Unicode` | `Runtime/Typography/UnicodeTables.cs` | by hand, for a new Unicode version |
 
@@ -126,6 +141,8 @@ change once a year, and a generator would run in every build and hide the code f
 - **More arities, or pages passed as pointers**: `Chunks` and `ForEach` are within a tenth of plain arrays.
 - **Generated accessors for each component type**: the generic compiles to the same code.
 - **Interfaces to delegates or function pointers in pools**: the static facts make most of those calls vanish instead.
+- **The flag `atlas.Raster`** (`Runtime/Navigation/LayeredFlowField.cs`) as a type parameter: it is asked once a query or when a field is made, not
+  in the loop over cells. Read out of the code, not measured.
 
 ## 8. What is left
 
@@ -133,22 +150,16 @@ By what it would bring. None is started.
 
 1. **SIMD kernels.** The one large factor for arithmetic over many entities. Add kernels to `ChunkMath` where a profile shows a hot
    page loop. The simulation needs the scalar code's bits: `Docs/EcsFirstPlaybook.md`, 8, rule 9.
-2. **A command for `NetSerializerGenerator`** (a tool beside `Tools/EcsCodeGen`, with `--check` as well). Today each game wires it up, and a type nobody generated
-   for falls back to `BlitSerializer<T>`, which sends every byte.
-3. **A generated replication table for each game.** Replication reaches every component of every ghost for every client through a delegate, an
+2. **A generated replication table for each game.** Replication reaches every component of every ghost for every client through a delegate, an
    interface and a type test (`ReplicationRegistry`, called by `SnapshotWriter` and `SnapshotReader`). Generated code could name the types
    directly. Nobody has profiled a full server: do that first. Smaller steps of the same kind, without a generator, are struct type parameters in place
-   of `IRelevance`, `IPriorityWeight`, `IOffsetMath` and `IInterpolator`, and change bits of generated serializers sent as one `WriteBits`.
-4. **Native AOT for a whole game.** The ECS core works when the game's assembly is a `TrimmerRootAssembly`; without that, trimming
+   of `IRelevance`, `IPriorityWeight`, `IOffsetMath` and `IInterpolator`.
+3. **Native AOT for a whole game.** The ECS core works when the game's assembly is a `TrimmerRootAssembly`; without that, trimming
    drops the fields of components and types become tags. `ComponentCatalog`, `ComponentField`, `SaveCodecs`, `SimulationRegistry` and
    `PipelineAsset` still find types by reflection, and `FieldLayout` emits code; each needs a generated table of the game's types.
    One generator that lists a game's components and systems would serve all of them, and shorten the start under the JIT as well.
-5. **More loops to specialize like the flow integrator**, read out of the code and not measured: A* in `Runtime/Navigation/Pathfinding.cs` (tables, `%` and `/`
-   for each cell), `atlas.Raster` in `Runtime/Navigation/LayeredFlowField.cs`, and `ChunkedFlowGrid.Sample`, which looks its chunk up four times.
-6. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. A lookup
-   costs 16 ns (23 as the scan it was, for the 31 parameters of `Material`), so this is for safety. The part that could save time is
-   `Effect.Apply`: it compares and copies the parameters one by one, which a generated struct for each effect would make a single copy.
-   Nobody has profiled how much of a frame that is.
+4. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. This is
+   for safety: a lookup costs 16 ns, and `Effect.Apply` already copies parameters that lie side by side in one go.
 
 ## 9. Rules for new code
 

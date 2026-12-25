@@ -248,8 +248,15 @@ namespace CodexNetworking.Serialization.Generation
                 EmitChanged(s, fields[i], "baseline." + fields[i].Name, "value." + fields[i].Name);
                 s.AppendLine(";");
             }
-            for (int i = 0; i < fields.Count; i++)
-                s.Append("            writer.WriteBool(changed").Append(i).AppendLine(");");
+            // The change bits go as one number, the first field's lowest: the same bits as one after the other.
+            for (int from = 0; from < fields.Count; from += 32)
+            {
+                int count = Math.Min(32, fields.Count - from);
+                s.Append("            writer.WriteBits(");
+                for (int i = 0; i < count; i++)
+                    s.Append(i == 0 ? "" : " | ").Append("(changed").Append(from + i).Append(" ? 0x").Append((1u << i).ToString("X")).Append("u : 0u)");
+                s.Append(", ").Append(count).AppendLine(");");
+            }
             for (int i = 0; i < fields.Count; i++)
             {
                 s.Append("            if (changed").Append(i).AppendLine(")");
@@ -262,11 +269,11 @@ namespace CodexNetworking.Serialization.Generation
             s.Append("        public bool ReadDelta").Append(suffix).Append("(ref BitReader reader, in ").Append(t).Append(" baseline, out ").Append(t).AppendLine(" value, INetEntityMap entities)");
             s.AppendLine("        {");
             s.AppendLine("            value = baseline;");
-            for (int i = 0; i < fields.Count; i++)
-                s.Append("            if (!reader.ReadBool(out bool changed").Append(i).AppendLine(")) return false;");
+            for (int from = 0; from < fields.Count; from += 32)
+                s.Append("            if (!reader.ReadBits(").Append(Math.Min(32, fields.Count - from)).Append(", out uint changes").Append(from / 32).AppendLine(")) return false;");
             for (int i = 0; i < fields.Count; i++)
             {
-                s.Append("            if (changed").Append(i).AppendLine(")");
+                s.Append("            if ((changes").Append(i / 32).Append(" & 0x").Append((1u << (i % 32)).ToString("X")).AppendLine("u) != 0)");
                 s.AppendLine("            {");
                 EmitReadDelta(s, fields[i].FieldType, fields[i], "value." + fields[i].Name, default(Encoding).Inherit(fields[i]), 16, "f" + i);
                 s.AppendLine("            }");

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Numerics;
 using CodexECS;
 using CodexEngine.Navigation;
@@ -725,5 +726,79 @@ static class RuntimeNavigationTests
                 Thread.SpinWait(500);
             }
         }
+    }
+
+    /// <summary>
+    /// Stopped while its worker is putting a chunk in, a field stays empty. The moment is too short to meet by chance, so the
+    /// worker is held in it: this thread has the locks of the map the chunk goes into.
+    /// </summary>
+    [Test]
+    public static void AFieldStoppedWhileAChunkGoesInStaysEmpty()
+    {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+        using var field = new DynamicFlowField(Open(1, 1));
+        var danger = new Vector3(8.5f, 0, 8.5f);
+        object published = typeof(DynamicFlowField).GetField("published", any).GetValue(field);
+        object tables = published.GetType().GetField("_tables", any).GetValue(published);
+        var locks = (object[])tables.GetType().GetField("_locks", any).GetValue(tables);
+        for (int i = 0; i < 5; i++)
+        {
+            foreach (object one in locks) Monitor.Enter(one);
+            bool stopped = false;
+            try
+            {
+                field.StartFlee(danger, 10);
+                Thread.Sleep(60);
+                // Were the worker not to hold the field's own lock while it writes, Stop would run right here, before the write ends.
+                if (Monitor.TryEnter(published)) { try { field.Stop(); stopped = true; } finally { Monitor.Exit(published); } }
+            }
+            finally { foreach (object one in locks) Monitor.Exit(one); }
+            if (!stopped) field.Stop();
+            Thread.Sleep(20);
+            Check.That(field.ChunksDone == 0 && !field.Ready(danger), $"round {i}: {field.ChunksDone} chunks came after the end");
+        }
+    }
+
+    /// <summary>A baked field sampled everywhere, over the edges of chunks and of the world, against the blend of four codes looked up one by one.</summary>
+    [Test]
+    public static void ASampleBlendsTheFourCellsRound()
+    {
+        var random = new Random(15);
+        foreach (int size in new[] { 1, 2, 5 })
+        {
+            var grid = new ChunkedFlowGrid(new(3.5f, -7.25f), size, .5f);
+            for (int z = -2; z < 3; z++)
+                for (int x = -2; x < 3; x++)
+                    if (random.Next(6) > 0) grid.Add(new FlowChunk(x, z, size, new byte[size * size], random.Next(8) == 0 ? null : [[.. Enumerable.Range(0, size * size).Select(_ => (byte)(random.Next(10) is var c && c > 7 ? 255 : c))]]));
+            Vector2 Way(int x, int z) => grid.Baked(0, x, z) is var c && c > 7 ? Vector2.Zero : Vector2.Normalize(new(FlowDirections.Dx[c], FlowDirections.Dz[c]));
+            for (int i = 0; i < 4000; i++)
+            {
+                var p = new Vector3(3.5f + (random.NextSingle() * 7 - 3.5f) * size * .5f, 1, -7.25f + (random.NextSingle() * 7 - 3.5f) * size * .5f);
+                float fx = (p.X - 3.5f) / .5f - .5f, fz = (p.Z + 7.25f) / .5f - .5f;
+                int x = (int)MathF.Floor(fx), z = (int)MathF.Floor(fz);
+                float tx = fx - x, tz = fz - z;
+                var sum = Way(x, z) * (1 - tx) * (1 - tz) + Way(x + 1, z) * tx * (1 - tz) + Way(x, z + 1) * (1 - tx) * tz + Way(x + 1, z + 1) * tx * tz;
+                var expected = sum.Length() > 1e-4f ? sum / sum.Length() : Way((int)MathF.Round(fx), (int)MathF.Round(fz));
+                Check.That(Vector2.Distance(grid.Sample(0, p), expected) < 1e-4f, $"chunks of {size}, at {p}: {grid.Sample(0, p)}, not {expected}");
+            }
+        }
+    }
+
+    /// <summary>Two fields from one danger are the same, in whatever order the chunks came.</summary>
+    [Test]
+    public static void AFleeFieldDoesNotHangOnTheOrderOfChunks()
+    {
+        var grid = Random(21, 5, 5, .15, 3); var other = new ChunkedFlowGrid(grid.Origin, grid.ChunkSize, grid.CellSize);
+        // (chunks that came and went leave the other map in another order)
+        for (int i = 0; i < 900; i++) other.Add(new FlowChunk(1000 + i, 0, grid.ChunkSize, new byte[grid.ChunkSize * grid.ChunkSize]));
+        for (int i = 0; i < 900; i++) other.Remove(1000 + i, 0);
+        foreach (var chunk in grid.Chunks.Reverse()) other.Add(chunk);
+        Check.That(!grid.Chunks.Select(c => (c.X, c.Z)).SequenceEqual(other.Chunks.Select(c => (c.X, c.Z))), "the maps give their chunks in different orders");
+        using DynamicFlowField one = new(grid), two = new(other);
+        var danger = grid.Center(20, 20);
+        one.StartFlee(danger, 12); two.StartFlee(danger, 12);
+        Check.That(SpinWait.SpinUntil(() => one.Complete && two.Complete, 20000), "both end");
+        Check.That(one.Refuges.SequenceEqual(two.Refuges), "one set of refuges");
+        for (int z = -Size; z < 4 * Size; z++) for (int x = -Size; x < 4 * Size; x++) Check.That(one.Sample(grid.Center(x, z)) == two.Sample(grid.Center(x, z)), $"cell {x}, {z}");
     }
 }

@@ -108,12 +108,14 @@ namespace CodexNetworking.Sync.StateSync
             public Action<object, uint> ForgetGhost;
         }
 
-        private readonly List<Entry> _entries = new List<Entry>();
+        // An array, so that asking for one delegate or the flags does not copy the whole entry.
+        private Entry[] _entries = Array.Empty<Entry>();
+        private int _count;
         private bool _sealed;
 
         public bool IsSealed => _sealed;
 
-        public int Count => _entries.Count;
+        public int Count => _count;
 
         /// <summary>Registers a component with the flags from its <see cref="ReplicatedAttribute"/>, or None.</summary>
         public void Register<T>() where T : unmanaged, IComponent
@@ -127,12 +129,13 @@ namespace CodexNetworking.Sync.StateSync
             if (_sealed)
                 throw new InvalidOperationException("ReplicationRegistry is sealed");
             int id = ComponentMeta<T>.Id;
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
             {
                 if (_entries[i].ComponentId == id)
                     return;
             }
-            _entries.Add(new Entry
+            Array.Resize(ref _entries, _count + 1);
+            _entries[_count++] = new Entry
             {
                 ComponentId = id,
                 Name = typeof(T).FullName,
@@ -151,7 +154,7 @@ namespace CodexNetworking.Sync.StateSync
                 CreateStore = TypedEntry<T>.CreateStore,
                 EnsureGhostCapacity = TypedEntry<T>.EnsureGhostCapacity,
                 ForgetGhost = TypedEntry<T>.ForgetGhost,
-            });
+            };
         }
 
         /// <summary>Allocates a client's received-value history for every registered component.</summary>
@@ -159,7 +162,7 @@ namespace CodexNetworking.Sync.StateSync
         {
             if (!_sealed)
                 throw new InvalidOperationException("seal the registry first");
-            var stores = new object[_entries.Count];
+            var stores = new object[_count];
             for (int i = 0; i < stores.Length; i++)
                 stores[i] = _entries[i].CreateStore();
             return new ReceivedHistory(stores);
@@ -172,7 +175,7 @@ namespace CodexNetworking.Sync.StateSync
                 return;
             if (simulation == null || !simulation.IsSealed)
                 throw new ArgumentException("a sealed SimulationRegistry is required", nameof(simulation));
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
             {
                 // Events live one tick outside the simulation state: they are read from the live world
                 // and delivered reliably, so they need not (and should not) be captured in snapshots.
@@ -183,13 +186,13 @@ namespace CodexNetworking.Sync.StateSync
             }
             if (!simulation.Contains(ComponentMeta<NetworkId>.Id))
                 throw new InvalidOperationException("NetworkId must be registered as simulation state");
-            _entries.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+            Array.Sort(_entries, (a, b) => string.CompareOrdinal(a.Name, b.Name));
             _sealed = true;
         }
 
         public int IndexOf(int componentId)
         {
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
             {
                 if (_entries[i].ComponentId == componentId)
                     return i;
@@ -211,7 +214,7 @@ namespace CodexNetworking.Sync.StateSync
         public bool TrySample<T>(ReceivedHistory history, uint netId, double renderTick, out T value) where T : unmanaged, IComponent
         {
             int id = ComponentMeta<T>.Id;
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
                 if (_entries[i].ComponentId == id)
                     return TypedEntry<T>.Sample(netId, renderTick, history.Stores[i], out value, out _, out _);
             value = default;
@@ -229,19 +232,19 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Client side: makes room in every component's received history for a ghost id.</summary>
         public void EnsureGhostCapacity(ReceivedHistory history, uint netId)
         {
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
                 _entries[i].EnsureGhostCapacity(history.Stores[i], (int)netId);
         }
 
         /// <summary>Client side: drops the received history of a despawned ghost.</summary>
         public void ForgetGhost(ReceivedHistory history, uint netId)
         {
-            for (int i = 0; i < _entries.Count; i++)
+            for (int i = 0; i < _count; i++)
                 _entries[i].ForgetGhost(history.Stores[i], netId);
         }
 
         /// <summary>Bits per ghost component mask.</summary>
-        public int MaskBits => _entries.Count;
+        public int MaskBits => _count;
 
         /// <summary>Per client and component: ring of the last values received per ghost, keyed by tick.</summary>
         private sealed class ReceivedStore<T> where T : unmanaged
@@ -369,8 +372,8 @@ namespace CodexNetworking.Sync.StateSync
             {
                 if (IsTag)
                     return false;
-                T before = baseline.Payload<T>(ComponentId, baselineSlot >> 6)[baselineSlot & 63];
-                T after = current.Payload<T>(ComponentId, slot >> 6)[slot & 63];
+                ref readonly T before = ref baseline.Payload<T>(ComponentId, baselineSlot >> 6)[baselineSlot & 63];
+                ref readonly T after = ref current.Payload<T>(ComponentId, slot >> 6)[slot & 63];
                 if (SameBytes(before, after))
                     return false;
                 WriteForm(ref writer, before, after, owner, map);
@@ -553,10 +556,8 @@ namespace CodexNetworking.Sync.StateSync
 
             private static bool SameBytes(in T a, in T b)
             {
-                T x = a;
-                T y = b;
-                return System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref x, 1))
-                    .SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref y, 1)));
+                return System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(in a, 1))
+                    .SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(in b, 1)));
             }
         }
     }

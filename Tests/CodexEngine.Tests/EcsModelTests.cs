@@ -338,4 +338,25 @@ static class EcsModelTests
     }
 
     struct Position3 : IComponent { public float X, Y, Z; }
+
+    struct First : IComponent { public int Value; }
+    struct Second : IComponent { public long Value; }
+    struct Third : IComponent { public byte Value; }
+
+    /// <summary>One state captured with other components each time: each is found where it now stands, and one left out is not found.</summary>
+    [Test]
+    public static void AStateFindsTheComponentsOfItsLastCapture()
+    {
+        var world = new EcsWorld(); int id = world.Create();
+        world.Add(id, new First { Value = 1 }); world.Add(id, new Second { Value = 2 }); world.Add(id, new Third { Value = 3 });
+        int a = ComponentMeta<First>.Id, b = ComponentMeta<Second>.Id, c = ComponentMeta<Third>.Id;
+        var state = new WorldState();
+        foreach (int[] ids in new int[][] { [a, b, c], [c, a], [b], [c, b, a], [a, b, c] })
+        {
+            world.CaptureState(state, ids);
+            for (int again = 0; again < 2; again++)
+                foreach (int one in new[] { a, b, c, 1 << 20, -1 }) Check.That(state.IndexOf(one) == Array.IndexOf(ids, one), $"{one} in {string.Join(", ", ids)}");
+            if (ids.Contains(b)) Check.That(state.Payload<Second>(b, id >> 6)[id & 63].Value == 2, "its value");
+        }
+    }
 }

@@ -791,4 +791,25 @@ static class NetSnapshotTests
         for (uint id = 1; id <= 400; id++) if (writer.LastAckedTick(0, id) >= 0) acked++;
         Check.That(acked == 0, $"{acked} of 400 ghosts count as received by a record that lost some of its ids");
     }
+
+    /// <summary>The candidates a packet takes come in the order a full sort gives, however many are taken at a time.</summary>
+    [Test]
+    public static void TheFirstCandidatesComeInOrder()
+    {
+        var random = new Random(31);
+        for (int round = 0; round < 400; round++)
+        {
+            int count = random.Next(1, 700), spread = random.Next(1, 4) switch { 1 => 2, 2 => 40, _ => int.MaxValue };
+            var items = Enumerable.Range(1, count).Select(i => new SnapshotWriter.Candidate { NetId = (uint)i, Priority = random.Next(spread) }).ToArray();
+            if (round % 5 == 0) Array.Sort(items, (a, b) => a.Priority.CompareTo(b.Priority)); else if (round % 5 == 1) random.Shuffle(items);
+            var expected = items.OrderByDescending(c => c.Priority).ThenBy(c => c.NetId).ToArray();
+            for (int from = 0; from < count;)
+            {
+                int take = Math.Min(random.Next(1, 200), count - from);
+                SnapshotWriter.SortFirst(items, from, count, take);
+                for (int i = from; i < from + take; i++) Check.That(items[i].NetId == expected[i].NetId, $"round {round}: place {i} of {count}");
+                from += take;
+            }
+        }
+    }
 }

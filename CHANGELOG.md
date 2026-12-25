@@ -24,7 +24,9 @@ tried and what not is in `Docs/FullEngine.md`.
 - ECS: `filter.ForEach` and `batch.ForEach` with struct jobs, cheaper `Get`, `Add`, `Remove` and command buffers, the core runs under Native AOT;
   the loops for several component types come from `Tools/EcsCodeGen` (`Docs/CodeGeneration.md`).
 - Tests: `--shard i/n`, tests that draw with `--gpu`, and tests for the framework, networking, rendering and tools. `Docs/AgentGuide.md` for agents.
-- Faster: network bit streams and the default serializer, matrix multiplication, flow field integration (`Docs/CodeGeneration.md`).
+- Faster: network bit streams, the default and the generated serializers, snapshots, matrix multiplication, `GridPathfinder`, flow fields and their sampling,
+  `Effect.Apply` (`Docs/CodeGeneration.md`). Routes and the bits on the wire are the same; serializers a game has committed read differently when generated again.
+- `codex-netgen` (`Tools/NetSerializerGen`) writes the serializers of a game's `[Replicated]` components, and checks with `--check` that they are current.
 - About 50 faults found by the new tests and repaired. What a game may notice: nearest points of two capsules (crowds push apart differently), the place of a
   wheel under a part of a vehicle, saturating utility curves with odd powers, simplified meshes keep the borders of their surfaces, adaptive exposure
   reaches its target, negative values in `NormalizedByte4` and `NormalizedShort4`, `Matrix.Decompose` of mirrored matrices, Ogg music that loops
@@ -37,7 +39,7 @@ tried and what not is in `Docs/FullEngine.md`.
   a `BitWriter` that has no room for a number writes no part of it.
 - AI, physics and tools, repaired: `GoapPlanner` finds the cheapest plan also when an action gives many facts; of several enablers a `UtilitySelector` takes the
   best; equal boxes stacked flush support each other (`SupportLayers`); a `JointRange` holds every twist it grew from; a stopped flow field stays
-  empty; `ConsoleSession.RunScripted` is heard by the listener; a timeline's key is not dragged onto another; a new export drops the old one's symbols.
+  empty, and a flee field no longer differs from run to run; `ConsoleSession.RunScripted` is heard by the listener; a timeline's key is not dragged onto another; a new export drops the old one's symbols.
 - Framework, repaired: sources of sounds nobody holds are freed; `MusicPlayer.Playing` names what is heard, not what is read ahead; a WAV's loop has its last
   frame; the D-pad in a `GamePadState` made by hand; packed `.xnb` files with x86 code, and damaged ones refused; infinite halves; gesture times.
 - Drawing: `BlendState.MultiSampleMask` and an instance frequency above 1 work (`Docs/Vulkan-port.md`); entries of a material library may leave things out;

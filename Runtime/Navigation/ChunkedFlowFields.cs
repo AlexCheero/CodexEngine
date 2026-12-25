@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -35,7 +36,8 @@ public static class FlowDirections
     public static readonly int[] Dx = [1, 1, 0, -1, -1, -1, 0, 1];
     public static readonly int[] Dz = [0, 1, 1, 1, 0, -1, -1, -1];
     /// <summary>Unit ground-plane direction (X, Z) of a code, zero for <see cref="None"/>.</summary>
-    public static Vector2 Vector(byte code) => code > 7 ? Vector2.Zero : Vector2.Normalize(new Vector2(Dx[code], Dz[code]));
+    public static Vector2 Vector(byte code) => vectors[Math.Min(code, (byte)8)];
+    static readonly Vector2[] vectors = [.. Enumerable.Range(0, 8).Select(k => Vector2.Normalize(new Vector2(Dx[k], Dz[k]))), Vector2.Zero];
 }
 
 /// <summary>
@@ -93,7 +95,7 @@ public sealed class ChunkedFlowGrid
         readonly ChunkedFlowGrid grid;
         readonly int field;
         public BakedCodes(ChunkedFlowGrid grid, int field) { this.grid = grid; this.field = field; }
-        public byte Code(int cx, int cz) => grid.Baked(field, cx, cz);
+        public byte[] Codes(int x, int z) => grid.chunks.TryGetValue((x, z), out var c) && field < c.Fields.Length ? c.Fields[field] : null;
     }
 
     // Generic over a struct source of codes: the blend calls it with no delegate and no boxing.
@@ -102,17 +104,38 @@ public sealed class ChunkedFlowGrid
         float fx = (p.X - Origin.X) / CellSize - .5f, fz = (p.Z - Origin.Y) / CellSize - .5f;
         int x0 = (int)MathF.Floor(fx), z0 = (int)MathF.Floor(fz);
         float tx = fx - x0, tz = fz - z0;
-        var sum = FlowDirections.Vector(codes.Code(x0, z0)) * (1 - tx) * (1 - tz) + FlowDirections.Vector(codes.Code(x0 + 1, z0)) * tx * (1 - tz)
-                + FlowDirections.Vector(codes.Code(x0, z0 + 1)) * (1 - tx) * tz + FlowDirections.Vector(codes.Code(x0 + 1, z0 + 1)) * tx * tz;
+        // Nearly always the four cells lie in one chunk, which is then looked up once.
+        int n = ChunkSize;
+        var (cx, cz) = ChunkOf(x0, z0);
+        int lx = x0 - cx * n, lz = z0 - cz * n;
+        byte a, b, c, d;
+        if (lx + 1 < n && lz + 1 < n)
+        {
+            var near = codes.Codes(cx, cz);
+            if (near == null) return Vector2.Zero;
+            int i = lz * n + lx;
+            a = near[i]; b = near[i + 1]; c = near[i + n]; d = near[i + n + 1];
+        }
+        else { a = Code(codes, x0, z0); b = Code(codes, x0 + 1, z0); c = Code(codes, x0, z0 + 1); d = Code(codes, x0 + 1, z0 + 1); }
+        var sum = FlowDirections.Vector(a) * (1 - tx) * (1 - tz) + FlowDirections.Vector(b) * tx * (1 - tz)
+                + FlowDirections.Vector(c) * (1 - tx) * tz + FlowDirections.Vector(d) * tx * tz;
         float len = sum.Length();
-        return len > 1e-4f ? sum / len : FlowDirections.Vector(codes.Code((int)MathF.Round(fx), (int)MathF.Round(fz)));
+        return len > 1e-4f ? sum / len : FlowDirections.Vector(Code(codes, (int)MathF.Round(fx), (int)MathF.Round(fz)));
+    }
+
+    byte Code<T>(in T codes, int cx, int cz) where T : struct, ICellCodes
+    {
+        var (x, z) = ChunkOf(cx, cz);
+        var of = codes.Codes(x, z);
+        return of == null ? FlowDirections.None : of[(cz - z * ChunkSize) * ChunkSize + cx - x * ChunkSize];
     }
 }
 
-/// <summary>Direction codes by global cell, read by <see cref="ChunkedFlowGrid"/>'s blend.</summary>
+/// <summary>Direction codes by chunk, read by <see cref="ChunkedFlowGrid"/>'s blend.</summary>
 internal interface ICellCodes
 {
-    byte Code(int cx, int cz);
+    /// <summary>A chunk's codes, row by row; null where there is none.</summary>
+    byte[] Codes(int x, int z);
 }
 
 /// <summary>
@@ -198,8 +221,38 @@ public static class FlowIntegrator
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Directions(int w, int h, ReadOnlySpan<byte> cost, ReadOnlySpan<int> distance, Span<byte> directions, bool ascend = false)
     {
+        if (w < 0 || h < 0 || cost.Length < (long)w * h || distance.Length < (long)w * h || directions.Length < (long)w * h) throw new ArgumentException("A grid is smaller than w x h.");
         for (int z = 0; z < h; z++)
-            for (int x = 0; x < w; x++) directions[z * w + x] = DirectionAt(w, h, cost, distance, x, z, ascend);
+        {
+            bool inside = z > 0 && z < h - 1;
+            for (int x = 0; x < w; x++)
+                directions[z * w + x] = inside && x > 0 && x < w - 1 ? Inside(w, ref MemoryMarshal.GetReference(cost), ref MemoryMarshal.GetReference(distance), z * w + x, ascend) : DirectionAt(w, h, cost, distance, x, z, ascend);
+        }
+    }
+
+    // DirectionAt for a cell with all its neighbours: the same order, so ties fall the same.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static byte Inside(int w, ref byte cost, ref int distance, int i, bool ascend)
+    {
+        int best = FlowDirections.None, value = Unsafe.Add(ref distance, i);
+        if (Unsafe.Add(ref cost, i) == 0 || value == Unreached) return (byte)best;
+        bool east = Unsafe.Add(ref cost, i + 1) != 0, west = Unsafe.Add(ref cost, i - 1) != 0, down = Unsafe.Add(ref cost, i + w) != 0, up = Unsafe.Add(ref cost, i - w) != 0;
+        if (east) Better(ref distance, i + 1, 0, ascend, ref value, ref best);
+        if (east && down && Unsafe.Add(ref cost, i + w + 1) != 0) Better(ref distance, i + w + 1, 1, ascend, ref value, ref best);
+        if (down) Better(ref distance, i + w, 2, ascend, ref value, ref best);
+        if (down && west && Unsafe.Add(ref cost, i + w - 1) != 0) Better(ref distance, i + w - 1, 3, ascend, ref value, ref best);
+        if (west) Better(ref distance, i - 1, 4, ascend, ref value, ref best);
+        if (west && up && Unsafe.Add(ref cost, i - w - 1) != 0) Better(ref distance, i - w - 1, 5, ascend, ref value, ref best);
+        if (up) Better(ref distance, i - w, 6, ascend, ref value, ref best);
+        if (up && east && Unsafe.Add(ref cost, i - w + 1) != 0) Better(ref distance, i - w + 1, 7, ascend, ref value, ref best);
+        return (byte)best;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Better(ref int distance, int j, int k, bool ascend, ref int value, ref int best)
+    {
+        int v = Unsafe.Add(ref distance, j);
+        if (v != Unreached && (ascend ? v > value : v < value)) { value = v; best = k; }
     }
 
     /// <summary>The same for one cell: it hangs on the costs and distances of that cell and the eight round it.</summary>
@@ -370,14 +423,7 @@ public sealed partial class DynamicFlowField : IDisposable
     {
         readonly DynamicFlowField field;
         public PublishedCodes(DynamicFlowField field) => this.field = field;
-        public byte Code(int cx, int cz) => field.Code(cx, cz);
-    }
-
-    byte Code(int cx, int cz)
-    {
-        var (x, z) = grid.ChunkOf(cx, cz);
-        if (!published.TryGetValue((x, z), out var d)) return FlowDirections.None;
-        return d[(cz - z * grid.ChunkSize) * grid.ChunkSize + cx - x * grid.ChunkSize];
+        public byte[] Codes(int x, int z) => field.published.TryGetValue((x, z), out var codes) ? codes : null;
     }
 
     /// <summary>Stops the field; agents fall back to their baked fields.</summary>
@@ -422,7 +468,7 @@ public sealed partial class DynamicFlowField : IDisposable
         var (dx, dz) = grid.Cell(danger);
         var center = (X: (dx + .5f) / n, Z: (dz + .5f) / n);
         float Order(FlowChunk c) { float x = c.X + .5f - center.X, z = c.Z + .5f - center.Z; return x * x + z * z; }
-        chunks.Sort((a, b) => Order(a).CompareTo(Order(b)));
+        chunks.Sort((a, b) => Order(a).CompareTo(Order(b)) is not 0 and var o ? o : ByPlace(a, b));
 
         // Pass one: walking cost away from the danger, nearest chunks first, each seeded from its finished neighbours' borders.
         var away = new Dictionary<(int, int), int[]>();
@@ -450,16 +496,21 @@ public sealed partial class DynamicFlowField : IDisposable
         const int Sectors = 8;
         var best = new (int Value, int X, int Z)[Sectors];
         for (int k = 0; k < Sectors; k++) best[k] = (-1, 0, 0);
-        int farthest = 0;
+        int farthest = 0, least = -1;
         foreach (var (key, d) in away)
             for (int i = 0; i < d.Length; i++)
             {
                 if (d[i] == FlowIntegrator.Unreached) continue;
+                farthest = Math.Max(farthest, d[i]);
+                // (nearer than the farthest of every sector: no matter in which it lies)
+                if (d[i] <= least) continue;
                 int cx = key.Item1 * n + i % n, cz = key.Item2 * n + i / n;
                 float angle = MathF.Atan2(cz - dz, cx - dx);
                 int sector = ((int)MathF.Floor((angle + MathF.PI) / MathF.Tau * Sectors) % Sectors + Sectors) % Sectors;
-                if (d[i] > best[sector].Value) best[sector] = (d[i], cx, cz);
-                farthest = Math.Max(farthest, d[i]);
+                if (d[i] <= best[sector].Value) continue;
+                best[sector] = (d[i], cx, cz);
+                least = int.MaxValue;
+                foreach (var b in best) least = Math.Min(least, b.Value);
             }
         var refuges = best.Where(b => b.Value >= farthest / 3).Select(b => (b.X, b.Z)).ToArray();
         if (refuges.Length == 0) { Finish(); return; }
@@ -476,7 +527,7 @@ public sealed partial class DynamicFlowField : IDisposable
         var toward = new Dictionary<(int, int), int[]>();
         var refugeChunks = refuges.Select(r => grid.ChunkOf(r.X, r.Z)).ToArray();
         int RefugeDistance(FlowChunk c) => refugeChunks.Min(k => ChunkDistance(c, k));
-        chunks.Sort((a, b) => RefugeDistance(a).CompareTo(RefugeDistance(b)));
+        chunks.Sort((a, b) => RefugeDistance(a).CompareTo(RefugeDistance(b)) is not 0 and var o ? o : ByPlace(a, b));
         foreach (var c in chunks)
         {
             if (token.IsCancellationRequested) return;
@@ -506,11 +557,8 @@ public sealed partial class DynamicFlowField : IDisposable
         }
     }
 
-    static bool IsRefuge((int X, int Z)[] refuges, int x, int z)
-    {
-        foreach (var r in refuges) if (r.X == x && r.Z == z) return true;
-        return false;
-    }
+    // Chunks alike otherwise: in one order, whatever the map they come from gives.
+    static int ByPlace(FlowChunk a, FlowChunk b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Z.CompareTo(b.Z);
 
     static int ChunkDistance(FlowChunk c, (int X, int Z) k) => Math.Max(Math.Abs(c.X - k.X), Math.Abs(c.Z - k.Z));
 
@@ -522,23 +570,39 @@ public sealed partial class DynamicFlowField : IDisposable
         int n = grid.ChunkSize, padded = n + 2;
         var (dx, dz) = grid.Cell(danger);
         float radiusCells = radius / grid.CellSize;
+        // The nine chunks round this one, each with the part of the grid that is its own.
+        for (int oz = -1; oz <= 1; oz++)
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                byKey.TryGetValue((c.X + ox, c.Z + oz), out var owner);
+                int[] known = null;
+                // A finished neighbour's distances seed the ring; an unfinished one leaves it to be filled by this chunk.
+                if (owner != null && (ox != 0 || oz != 0)) done.TryGetValue((owner.X, owner.Z), out known);
+                int x0 = ox < 0 ? 0 : ox == 0 ? 1 : n + 1, z0 = oz < 0 ? 0 : oz == 0 ? 1 : n + 1, wide = ox == 0 ? n : 1, deep = oz == 0 ? n : 1;
+                for (int row = 0; row < deep; row++)
+                {
+                    int to = (z0 + row) * padded + x0, from = (oz < 0 ? n - 1 : row) * n + (ox < 0 ? n - 1 : 0);
+                    if (owner == null) Array.Clear(cost, to, wide); else Array.Copy(owner.Cost, from, cost, to, wide);
+                    if (known == null) Array.Fill(dist, FlowIntegrator.Unreached, to, wide); else Array.Copy(known, from, dist, to, wide);
+                }
+            }
         for (int pz = 0; pz < padded; pz++)
+        {
+            float ddz = c.Z * n + pz - 1 - dz;
             for (int px = 0; px < padded; px++)
             {
-                int gx = c.X * n + px - 1, gz = c.Z * n + pz - 1;
-                int i = pz * padded + px;
-                var (kx, kz) = grid.ChunkOf(gx, gz);
-                byKey.TryGetValue((kx, kz), out var owner);
-                int local = owner == null ? -1 : (gz - kz * n) * n + gx - kx * n;
-                cost[i] = owner == null ? (byte)0 : owner.Cost[local];
-                dist[i] = FlowIntegrator.Unreached;
-                bool ring = px == 0 || pz == 0 || px == padded - 1 || pz == padded - 1;
-                // A finished neighbour's distances seed the ring; an unfinished one leaves it to be filled by this chunk.
-                if (ring && owner != null && done.TryGetValue((kx, kz), out var d)) dist[i] = d[local];
-                float ddx = gx - dx, ddz = gz - dz, r = MathF.Sqrt(ddx * ddx + ddz * ddz);
-                penalty[i] = r < radiusCells ? (int)(400 * (1 - r / radiusCells)) : 0;
-                if (seedDanger ? (gx == dx && gz == dz) : IsRefuge(refuges, gx, gz)) dist[i] = 0;
+                float ddx = c.X * n + px - 1 - dx, squared = ddx * ddx + ddz * ddz;
+                float r = squared < radiusCells * radiusCells * 1.01f ? MathF.Sqrt(squared) : radiusCells;
+                penalty[pz * padded + px] = r < radiusCells ? (int)(400 * (1 - r / radiusCells)) : 0;
             }
+        }
+        if (seedDanger) Seed(dx, dz); else foreach (var r in refuges) Seed(r.X, r.Z);
+
+        void Seed(int gx, int gz)
+        {
+            int px = gx - c.X * n + 1, pz = gz - c.Z * n + 1;
+            if ((uint)px < (uint)padded && (uint)pz < (uint)padded) dist[pz * padded + px] = 0;
+        }
         // When the danger stands on a blocked cell (inside a car, on a wall) the nearest open cells take the seed.
         if (seedDanger && c.X * n <= dx && dx < c.X * n + n && c.Z * n <= dz && dz < c.Z * n + n)
         {
