@@ -5,7 +5,7 @@ using Microsoft.Xna.Framework.Input;
 namespace CodexEngine.Tests;
 
 /// <summary>
-/// SDL for tests on a machine without a screen: its dummy video driver, chosen before the framework's platform starts. With a
+/// SDL for tests on a machine without a screen: its offscreen video driver (the one GpuLab draws with: a process has one), chosen before the framework's platform starts. With a
 /// screen it is left alone, for the tests that open windows in the same process.
 /// </summary>
 static class Headless
@@ -15,7 +15,7 @@ static class Headless
     static bool Start()
     {
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("DISPLAY") is null && Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null)
-            SDL3.SDL.SDL_SetHint(SDL3.SDL.SDL_HINT_VIDEO_DRIVER, "dummy");
+            SDL3.SDL.SDL_SetHint(SDL3.SDL.SDL_HINT_VIDEO_DRIVER, "offscreen");
         return true;
     }
 
