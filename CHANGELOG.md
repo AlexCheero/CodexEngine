@@ -29,7 +29,7 @@ tried and what not is in `Docs/FullEngine.md`.
   wheel under a part of a vehicle, saturating utility curves with odd powers, simplified meshes keep the borders of their surfaces, adaptive exposure
   reaches its target, negative values in `NormalizedByte4` and `NormalizedShort4`, `Matrix.Decompose` of mirrored matrices, Ogg music that loops
   or seeks, handles after `RestoreState`, reconnecting and long input replays, one more run of the asset import for sources with several references.
-- Networking, repaired: a link that connects again gets a new session under its old peer index; a player may rejoin a replayed game any number of times;
+- Networking, repaired: a link that connects again gets a new session under its old peer index; a player may rejoin a replayed game more than once (up to `MaxIntervalsPerPeer`);
   events beyond the reliable window wait (`ReliableChannelConfig.Backlog`) and lost ones are counted (`StateSyncServer.EventsDropped`); a slow reader of a
   reliable channel no longer stops it; ghosts are despawned though the transport gave up the packet that brought them; inputs too large to repeat in one
   packet are sent; "server full" is said again when it was lost; replayed packets keep no session alive; damaged packets allocate nothing large.
