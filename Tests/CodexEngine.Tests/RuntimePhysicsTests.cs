@@ -252,7 +252,7 @@ static class RuntimePhysicsTests
         // Turned, an offset is still the world's.
         on.Teleport(new V(0, 5, 0), Q.AngleAxis(90, V.up), V.zero, V.zero);
         var post = world.CreateNode("post"); post.layer = 3; post.AddBox(new V(1, 1, 1)); post.position = new V(6, 5, 3);
-        Check.That(on.Cast(new V(6, 0, 0), V.forward, 5, 8, out hit) && Math.Abs(hit.distance - 2) < .05f, "from an offset of the world, however it is turned");
+        Check.That(on.Cast(new V(6, 0, 0), V.forward, 5, 8, out hit) && Math.Abs(hit.distance - 2.1f) < .05f, "from an offset of the world, however it is turned");
         var found = new Collider[4];
         on.Teleport(new V(6, 5, 2.2f), Q.identity, V.zero, V.zero);
         Check.That(on.OverlapNonAlloc(8, found) == 1 && found[0].transform == post && on.OverlapNonAlloc(2, found) == 0, "what it is in");

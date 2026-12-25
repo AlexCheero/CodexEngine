@@ -66,6 +66,9 @@ public sealed partial class LayeredNavigationGrid
             throw new ArgumentException("Column starts do not match the grid and span count.");
         if(edgeStarts.Length!=spans.Length+1 || edgeStarts[^1]!=edges.Length)
             throw new ArgumentException("Edge starts do not match the span and edge counts.");
+        if(!Ascending(columnStarts) || !Ascending(edgeStarts))throw new ArgumentException("Column and edge starts run from 0 upward.");
+        foreach(ref readonly var edge in edges)
+            if((uint)edge.To>=(uint)spans.Length)throw new ArgumentException("An edge leads to no span.");
         Width=width;Length=length;CellSize=cellSize;Origin=origin;ProfileCount=profileCount;
         SupportTolerance=Math.Min(.8f,cellSize*.55f);
         int nodes=spans.Length;
@@ -119,6 +122,13 @@ public sealed partial class LayeredNavigationGrid
         FloorUnit=new int[NodeCount];
         for(int i=0;i<FloorUnit.Length;i++)FloorUnit[i]=(int)Math.Round((double)Floors[i]*unitsPerMetre);
         SupportUnits=(int)Math.Floor((double)SupportTolerance*unitsPerMetre);
+    }
+
+    static bool Ascending(ReadOnlySpan<int> starts)
+    {
+        if(starts[0]!=0)return false;
+        for(int i=1;i<starts.Length;i++)if(starts[i]<starts[i-1])return false;
+        return true;
     }
 
     // Spatial queries.
@@ -208,7 +218,10 @@ public sealed partial class LayeredNavigationGrid
         using var file=File.OpenRead(path);
         if(!path.EndsWith(".gz",StringComparison.OrdinalIgnoreCase))return Read(file);
         using var data=new GZipStream(file,CompressionMode.Decompress);
-        return Read(data);
+        // (unpacked first: the counts in it are checked against its length)
+        using var whole=new MemoryStream();
+        data.CopyTo(whole);whole.Position=0;
+        return Read(whole);
     }
     public void Save(string path)
     {
@@ -233,6 +246,11 @@ public sealed partial class LayeredNavigationGrid
         float cell=r.ReadSingle();
         var origin=new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());
         int profiles=r.ReadInt32(),nodes=r.ReadInt32(),edgeCount=r.ReadInt32();
+        // Damaged counts are refused before anything is made for them.
+        long columnCount=(long)width*length;
+        if(width<=0 || length<=0 || nodes<0 || edgeCount<0 || columnCount>=Array.MaxLength ||
+           stream.CanSeek && 4*(columnCount+1)+10L*nodes+4L*(nodes+1L)+6L*edgeCount+4>stream.Length-stream.Position)
+            throw new InvalidDataException("A damaged layered navigation grid. Rebake it.");
         var columns=new int[width*length+1];
         for(int c=0;c<columns.Length;c++)columns[c]=r.ReadInt32();
         var spans=new LayeredSpan[nodes];
@@ -241,7 +259,10 @@ public sealed partial class LayeredNavigationGrid
         for(int i=0;i<starts.Length;i++)starts[i]=r.ReadInt32();
         var edges=new LayeredEdge[edgeCount];
         for(int i=0;i<edges.Length;i++)edges[i]=new(r.ReadInt32(),r.ReadByte(),r.ReadByte());
-        var gates=new LayeredGate[r.ReadInt32()];
+        int gateCount=r.ReadInt32();
+        if(gateCount<0 || stream.CanSeek && 6L*gateCount>stream.Length-stream.Position)
+            throw new InvalidDataException("A damaged layered navigation grid. Rebake it.");
+        var gates=new LayeredGate[gateCount];
         for(int i=0;i<gates.Length;i++)gates[i]=new(r.ReadInt32(),r.ReadByte(),r.ReadByte());
         return new(width,length,cell,origin,profiles,columns,spans,starts,edges,gates);
     }
