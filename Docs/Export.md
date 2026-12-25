@@ -82,7 +82,7 @@ Patterns: `*.psd` is a name in any folder; `Maps/*.json` starts at the content f
 ## What it does
 
 1. Runs `Before`, then the imports of `Sources`. A failed import ends it.
-2. Checks the content: baked scenes, `Required`. It warns when a scene is newer than its bake.
+2. Looks at the content: baked scenes, `Required`. What is missing it says, and goes on, as the game's build may make it (`Tools/GameContent.targets`). After the publish it looks again: what is still missing ends the export, and a scene newer than its bake gives a warning.
 3. `dotnet publish`, self-contained for the platform (for phones: for no system in particular), without a console window and with the link to the editor compiled out (`-p:CodexDevLink=false`, whatever the project says; it then checks `DevLinkServer.Compiled` in the result).
 4. Takes out the shader compiler and other tools, symbols and logs, and copies the content.
 5. Gathers notices into `Licenses/` with the index `THIRD-PARTY.txt`: the NuGet packages', .NET's, the engine's (`Content/Licenses`) and those under `Notices`.

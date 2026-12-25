@@ -237,6 +237,10 @@ static class ExportGameTests
         yard.During = "rm Content/Baked/Scenes/town/town.bin; echo new > Content/Baked/Scenes/town/other.bin";
         var made = yard.Run();
         Check.That(File.Exists(made.Folder + "/Content/Baked/Scenes/town/other.bin") && !File.Exists(made.Folder + "/Content/Baked/Scenes/town/town.bin"), "the new files of the bake, and not the old");
+        // A fresh checkout has no bake before its first build.
+        Directory.Delete(yard.Game + "/Content/Baked", true);
+        yard.During = "mkdir -p Content/Baked/Scenes/town; echo first > Content/Baked/Scenes/town/town.bin";
+        Check.That(File.Exists(yard.Run().Folder + "/Content/Baked/Scenes/town/town.bin"), "the first bake of a checkout");
         yard.During = "rm -r Content/Baked";
         Check.That(yard.Fails()?.Contains("the scene town is not baked") == true, "and what is needed is still asked for");
     }

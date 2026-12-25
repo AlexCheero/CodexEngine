@@ -91,7 +91,7 @@ public sealed partial class GameExport
 
         foreach (string line in settings.Before) Execute(line);
         Import();
-        // (before the publish, which takes minutes)
+        // (before the publish, which takes minutes, to say early what may be missing after it)
         var content = settings.CopyContent ? ChooseContent() : null;
 
         string part = to + ".codex-part", work = Path.Combine(project.Root, ".codex", "export");
@@ -135,7 +135,7 @@ public sealed partial class GameExport
         if (content == null) { TrimContent(place); return; }
         // (chosen again: a build that bakes, as Tools/GameContent.targets has it, may have replaced some of them)
         content = Chosen(out _);
-        CheckContent(content, again: true);
+        CheckContent(content, last: true);
         CopyContent(content, place);
     }
 
@@ -185,7 +185,7 @@ public sealed partial class GameExport
     {
         if (!Directory.Exists(project.Content)) throw new InvalidDataException($"no content folder {project.Content}");
         var chosen = Chosen(out int all);
-        CheckContent(chosen, again: false);
+        CheckContent(chosen, last: false);
         log($"content: {chosen.Count} of {all} files");
         return chosen;
     }
@@ -199,7 +199,8 @@ public sealed partial class GameExport
         return all.Where(f => include.Match(f) && !left(f)).ToList();
     }
 
-    void CheckContent(List<string> chosen, bool again)
+    /// <summary>Whether all is there that has to be. Before the publish what is missing is only said: a build with Tools/GameContent.targets makes it, in a fresh checkout for the first time.</summary>
+    void CheckContent(List<string> chosen, bool last)
     {
         var missing = settings.Required.Where(r => !chosen.Any(new FilePatterns(r).Match)).Select(r => $"no content file is {r}, which is required").ToList();
         if (settings.Scenes == SceneExport.Baked)
@@ -208,12 +209,15 @@ public sealed partial class GameExport
                 string folder = $"Baked/Scenes/{key}/";
                 var baked = chosen.Where(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (baked.Count == 0) { missing.Add($"the scene {key} is not baked: CodexEditor.exe --bake {key}"); continue; }
-                if (again) continue;
+                if (!last) continue;
                 // (only a hint: a fresh checkout gives all files one time)
                 DateTime made = baked.Max(f => File.GetLastWriteTimeUtc(Path.Combine(project.Content, f)));
                 if (Directory.EnumerateFiles(Path.Combine(settings.ScenesFolder, key), "*", SearchOption.AllDirectories).Any(f => File.GetLastWriteTimeUtc(f) > made.AddSeconds(2))) Warn($"the scene {key} was changed after its bake");
             }
-        if (missing.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, missing));
+        if (missing.Count == 0) return;
+        if (last) throw new InvalidDataException(string.Join(Environment.NewLine, missing));
+        log("the game's build has to make what is not there yet, or the export ends after it:");
+        foreach (string line in missing) log("  " + line);
     }
 
     // ---------------------------------------------------------------- the publish
@@ -354,7 +358,7 @@ public sealed partial class GameExport
         var there = Directory.Exists(folder) ? Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(folder, f).Replace('\\', '/')).ToList() : [];
         var left = Left();
         foreach (string path in there.Where(left)) File.Delete(Path.Combine(folder, path));
-        CheckContent(there.Where(p => !left(p)).ToList(), again: false);
+        CheckContent(there.Where(p => !left(p)).ToList(), last: true);
         if (there.Count > 0) DropEmpty(folder);
     }
 

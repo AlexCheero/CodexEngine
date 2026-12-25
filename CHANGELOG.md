@@ -20,7 +20,7 @@ tried and what not is in `Docs/FullEngine.md`.
 - Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; an app for
   Android builds, and `Samples/Pond` runs in Google's emulator, not yet tried on a phone; one for iOS is written as a project and needs a Mac (`Docs/Export.md`, "Phones"). `Tools/Native` builds the three
   native libraries no package has for phones: `vma`, `stb` and `jolt`, the last with a C interface of our own for the functions the engine calls.
-- An export takes the content that is there after the publish: a bake in the game's build that replaced files made it fail.
+- An export takes the content that is there after the publish: a bake in the game's build that replaced files, or made the first ones of a fresh checkout, made it fail.
 - Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, the whole screen, compressed textures unpacked on a GPU without
   them, no `VK_KHR_portability_enumeration` where it is not known, and drivers without `VK_KHR_push_descriptor`, such as the emulator's (`Docs/Vulkan-port.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
