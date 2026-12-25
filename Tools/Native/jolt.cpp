@@ -10,6 +10,7 @@
 // - a filter that is null lets everything through.
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/LinearCurve.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -17,6 +18,7 @@
 #include <Jolt/Geometry/IndexedTriangle.h>
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -56,6 +58,7 @@
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 
 #include <cstddef>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -128,6 +131,7 @@ namespace
 static_assert(sizeof(RayCastResult) == 12); AT(RayCastResult, mFraction, 4); AT(RayCastResult, mSubShapeID2, 8);
 static_assert(sizeof(CollideShapeResult) == 1120); AT(CollideShapeResult, mPenetrationAxis, 32); AT(CollideShapeResult, mPenetrationDepth, 48); AT(CollideShapeResult, mSubShapeID1, 52); AT(CollideShapeResult, mSubShapeID2, 56); AT(CollideShapeResult, mBodyID2, 60); AT(CollideShapeResult, mShape1Face, 64); AT(CollideShapeResult, mShape2Face, 592);
 static_assert(sizeof(ShapeCastResult) == 1136); AT(ShapeCastResult, mFraction, 1120); AT(ShapeCastResult, mIsBackFaceHit, 1124);
+static_assert(sizeof(PhysicsSettings) == 88); AT(PhysicsSettings, mBaumgarte, 12); AT(PhysicsSettings, mPenetrationSlop, 20); AT(PhysicsSettings, mInternalEdgeRemovalVertexToleranceSq, 56); AT(PhysicsSettings, mNumVelocitySteps, 60); AT(PhysicsSettings, mNumPositionSteps, 64); AT(PhysicsSettings, mTimeBeforeSleep, 72); AT(PhysicsSettings, mDeterministicSimulation, 80); AT(PhysicsSettings, mAllowSleeping, 85); AT(PhysicsSettings, mCheckActiveEdges, 86);
 static_assert(sizeof(IndexedTriangle) == 20); AT(IndexedTriangle, mMaterialIndex, 12); AT(IndexedTriangle, mUserData, 16);
 static_assert(sizeof(CharacterContactSettings) == 2);
 static_assert(sizeof(CharacterContact) == 128); AT(CharacterContact, mCharacterIDB, 4); AT(CharacterContact, mSubShapeIDB, 8); AT(CharacterContact, mPosition, 16); AT(CharacterContact, mLinearVelocity, 32); AT(CharacterContact, mContactNormal, 48); AT(CharacterContact, mSurfaceNormal, 64); AT(CharacterContact, mDistance, 80); AT(CharacterContact, mFraction, 84); AT(CharacterContact, mMotionTypeB, 88); AT(CharacterContact, mIsSensorB, 89); AT(CharacterContact, mCharacterB, 96); AT(CharacterContact, mUserData, 104); AT(CharacterContact, mMaterial, 112); AT(CharacterContact, mHadCollision, 120); AT(CharacterContact, mCanPushCharacter, 122);
@@ -428,6 +432,35 @@ EXPORT uint32 NarrowPhaseQuery_CollideShape(NarrowPhaseQuery *self, const Shape 
 EXPORT uint32 NarrowPhaseQuery_CollideShapeClosest(NarrowPhaseQuery *self, const Shape *shape, Float3 shapeScale, const Float4x4 *centerOfMassTransform, const CollideShapeSettings *settings, Float3 baseOffset, void *result, FILTERS)
 {
     return Nearest<CollideShapeCollector>(result, [&](CollideShapeCollector &hits) { self->CollideShape(shape, In(shapeScale), In(*centerOfMassTransform), *settings, In(baseOffset), hits, THE_FILTERS); });
+}
+
+namespace
+{
+    // A CollideShapeResult for C#, which may put it at any address.
+    struct ResultOut { uint32 word[sizeof(CollideShapeResult) / 4]; };
+}
+EXPORT ResultOut CollideShapeResult_Create()
+{
+    // (Jolt's constructor leaves the points open; here they are 0, and the faces empty)
+    ResultOut r = {};
+    r.word[offsetof(CollideShapeResult, mSubShapeID1) / 4] = SubShapeID().GetValue();
+    r.word[offsetof(CollideShapeResult, mSubShapeID2) / 4] = SubShapeID().GetValue();
+    r.word[offsetof(CollideShapeResult, mBodyID2) / 4] = BodyID().GetIndexAndSequenceNumber();
+    return r;
+}
+EXPORT uint32 PhysicsSystem_DefaultSimCollideBodyVsBodyClosest(const Body *body1, const Body *body2, const Float4x4 *centerOfMassTransform1, const Float4x4 *centerOfMassTransform2, CollideShapeSettings *settings, void *result, const ShapeFilter *shapeFilter)
+{
+    return Nearest<CollideShapeCollector>(result, [&](CollideShapeCollector &hits) { PhysicsSystem::sDefaultSimCollideBodyVsBody(*body1, *body2, In(*centerOfMassTransform1), In(*centerOfMassTransform2), *settings, hits, Or(shapeFilter)); });
+}
+
+// ---------------------------------------------------------------- saved states
+/// The size of all of it, however much fits. The recorder stays as it is, its place for reading too.
+EXPORT size_t StateRecorderImpl_GetDataBytes(StateRecorderImpl *self, uint8 *buffer, size_t bufferCount)
+{
+    std::string data = self->GetData();
+    size_t count = data.size() < bufferCount ? data.size() : bufferCount;
+    if (count > 0) std::memcpy(buffer, data.data(), count);
+    return data.size();
 }
 
 // ---------------------------------------------------------------- characters

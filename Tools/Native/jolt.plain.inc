@@ -18,6 +18,7 @@ static_assert(sizeof(SixDOFConstraintSettings::EAxis) == 4);
 
 // Body
 EXPORT bool Body_ApplyBuoyancyImpulse_2(Body *self, float totalVolume, float submergedVolume, Float3 relativeCenterOfBuoyancy, float buoyancy, float linearDrag, float angularDrag, Float3 fluidVelocity, Float3 gravity, float deltaTime) { return self->ApplyBuoyancyImpulse(totalVolume, submergedVolume, In(relativeCenterOfBuoyancy), buoyancy, linearDrag, angularDrag, In(fluidVelocity), In(gravity), deltaTime); }
+EXPORT Float4x4 Body_GetCenterOfMassTransform(Body *self) { return Out(self->GetCenterOfMassTransform()); }
 EXPORT MotionProperties *Body_GetMotionPropertiesUnchecked(Body *self) { return const_cast<MotionProperties *>(self->GetMotionPropertiesUnchecked()); }
 EXPORT Quad Body_GetRotation(Body *self) { return Out(self->GetRotation()); }
 EXPORT void Body_GetSubmergedVolume(Body *self, Float3 surfacePosition, Float3 surfaceNormal, float *totalVolume, float *submergedVolume, Float3 *relativeCenterOfBuoyancy) { Vec3 relativeCenterOfBuoyancyOf; self->GetSubmergedVolume(In(surfacePosition), In(surfaceNormal), *totalVolume, *submergedVolume, relativeCenterOfBuoyancyOf); *relativeCenterOfBuoyancy = Out(relativeCenterOfBuoyancyOf); }
@@ -56,6 +57,7 @@ EXPORT Float4x4 BodyInterface_GetCenterOfMassTransform(BodyInterface *self, uint
 EXPORT Float3 BodyInterface_GetLinearVelocity(BodyInterface *self, uint32 bodyID) { return Out(self->GetLinearVelocity(BodyID(bodyID))); }
 EXPORT Float3 BodyInterface_GetPointVelocity(BodyInterface *self, uint32 bodyID, Float3 point) { return Out(self->GetPointVelocity(BodyID(bodyID), In(point))); }
 EXPORT void BodyInterface_GetPositionAndRotation(BodyInterface *self, uint32 bodyID, Float3 *position, Quad *rotation) { Vec3 positionOf; Quat rotationOf; self->GetPositionAndRotation(BodyID(bodyID), positionOf, rotationOf); *position = Out(positionOf); *rotation = Out(rotationOf); }
+EXPORT Quad BodyInterface_GetRotation(BodyInterface *self, uint32 bodyID) { return Out(self->GetRotation(BodyID(bodyID))); }
 EXPORT bool BodyInterface_IsActive(BodyInterface *self, uint32 bodyID) { return self->IsActive(BodyID(bodyID)); }
 EXPORT bool BodyInterface_IsAdded(BodyInterface *self, uint32 bodyID) { return self->IsAdded(BodyID(bodyID)); }
 EXPORT void BodyInterface_MoveKinematic(BodyInterface *self, uint32 bodyID, Float3 targetPosition, Quad targetRotation, float deltaTime) { self->MoveKinematic(BodyID(bodyID), In(targetPosition), In(targetRotation), deltaTime); }
@@ -122,6 +124,7 @@ EXPORT void CharacterVirtualSettings_SetInnerBodyShape(CharacterVirtualSettings 
 EXPORT CollideShapeSettings *CollideShapeSettings_Create() { return Made(new CollideShapeSettings); }
 EXPORT void CollideShapeSettings_Destroy(CollideShapeSettings *self) { delete self; }
 EXPORT void CollideShapeSettings_SetBackFaceMode(CollideShapeSettings *self, EBackFaceMode value) { self->mBackFaceMode = value; }
+EXPORT void CollideShapeSettings_SetMaxSeparationDistance(CollideShapeSettings *self, float value) { self->mMaxSeparationDistance = value; }
 
 // CollisionGroup
 EXPORT CollisionGroup *CollisionGroup_Create_2(const GroupFilter *filter, uint32 groupID, uint32 subGroupID) { return Made(new CollisionGroup(filter, groupID, subGroupID)); }
@@ -133,6 +136,8 @@ EXPORT void CompoundShapeSettings_AddShape_2(CompoundShapeSettings *self, Float3
 // Constraint
 EXPORT EConstraintSubType Constraint_GetSubType(Constraint *self) { return self->GetSubType(); }
 EXPORT void Constraint_Release(Constraint *self) { self->Release(); }
+EXPORT void Constraint_SetNumPositionStepsOverride(Constraint *self, uint32 n) { self->SetNumPositionStepsOverride(n); }
+EXPORT void Constraint_SetNumVelocityStepsOverride(Constraint *self, uint32 n) { self->SetNumVelocityStepsOverride(n); }
 
 // ConstraintSettings
 EXPORT void ConstraintSettings_Release(ConstraintSettings *self) { self->Release(); }
@@ -190,6 +195,7 @@ EXPORT Float3 HingeConstraint_GetLocalSpaceHingeAxis2(HingeConstraint *self) { r
 EXPORT Float3 HingeConstraint_GetLocalSpacePoint1(HingeConstraint *self) { return Out(self->GetLocalSpacePoint1()); }
 EXPORT Float3 HingeConstraint_GetLocalSpacePoint2(HingeConstraint *self) { return Out(self->GetLocalSpacePoint2()); }
 EXPORT MotorSettings *HingeConstraint_GetMotorSettings(HingeConstraint *self) { return &self->GetMotorSettings(); }
+EXPORT float HingeConstraint_GetTotalLambdaMotor(HingeConstraint *self) { return self->GetTotalLambdaMotor(); }
 EXPORT Float3 HingeConstraint_GetTotalLambdaPosition(HingeConstraint *self) { return Out(self->GetTotalLambdaPosition()); }
 EXPORT Pair HingeConstraint_GetTotalLambdaRotation(HingeConstraint *self) { return Out(self->GetTotalLambdaRotation()); }
 EXPORT float HingeConstraint_GetTotalLambdaRotationLimits(HingeConstraint *self) { return self->GetTotalLambdaRotationLimits(); }
@@ -199,6 +205,7 @@ EXPORT void HingeConstraint_SetMaxFrictionTorque(HingeConstraint *self, float fr
 EXPORT void HingeConstraint_SetMotorState(HingeConstraint *self, EMotorState state) { self->SetMotorState(state); }
 EXPORT void HingeConstraint_SetTargetAngle(HingeConstraint *self, float angle) { self->SetTargetAngle(angle); }
 EXPORT void HingeConstraint_SetTargetAngularVelocity(HingeConstraint *self, float angularVelocity) { self->SetTargetAngularVelocity(angularVelocity); }
+EXPORT void HingeConstraint_SetTargetOrientationBS(HingeConstraint *self, Quad orientation) { self->SetTargetOrientationBS(In(orientation)); }
 
 // HingeConstraintSettings
 EXPORT HingeConstraintSettings *HingeConstraintSettings_Create() { return Made(new HingeConstraintSettings); }
@@ -211,6 +218,10 @@ EXPORT void HingeConstraintSettings_SetNormalAxis2(HingeConstraintSettings *self
 EXPORT void HingeConstraintSettings_SetPoint1(HingeConstraintSettings *self, Float3 value) { self->mPoint1 = In(value); }
 EXPORT void HingeConstraintSettings_SetPoint2(HingeConstraintSettings *self, Float3 value) { self->mPoint2 = In(value); }
 EXPORT void HingeConstraintSettings_SetSpace(HingeConstraintSettings *self, EConstraintSpace value) { self->mSpace = value; }
+
+// JobSystemSingleThreaded
+EXPORT JobSystemSingleThreaded *JobSystemSingleThreaded_Create_2(uint32 maxJobs) { return Made(new JobSystemSingleThreaded(maxJobs)); }
+EXPORT void JobSystemSingleThreaded_Destroy(JobSystemSingleThreaded *self) { delete self; }
 
 // JobSystemThreadPool
 EXPORT JobSystemThreadPool *JobSystemThreadPool_Create(uint32 maxJobs, uint32 maxBarriers, int numThreads) { return Made(new JobSystemThreadPool(maxJobs, maxBarriers, numThreads)); }
@@ -230,6 +241,10 @@ EXPORT void MassProperties_SetMass(MassProperties *self, float value) { self->mM
 // MotionProperties
 EXPORT float MotionProperties_GetInverseMass(MotionProperties *self) { return self->GetInverseMass(); }
 EXPORT Float3 MotionProperties_MultiplyWorldSpaceInverseInertiaByVector(MotionProperties *self, Quad bodyRotation, Float3 v) { return Out(self->MultiplyWorldSpaceInverseInertiaByVector(In(bodyRotation), In(v))); }
+EXPORT void MotionProperties_SetInverseInertia(MotionProperties *self, Float3 diagonal, Quad rot) { self->SetInverseInertia(In(diagonal), In(rot)); }
+EXPORT void MotionProperties_SetInverseMass(MotionProperties *self, float inverseMass) { self->SetInverseMass(inverseMass); }
+EXPORT void MotionProperties_SetMaxAngularVelocity(MotionProperties *self, float angularVelocity) { self->SetMaxAngularVelocity(angularVelocity); }
+EXPORT void MotionProperties_SetMaxLinearVelocity(MotionProperties *self, float linearVelocity) { self->SetMaxLinearVelocity(linearVelocity); }
 
 // MotorcycleControllerSettings
 EXPORT MotorcycleControllerSettings *MotorcycleControllerSettings_Create() { return Made(new MotorcycleControllerSettings); }
@@ -239,8 +254,11 @@ EXPORT void MotorcycleControllerSettings_SetMaxLeanAngle(MotorcycleControllerSet
 
 // MotorSettings
 EXPORT void MotorSettings_SetForceLimit(MotorSettings *self, float limit) { self->SetForceLimit(limit); }
+EXPORT void MotorSettings_SetMinForceLimit(MotorSettings *self, float value) { self->mMinForceLimit = value; }
+EXPORT void MotorSettings_SetMinTorqueLimit(MotorSettings *self, float value) { self->mMinTorqueLimit = value; }
 EXPORT void MotorSettings_SetSpringSettings(MotorSettings *self, SpringSettings *value) { self->mSpringSettings = *value; }
 EXPORT void MotorSettings_SetTorqueLimit(MotorSettings *self, float limit) { self->SetTorqueLimit(limit); }
+EXPORT void MotorSettings_SetTorqueLimits(MotorSettings *self, float min, float max) { self->SetTorqueLimits(min, max); }
 
 // ObjectLayerPairFilterTable
 EXPORT ObjectLayerPairFilterTable *ObjectLayerPairFilterTable_Create(uint32 numObjectLayers) { return Made(new ObjectLayerPairFilterTable(numObjectLayers)); }
@@ -264,12 +282,16 @@ EXPORT BodyLockInterfaceLocking *PhysicsSystem_GetBodyLockInterface(PhysicsSyste
 EXPORT BodyLockInterfaceNoLock *PhysicsSystem_GetBodyLockInterfaceNoLock(PhysicsSystem *self) { return const_cast<BodyLockInterfaceNoLock *>(&self->GetBodyLockInterfaceNoLock()); }
 EXPORT Float3 PhysicsSystem_GetGravity(PhysicsSystem *self) { return Out(self->GetGravity()); }
 EXPORT NarrowPhaseQuery *PhysicsSystem_GetNarrowPhaseQuery(PhysicsSystem *self) { return const_cast<NarrowPhaseQuery *>(&self->GetNarrowPhaseQuery()); }
+EXPORT void PhysicsSystem_GetPhysicsSettings(PhysicsSystem *self, PhysicsSettings *result) { *result = self->GetPhysicsSettings(); }
 EXPORT void PhysicsSystem_Init(PhysicsSystem *self, uint32 maxBodies, uint32 numBodyMutexes, uint32 maxBodyPairs, uint32 maxContactConstraints, const BroadPhaseLayerInterface *broadPhaseLayerInterface, const ObjectVsBroadPhaseLayerFilter *objectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter *objectLayerPairFilter) { self->Init(maxBodies, numBodyMutexes, maxBodyPairs, maxContactConstraints, *broadPhaseLayerInterface, *objectVsBroadPhaseLayerFilter, *objectLayerPairFilter); }
 EXPORT void PhysicsSystem_OptimizeBroadPhase(PhysicsSystem *self) { self->OptimizeBroadPhase(); }
 EXPORT void PhysicsSystem_RemoveConstraint(PhysicsSystem *self, Constraint *constraint) { self->RemoveConstraint(constraint); }
 EXPORT void PhysicsSystem_RemoveStepListener(PhysicsSystem *self, PhysicsStepListener *listener) { self->RemoveStepListener(listener); }
+EXPORT bool PhysicsSystem_RestoreState(PhysicsSystem *self, StateRecorder *stream, const StateRecorderFilter *filter) { return self->RestoreState(*stream, filter); }
+EXPORT void PhysicsSystem_SaveState(PhysicsSystem *self, StateRecorder *stream, EStateRecorderState state, const StateRecorderFilter *filter) { self->SaveState(*stream, state, filter); }
 EXPORT void PhysicsSystem_SetContactListener(PhysicsSystem *self, ContactListener *listener) { self->SetContactListener(listener); }
 EXPORT void PhysicsSystem_SetGravity(PhysicsSystem *self, Float3 gravity) { self->SetGravity(In(gravity)); }
+EXPORT void PhysicsSystem_SetPhysicsSettings(PhysicsSystem *self, const PhysicsSettings *settings) { self->SetPhysicsSettings(*settings); }
 EXPORT EPhysicsUpdateError PhysicsSystem_Update(PhysicsSystem *self, float deltaTime, int collisionSteps, TempAllocator *tempAllocator, JobSystem *jobSystem) { return self->Update(deltaTime, collisionSteps, tempAllocator, jobSystem); }
 
 // PointConstraint
@@ -310,13 +332,16 @@ EXPORT void ShapeSettings_Release(ShapeSettings *self) { self->Release(); }
 
 // SixDOFConstraint
 EXPORT MotorSettings *SixDOFConstraint_GetMotorSettings(SixDOFConstraint *self, SixDOFConstraintSettings::EAxis axis, uint32 *inRange) { *inRange = axis < SixDOFConstraintSettings::EAxis::Num; return *inRange? &self->GetMotorSettings(axis) : nullptr; }
+EXPORT Float3 SixDOFConstraint_GetTotalLambdaMotorRotation(SixDOFConstraint *self) { return Out(self->GetTotalLambdaMotorRotation()); }
 EXPORT Float3 SixDOFConstraint_GetTotalLambdaPosition(SixDOFConstraint *self) { return Out(self->GetTotalLambdaPosition()); }
 EXPORT Float3 SixDOFConstraint_GetTotalLambdaRotation(SixDOFConstraint *self) { return Out(self->GetTotalLambdaRotation()); }
+EXPORT bool SixDOFConstraint_IsFixedAxis(SixDOFConstraint *self, SixDOFConstraintSettings::EAxis axis, uint32 *inRange) { *inRange = axis < SixDOFConstraintSettings::EAxis::Num; return *inRange && self->IsFixedAxis(axis); }
 EXPORT void SixDOFConstraint_SetLimitsSpringSettings(SixDOFConstraint *self, SixDOFConstraintSettings::EAxis axis, const SpringSettings *limitsSpringSettings, uint32 *inRange) { *inRange = axis < SixDOFConstraintSettings::EAxis::Num; if (*inRange) self->SetLimitsSpringSettings(axis, *limitsSpringSettings); }
 EXPORT void SixDOFConstraint_SetMaxFriction(SixDOFConstraint *self, SixDOFConstraintSettings::EAxis axis, float friction, uint32 *inRange) { *inRange = axis < SixDOFConstraintSettings::EAxis::Num; if (*inRange) self->SetMaxFriction(axis, friction); }
 EXPORT void SixDOFConstraint_SetMotorState(SixDOFConstraint *self, SixDOFConstraintSettings::EAxis axis, EMotorState state, uint32 *inRange) { *inRange = axis < SixDOFConstraintSettings::EAxis::Num; if (*inRange) self->SetMotorState(axis, state); }
 EXPORT void SixDOFConstraint_SetRotationLimits(SixDOFConstraint *self, Float3 limitMin, Float3 limitMax) { self->SetRotationLimits(In(limitMin), In(limitMax)); }
 EXPORT void SixDOFConstraint_SetTargetAngularVelocityCS(SixDOFConstraint *self, Float3 angularVelocity) { self->SetTargetAngularVelocityCS(In(angularVelocity)); }
+EXPORT void SixDOFConstraint_SetTargetOrientationBS(SixDOFConstraint *self, Quad orientation) { self->SetTargetOrientationBS(In(orientation)); }
 EXPORT void SixDOFConstraint_SetTargetOrientationCS(SixDOFConstraint *self, Quad orientation) { self->SetTargetOrientationCS(In(orientation)); }
 EXPORT void SixDOFConstraint_SetTargetPositionCS(SixDOFConstraint *self, Float3 position) { self->SetTargetPositionCS(In(position)); }
 EXPORT void SixDOFConstraint_SetTargetVelocityCS(SixDOFConstraint *self, Float3 velocity) { self->SetTargetVelocityCS(In(velocity)); }
@@ -390,11 +415,22 @@ EXPORT void SpringSettings_SetDamping(SpringSettings *self, float value) { self-
 EXPORT void SpringSettings_SetFrequency(SpringSettings *self, float value) { self->mFrequency = value; }
 EXPORT void SpringSettings_SetStiffness(SpringSettings *self, float value) { self->mStiffness = value; }
 
+// StateRecorderImpl
+EXPORT void StateRecorderImpl_Clear(StateRecorderImpl *self) { self->Clear(); }
+EXPORT StateRecorderImpl *StateRecorderImpl_Create() { return Made(new StateRecorderImpl); }
+EXPORT void StateRecorderImpl_Destroy(StateRecorderImpl *self) { delete self; }
+EXPORT size_t StateRecorderImpl_GetDataSize(StateRecorderImpl *self) { return self->GetDataSize(); }
+EXPORT void StateRecorderImpl_Rewind(StateRecorderImpl *self) { self->Rewind(); }
+
 // StaticCompoundShapeSettings
 EXPORT StaticCompoundShapeSettings *StaticCompoundShapeSettings_Create() { return Made(new StaticCompoundShapeSettings); }
 
+// StreamIn
+EXPORT bool StreamIn_IsFailed(StreamIn *self) { return self->IsFailed(); }
+
 // SwingTwistConstraint
 EXPORT MotorSettings *SwingTwistConstraint_GetSwingMotorSettings(SwingTwistConstraint *self) { return const_cast<MotorSettings *>(&self->GetSwingMotorSettings()); }
+EXPORT Float3 SwingTwistConstraint_GetTotalLambdaMotor(SwingTwistConstraint *self) { return Out(self->GetTotalLambdaMotor()); }
 EXPORT Float3 SwingTwistConstraint_GetTotalLambdaPosition(SwingTwistConstraint *self) { return Out(self->GetTotalLambdaPosition()); }
 EXPORT float SwingTwistConstraint_GetTotalLambdaSwingY(SwingTwistConstraint *self) { return self->GetTotalLambdaSwingY(); }
 EXPORT float SwingTwistConstraint_GetTotalLambdaSwingZ(SwingTwistConstraint *self) { return self->GetTotalLambdaSwingZ(); }
