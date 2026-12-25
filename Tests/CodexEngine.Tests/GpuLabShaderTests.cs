@@ -10,29 +10,31 @@ namespace CodexEngine.Tests;
 /// </summary>
 static class GpuLabShader
 {
-    static Effect effect;
-    static bool tried;
+    static Effect effect, parts;
+    static bool tried, partsTried;
 
     /// <summary>Null (and a line in the output) where the compiler is not at hand: a copy of the tests away from the repository.</summary>
-    public static Effect Effect
+    public static Effect Effect => Made(ref effect, ref tried, Source);
+
+    /// <summary>What the renderer's parts give a game's effect (BouncedLight, IrradianceProbes ...), as a picture: for those no stock effect reads.</summary>
+    public static Effect Parts => Made(ref parts, ref partsTried, PartsSource);
+
+    static Effect Made(ref Effect made, ref bool tried, string source)
     {
-        get
+        var gpu = GpuLab.Current;
+        if (tried) return made;
+        tried = true;
+        string folder = Path.Combine(Path.GetTempPath(), "codex-gpu-" + Environment.ProcessId);
+        try
         {
-            var gpu = GpuLab.Current;
-            if (tried) return effect;
-            tried = true;
-            string folder = Path.Combine(Path.GetTempPath(), "codex-gpu-" + Environment.ProcessId);
-            try
-            {
-                if (Compile(folder) is { } file) effect = new Effect(gpu, File.ReadAllBytes(file));
-            }
-            finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
-            if (effect == null) GpuLab.Skip("the tests' own effect: Tools/ShaderCompiler is not built beside the engine");
-            return effect;
+            if (Compile(folder, source) is { } file) made = new Effect(gpu, File.ReadAllBytes(file));
         }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        if (made == null) GpuLab.Skip("the tests' own effect: Tools/ShaderCompiler is not built beside the engine");
+        return made;
     }
 
-    static string Compile(string folder)
+    static string Compile(string folder, string text)
     {
         string root = AppContext.BaseDirectory;
         while (root != null && !File.Exists(Path.Combine(root, "Tools", "ShaderCompiler", "CompileShaders.targets"))) root = Path.GetDirectoryName(root);
@@ -42,9 +44,9 @@ static class GpuLabShader
         if (compiler == null) return null;
         Directory.CreateDirectory(folder);
         string source = Path.Combine(folder, "Lab.slang");
-        File.WriteAllText(source, Source);
+        File.WriteAllText(source, text);
         var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (string a in new[] { compiler, "-o", folder, "-I", Path.Combine(root, "Framework", "Shaders"), source }) start.ArgumentList.Add(a);
+        foreach (string a in new[] { compiler, "-o", folder, "-I", Path.Combine(root, "Framework", "Shaders") + ";" + Path.Combine(root, "Rendering", "Shaders"), source }) start.ArgumentList.Add(a);
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
         string said = process.StandardOutput.ReadToEnd();
@@ -52,6 +54,40 @@ static class GpuLabShader
         if (process.ExitCode != 0) throw new TestFailure("the tests' effect does not compile: " + said + errors.Result);
         return Path.Combine(folder, "Lab.cfx");
     }
+
+    const string PartsSource = """
+        #define SCATTERED_SKY_SAMPLER 20
+        #define PROBE_SAMPLER 21
+        #define BOUNCED_LIGHT_SAMPLER 22
+        #define REFLECTION_CUBE_SAMPLER 23
+        #include "Legacy.inc.slang"
+        #include "ScatteredSky.inc.slang"
+        #include "IrradianceProbes.inc.slang"
+        #include "BouncedLight.inc.slang"
+        #include "LocalReflections.inc.slang"
+        //! technique Sky
+        //!   pass P0 vertex=Plain fragment=SkyPicture
+        //! technique Probes
+        //!   pass P0 vertex=Plain fragment=ProbePicture
+        //! technique Bounced
+        //!   pass P0 vertex=Plain fragment=BouncedPicture
+        //! technique Reflected
+        //!   pass P0 vertex=Plain fragment=ReflectedPicture
+
+        float3 Place, Facing;
+        float4x4 Before;
+        float Roughness;
+
+        // The corner's colour is what is asked: a direction, or a place.
+        struct Corner { float4 position : POSITION0; float4 colour : COLOR0; float2 uv : TEXCOORD0; };
+        struct Pixel { float4 position : SV_Position; float4 colour : COLOR0; float2 uv : TEXCOORD0; };
+        Pixel Plain(Corner v) { return { v.position, v.colour, v.uv }; }
+
+        float4 SkyPicture(Pixel p) : SV_Target0 { return float4(ScatteredSkyAt(normalize(Facing)), 1); }
+        float4 ProbePicture(Pixel p) : SV_Target0 { return float4(ProbeIrradiance(Place, normalize(Facing)), 1); }
+        float4 BouncedPicture(Pixel p) : SV_Target0 { return float4(BouncedAt(Place, Before), 1); }
+        float4 ReflectedPicture(Pixel p) : SV_Target0 { return float4(SurroundingsAt(Place, normalize(Facing), Roughness).rgb, ReflectionShare(Place)); }
+        """;
 
     const string Source = """
         //! technique Parameters
