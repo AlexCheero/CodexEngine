@@ -79,6 +79,10 @@ The network's bit streams, with the bits on the wire unchanged (`BenchNetSeriali
 The framework's matrices (`BenchMatrix`) now use vector registers through `System.Numerics`: `a * b` 19.5 before, 7.0 after;
 `Matrix.Multiply(ref, ref, out)` 13.6 before, 7.0 after. They belong to the picture; the simulation does not use them, so a changed last bit is harmless.
 
+Flow fields (`FlowIntegrator.Integrate`, `BenchFlowIntegrator`): 710 microseconds before, 500 after for 96 x 96 cells; with penalties 840 and 690. "Is there
+a penalty" is a struct type parameter now, and the steps to the neighbours are fixed offsets in place of tables. The distances are the same to the last unit
+(`FlowIntegratorTests`). What is left is mostly the queue.
+
 Run them with `dotnet run --project Tests/CodexEngine.Tests -c Release -- BenchLoops` on a quiet machine. A real tick spends most of
 its time in what a system computes, so expect less than these ratios from a whole game: profile first (`pipeline.Profile`).
 
@@ -139,7 +143,9 @@ By what it would bring. None is started.
    drops the fields of components and types become tags. `ComponentCatalog`, `ComponentField`, `SaveCodecs`, `SimulationRegistry` and
    `PipelineAsset` still find types by reflection, and `FieldLayout` emits code; each needs a generated table of the game's types.
    One generator that lists a game's components and systems would serve all of them, and shorten the start under the JIT as well.
-5. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. A lookup
+5. **More loops to specialize like the flow integrator**, read out of the code and not measured: A* in `Runtime/Navigation/Pathfinding.cs` (tables, `%` and `/`
+   for each cell), `atlas.Raster` in `Runtime/Navigation/LayeredFlowField.cs`, and `ChunkedFlowGrid.Sample`, which looks its chunk up four times.
+6. **Typed effect parameters from the `.slang` files.** `effect.Parameters["Name"]` is a string: a misspelled one fails at run time. A lookup
    costs 16 ns (23 as the scan it was, for the 31 parameters of `Material`), so this is for safety. The part that could save time is
    `Effect.Apply`: it compares and copies the parameters one by one, which a generated struct for each effect would make a single copy.
    Nobody has profiled how much of a frame that is.

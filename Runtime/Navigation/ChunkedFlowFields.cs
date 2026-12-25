@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -135,27 +136,62 @@ public static class FlowIntegrator
     /// The same with a queue the caller keeps (cleared here), so integrating again allocates nothing once the queue has
     /// grown. The distances do not depend on the queue's history or on the order equal costs come out.
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Integrate(int w, int h, ReadOnlySpan<byte> cost, Span<int> distance, ReadOnlySpan<int> penalty, FlowQueue queue)
     {
+        // (the loops below reach into the grids unchecked)
+        if (w < 0 || h < 0 || cost.Length < (long)w * h || distance.Length < (long)w * h || !penalty.IsEmpty && penalty.Length < (long)w * h)
+            throw new ArgumentException("A grid is smaller than w x h.");
+        if (penalty.IsEmpty) Integrate(w, h, cost, distance, new NoPrice(), queue);
+        else Integrate(w, h, cost, distance, new CellPrice(penalty), queue);
+    }
+
+    // What a cell costs on top. A struct type parameter, so the loop is compiled apart for each: without a penalty nothing is left of it.
+    interface IPrice { int Of(int cell); }
+    readonly struct NoPrice : IPrice { public int Of(int cell) => 0; }
+    readonly ref struct CellPrice(ReadOnlySpan<int> penalty) : IPrice
+    {
+        readonly ref int first = ref MemoryMarshal.GetReference(penalty);
+        public int Of(int cell) => Unsafe.Add(ref first, cell);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    static void Integrate<TPrice>(int w, int h, ReadOnlySpan<byte> costs, Span<int> distances, TPrice price, FlowQueue queue) where TPrice : struct, IPrice, allows ref struct
+    {
+        ref byte cost = ref MemoryMarshal.GetReference(costs);
+        ref int distance = ref MemoryMarshal.GetReference(distances);
         queue.Clear();
-        for (int i = 0; i < w * h; i++) if (distance[i] != Unreached && cost[i] != 0) queue.Enqueue(i, distance[i]);
+        for (int i = 0; i < w * h; i++) if (distances[i] != Unreached && costs[i] != 0) queue.Enqueue(i, distances[i]);
         while (queue.TryDequeue(out int i, out int d))
         {
-            if (d != distance[i]) continue;
-            int x = i % w, z = i / w;
-            for (int k = 0; k < 8; k++)
+            if (d != Unsafe.Add(ref distance, i)) continue;
+            int z = i / w, x = i - z * w;
+            // (a step off the grid is as one into a blocked cell)
+            int east = x + 1 < w ? Unsafe.Add(ref cost, i + 1) : 0, west = x > 0 ? Unsafe.Add(ref cost, i - 1) : 0;
+            int down = z + 1 < h ? Unsafe.Add(ref cost, i + w) : 0, up = z > 0 ? Unsafe.Add(ref cost, i - w) : 0;
+            if (east != 0)
             {
-                int nx = x + FlowDirections.Dx[k], nz = z + FlowDirections.Dz[k];
-                if ((uint)nx >= (uint)w || (uint)nz >= (uint)h) continue;
-                int j = nz * w + nx;
-                byte c = cost[j];
-                if (c == 0) continue;
-                if ((k & 1) == 1 && (cost[z * w + nx] == 0 || cost[nz * w + x] == 0)) continue;
-                int nd = d + StepCost[k] * c + (penalty.IsEmpty ? 0 : penalty[j]);
-                if (nd < distance[j]) { distance[j] = nd; queue.Enqueue(j, nd); }
+                Step(i + 1, 10 * east, d, ref distance, in price, queue);
+                if (down != 0) Step(i + w + 1, 14 * Unsafe.Add(ref cost, i + w + 1), d, ref distance, in price, queue);
+                if (up != 0) Step(i - w + 1, 14 * Unsafe.Add(ref cost, i - w + 1), d, ref distance, in price, queue);
             }
+            if (west != 0)
+            {
+                Step(i - 1, 10 * west, d, ref distance, in price, queue);
+                if (down != 0) Step(i + w - 1, 14 * Unsafe.Add(ref cost, i + w - 1), d, ref distance, in price, queue);
+                if (up != 0) Step(i - w - 1, 14 * Unsafe.Add(ref cost, i - w - 1), d, ref distance, in price, queue);
+            }
+            if (down != 0) Step(i + w, 10 * down, d, ref distance, in price, queue);
+            if (up != 0) Step(i - w, 10 * up, d, ref distance, in price, queue);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Step<TPrice>(int to, int step, int d, ref int distance, in TPrice price, FlowQueue queue) where TPrice : struct, IPrice, allows ref struct
+    {
+        if (step == 0) return; // blocked
+        int there = d + step + price.Of(to);
+        ref int known = ref Unsafe.Add(ref distance, to);
+        if (there < known) { known = there; queue.Enqueue(to, there); }
     }
 
     /// <summary>For each cell the neighbour to step to: downhill toward the seeds, or uphill (away) with <paramref name="ascend"/>.</summary>
