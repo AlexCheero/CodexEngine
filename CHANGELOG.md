@@ -23,6 +23,8 @@ tried and what not is in `Docs/FullEngine.md`.
 - One version, NuGet packages, XML documentation, API docs as Markdown (`Docs/Packages.md`), a build on GitHub.
 - ECS: `filter.ForEach` and `batch.ForEach` with struct jobs, cheaper `Get`, `Add`, `Remove` and command buffers, the core runs under Native AOT;
   the loops for several component types come from `Tools/EcsCodeGen` (`Docs/CodeGeneration.md`).
+- An export has the program alone on top and the rest in `Game/` (`Folder`); `Tools/ProgramAbove.targets` does it for a game's own publish. `Sign` signs what
+  has no signature. A game built as `Exe` closes the console Windows opened for it alone (`Docs/Export.md`).
 - Tests: `--shard i/n`, tests that draw with `--gpu`, and tests for the framework, networking, rendering and tools. `Docs/AgentGuide.md` for agents.
 - Faster: network bit streams, the default and the generated serializers, snapshots, matrix multiplication, `GridPathfinder`, flow fields and their sampling,
   `Effect.Apply` (`Docs/CodeGeneration.md`). Routes and the bits on the wire are the same; serializers a game has committed read differently when generated again.
@@ -47,6 +49,9 @@ tried and what not is in `Docs/FullEngine.md`.
 
 **Breaks**
 
+- Exports: libraries, `Content` and `Licenses` are in `Game/`; scripts that look for them, and `Remove` patterns, are from there. `"Folder": ""` keeps the old layout.
+  A game that looks for its files beside `Environment.ProcessPath` has to use `AppContext.BaseDirectory`.
+- A game built as `Exe` and started by a double click loses its console; `CodexEngine.KeepConsole` keeps it.
 - `StateSyncClient`: connecting again empties its world of the last session's ghosts; they stayed for ever if they died in between.
 - `EventWriter` takes one more argument, `Action<uint> queued`. Only code that registers its own instead of `[EventComponent]` notices.
 - `Fix64.Asin`, `Acos` (near ±1) and `Sqrt` (above about 2^31) give other, exact values: peers and replays need the same build.

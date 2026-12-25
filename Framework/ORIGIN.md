@@ -17,6 +17,7 @@ The FNA licence (MS-PL) and the notices of what ships are in `Notices/` and go t
   call). Gum's cursor reads touches through it (`ThirdParty/Gum/ORIGIN.md`). `GetState()` is unchanged.
 - `Xna/Matrix.cs`: `Multiply` goes through `System.Numerics.Matrix4x4` (vector registers; the last bits may differ from FNA's), `Decompose`
   handles mirrored matrices.
+- `Xna/Game.cs`: the constructor closes a console window that Windows opened for the game alone (`Platform/OwnConsole.cs`).
 - Repairs that tests found, each with a comment or a test beside it (`Tests/CodexEngine.Tests/Framework*Tests.cs`, `Gpu*Tests.cs`): the bounding
   volumes' `Contains` and `Intersects`, `Curve` past its last key, `CurveKeyCollection` with equal positions, `Vector4.Transform` in place,
   `NormalizedByte4` and `NormalizedShort4` below 0, `ContentReader.ReadObject` into an object that is there, `ColorConverter`,

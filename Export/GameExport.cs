@@ -25,6 +25,7 @@ public sealed record ExportResult(string Folder, string Program, string Version,
 public sealed class GameExport
 {
     public const string Manifest = "codex-export.json", Requirements = "REQUIREMENTS.txt", Runtime = "win-x64";
+    const string ProgramAbove = "ProgramAbove.targets";
     public const string VcRuntimeAddress = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
     readonly ImportProject project;
@@ -76,6 +77,8 @@ public sealed class GameExport
         if (known["OutputType"].ToLowerInvariant() is not ("exe" or "winexe")) throw new InvalidDataException($"{settings.Project} is a library: name the game's program under \"Export\", \"Project\"");
         string executable = settings.Executable ?? known["AssemblyName"];
         if (executable.AsSpan().IndexOfAny("\\/:*?\"<>|") >= 0) throw new InvalidDataException($"\"{executable}\" cannot be a program's name");
+        if (settings.Folder.AsSpan().IndexOfAny("\\/:*?\"<>|") >= 0 || settings.Folder.Trim(' ', '.') != settings.Folder) throw new InvalidDataException($"\"Folder\": \"{settings.Folder}\" cannot be a folder's name");
+        if (settings.Sign != null && !settings.Sign.Contains("{file}")) throw new InvalidDataException("\"Sign\" does not say where the file goes: signtool sign ... \"{file}\"");
         string version = settings.Version ?? known["Version"];
         string to = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.Root, settings.Out ?? "Export/" + executable)));
         CheckPlace(to);
@@ -89,15 +92,18 @@ public sealed class GameExport
         string part = to + ".codex-part", work = Path.Combine(project.Root, ".codex", "export");
         if (Directory.Exists(part)) Directory.Delete(part, true);
         Directory.CreateDirectory(work);
+        // (all but the program and what a player reads)
+        string inside = Path.Combine(part, settings.Folder);
         try
         {
-            Publish(program, version, part, work);
-            Tidy(part, executable, known["AssemblyName"], out var symbols);
-            string place = Path.GetFullPath(Path.Combine(part, settings.ContentFolder));
+            Publish(program, version, inside, work);
+            Tidy(part, inside, executable, known["AssemblyName"], out var symbols);
+            string place = Path.GetFullPath(Path.Combine(inside, settings.ContentFolder));
             if (content != null) CopyContent(content, place); else TrimContent(place);
             Check(part, Path.Combine(part, executable + ".exe"));
-            Notices(part, known["ProjectAssetsFile"]);
-            WriteRequirements(part, Natives(part));
+            Notices(inside, known["ProjectAssetsFile"]);
+            WriteRequirements(part, Natives(inside));
+            Sign(part);
             var files = WriteManifest(part, executable, version);
             Place(part, to, symbols);
             long size = files.Sum(f => f.Size);
@@ -205,6 +211,8 @@ public sealed class GameExport
     void Publish(string program, string version, string part, string work)
     {
         string targets = Path.Combine(work, "export.targets");
+        using (var from = typeof(GameExport).Assembly.GetManifestResourceStream(ProgramAbove))
+        using (var to = File.Create(Path.Combine(work, ProgramAbove))) from.CopyTo(to);
         File.WriteAllText(targets, Targets(program, version, work));
         var start = new ProcessStartInfo(dotnet,
         [
@@ -236,6 +244,7 @@ public sealed class GameExport
         Give("AssemblyTitle", settings.Description ?? settings.Product);
         Give("Description", settings.Description); Give("Company", settings.Company); Give("Copyright", settings.Copyright);
         Give("OutputType", settings.Console ? "Exe" : "WinExe");
+        Give("CodexProgramAbove", settings.Folder.Length > 0 ? "true" : "false");
         if (settings.Icon != null)
         {
             string icon = Path.GetFullPath(Path.Combine(project.Root, settings.Icon));
@@ -254,6 +263,10 @@ public sealed class GameExport
               <PropertyGroup Condition="'$(MSBuildProjectFullPath)' == '{Safe(program)}'">
                 <_CodexExports>true</_CodexExports>
             {give}  </PropertyGroup>
+              <ItemGroup Condition="'$(_CodexExports)' == 'true' And '$(OutputType)' == 'Exe'">
+                <RuntimeHostConfigurationOption Include="CodexEngine.KeepConsole" Value="true" />
+              </ItemGroup>
+              <Import Project="$(MSBuildThisFileDirectory){ProgramAbove}" Condition="'$(_CodexExports)' == 'true' And '$(_CodexProgramAboveKnown)' != 'true'" />
               <Target Name="CodexExportFreshHost" BeforeTargets="_CreateAppHost" DependsOnTargets="_GetAppHostPaths" Condition="'$(_CodexExports)' == 'true'">
                 <Delete Files="$(AppHostIntermediatePath)" />
               </Target>
@@ -267,14 +280,16 @@ public sealed class GameExport
     // ---------------------------------------------------------------- after it
     /// <summary>Takes out what is not for players, and gives the program its name.</summary>
     /// <param name="symbols">The debug symbols, by their path in the game, when they are kept.</param>
-    void Tidy(string part, string executable, string assembly, out List<(string Path, byte[] Data)> symbols)
+    /// <param name="part">What is being made; the program is there.</param>
+    /// <param name="inside">Where the rest of it is, the same when "Folder" is empty.</param>
+    void Tidy(string part, string inside, string executable, string assembly, out List<(string Path, byte[] Data)> symbols)
     {
         symbols = settings.Symbols ? new() : null;
         // (the shader compiler comes along with games that make their effects themselves; the logs with those that were run where they are built)
         var remove = new FilePatterns([.. settings.Remove, "CodexEngine.ShaderCompiler", "CodexEngine.ShaderCompiler.*", "codex-*.dll", "codex-*.exe", "codex-*.deps.json", "codex-*.runtimeconfig.json", "codex-import", "codex-bake", "*.lib", "*.exp", "crash.log", "vulkan-validation.log", "createdump.exe"]);
-        foreach (string file in Directory.GetFiles(part, "*", SearchOption.AllDirectories))
+        foreach (string file in Directory.GetFiles(inside, "*", SearchOption.AllDirectories))
         {
-            string path = Path.GetRelativePath(part, file).Replace('\\', '/');
+            string path = Path.GetRelativePath(inside, file).Replace('\\', '/');
             if (path.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) symbols?.Add((path, File.ReadAllBytes(file)));
             else if (!remove.Match(path)) continue;
             File.Delete(file);
@@ -406,6 +421,19 @@ public sealed class GameExport
         $"{settings.Product} needs\r\n\r\n- Windows 10 or later, 64 bit\r\n- a graphics card with a current driver (Vulkan)\r\n" +
         (vcRuntime ? $"- the Microsoft Visual C++ runtime (2015-2022, x64). Most PCs have it. If the game does not start, install it from\r\n  {VcRuntimeAddress}\r\n" : "") + "\r\n.NET does not have to be installed.\r\n");
 
+    /// <summary>Signs what has no signature: most of .NET's libraries have Microsoft's.</summary>
+    void Sign(string part)
+    {
+        var bare = Directory.EnumerateFiles(part, "*", SearchOption.AllDirectories).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".exe" or ".dll" && !PortableExecutable.IsSigned(f)).Order(StringComparer.Ordinal).ToList();
+        if (settings.Sign == null) { log("the program is not signed, so Windows warns players who download it (\"Sign\" in Docs/Export.md)"); return; }
+        foreach (string file in bare)
+        {
+            Execute(settings.Sign.Replace("{file}", file));
+            if (!PortableExecutable.IsSigned(file)) throw new InvalidDataException($"\"Sign\" ran, and {Path.GetFileName(file)} has no signature");
+        }
+        log($"signed: {bare.Count} files");
+    }
+
     // ---------------------------------------------------------------- the record of it
     sealed record FileEntry(string Path, long Size, string Sha256);
 
@@ -444,10 +472,10 @@ public sealed class GameExport
 
     void Report(List<FileEntry> files)
     {
-        string content = settings.ContentFolder.Replace('\\', '/').Trim('/') + "/";
+        string inside = settings.Folder.Length > 0 ? settings.Folder + "/" : "", content = inside + settings.ContentFolder.Replace('\\', '/').Trim('/') + "/";
         string Of(string path)
         {
-            if (!path.StartsWith(content, StringComparison.OrdinalIgnoreCase)) return path.StartsWith(NoticeGathering.Folder + "/") ? NoticeGathering.Folder + "/" : "programs and libraries";
+            if (!path.StartsWith(content, StringComparison.OrdinalIgnoreCase)) return path.StartsWith(inside + NoticeGathering.Folder + "/") ? inside + NoticeGathering.Folder + "/" : "programs and libraries";
             int slash = path.IndexOf('/', content.Length);
             return slash < 0 ? content : path[..(slash + 1)];
         }

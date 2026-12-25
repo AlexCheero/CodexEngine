@@ -42,6 +42,13 @@ public sealed class ExportSettings
     public string Description { get; set; }
     /// <summary>The program's file name without ending. None: its assembly's.</summary>
     public string Executable { get; set; }
+    /// <summary>The folder, in <see cref="Out"/>, that holds everything but the program and what a player reads. Empty: all of it lies beside the program.</summary>
+    public string Folder { get; set; } = "Game";
+    /// <summary>
+    /// A command that signs a file, with <c>{file}</c> in it: run for the program and each library that has no signature yet. None: nothing is signed,
+    /// and Windows warns players of an unknown maker. Secrets belong into environment variables, not here.
+    /// </summary>
+    public string Sign { get; set; }
     /// <summary>A .png (square, best 256 or larger) or an .ico. None: the project's own.</summary>
     public string Icon { get; set; }
     /// <summary>The program keeps its console window.</summary>
@@ -52,7 +59,7 @@ public sealed class ExportSettings
 
     /// <summary>The content is copied by the rules below. False: the game's own publish puts it there, and only <see cref="Exclude"/> and <see cref="Required"/> are applied.</summary>
     public bool CopyContent { get; set; } = true;
-    /// <summary>Where the content goes, from <see cref="Out"/>.</summary>
+    /// <summary>Where the content goes, from <see cref="Folder"/>.</summary>
     public string ContentFolder { get; set; } = "Content";
     /// <summary>Content files that go along, as patterns from the content folder (<see cref="FilePatterns"/>).</summary>
     public string[] Include { get; set; } = ["**"];
@@ -64,7 +71,7 @@ public sealed class ExportSettings
     public SceneExport? Scenes { get; set; }
     /// <summary>Patterns of which each must match a content file that goes along: what bakes and tools make.</summary>
     public string[] Required { get; set; } = [];
-    /// <summary>Patterns, from <see cref="Out"/>, of files the publish made that are not for players.</summary>
+    /// <summary>Patterns, from <see cref="Folder"/>, of files the publish made that are not for players.</summary>
     public string[] Remove { get; set; } = [];
 
     /// <summary>Licence files of what the game itself brings, or patterns of them.</summary>

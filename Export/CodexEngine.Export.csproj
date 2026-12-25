@@ -11,5 +11,6 @@
     <InternalsVisibleTo Include="CodexEngine.Tests" />
     <!-- (the glyphs of GridFont are inside CodexEngine.Rendering.dll, so their licence goes with that) -->
     <EmbeddedResource Include="../Rendering/Fonts/DejaVu-LICENSE.txt" LogicalName="DejaVu-LICENSE.txt" />
+    <EmbeddedResource Include="../Tools/ProgramAbove.targets" LogicalName="ProgramAbove.targets" />
   </ItemGroup>
 </Project>
