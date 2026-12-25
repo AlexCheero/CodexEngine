@@ -58,7 +58,7 @@ namespace CodexNetworking.FixedPoint
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Fix64 FromLong(long value) => new Fix64(value << FractionBits);
 
-        /// <summary>Numerator / denominator as an exact rational, floored to the nearest raw step.</summary>
+        /// <summary>Numerator / denominator as an exact rational, truncated toward zero to a raw step.</summary>
         public static Fix64 FromFraction(long numerator, long denominator) => FromLong(numerator) / FromLong(denominator);
 
         /// <summary>Authoring and tooling only: rounds to the nearest representable value.</summary>
@@ -181,7 +181,16 @@ namespace CodexNetworking.FixedPoint
                 throw new ArgumentOutOfRangeException(nameof(v), "square root of a negative value");
             if (v.Raw < ShiftSafeLimit)
                 return new Fix64((long)IntegerSqrt((ulong)v.Raw << FractionBits));
-            return new Fix64((long)IntegerSqrt((ulong)v.Raw) << (FractionBits / 2));
+            // Too large to shift: the root of the raw value gives all but the last eight bits, which are tried one by one.
+            ulong root = IntegerSqrt((ulong)v.Raw) << (FractionBits / 2);
+            UInt128 target = (UInt128)(ulong)v.Raw << FractionBits;
+            for (ulong bit = 1UL << (FractionBits / 2 - 1); bit != 0; bit >>= 1)
+            {
+                ulong next = root | bit;
+                if ((UInt128)next * next <= target)
+                    root = next;
+            }
+            return new Fix64((long)root);
         }
 
         /// <summary>Floor of the integer square root, digit by digit.</summary>
@@ -347,15 +356,18 @@ namespace CodexNetworking.FixedPoint
         public static Fix64 Asin(Fix64 v)
         {
             v = Clamp(v, MinusOne, One);
-            return Atan2(v, Sqrt(One - v * v));
+            return Atan2(v, Beside(v));
         }
 
         /// <summary>Clamps the input to [-1, 1].</summary>
         public static Fix64 Acos(Fix64 v)
         {
             v = Clamp(v, MinusOne, One);
-            return Atan2(Sqrt(One - v * v), v);
+            return Atan2(Beside(v), v);
         }
+
+        // sqrt(1 - v^2) for v in [-1, 1], from the exact square: near +-1 a rounded one is off by hundreds of steps.
+        private static Fix64 Beside(Fix64 v) => new Fix64((long)IntegerSqrt((ulong)((OneRaw - v.Raw) * (OneRaw + v.Raw))));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static long RoundShift16(long value) => (value + HalfRaw) >> FractionBits;

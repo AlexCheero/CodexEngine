@@ -27,7 +27,7 @@ namespace CodexEngine.Audio
         readonly uint source;
         readonly uint[] buffers = new uint[Buffers];
         readonly Queue<uint> free = new Queue<uint>();
-        readonly Queue<(int Frames, int Rate, long From)> queued = new Queue<(int, int, long)>();
+        readonly Queue<(int Frames, int Rate, long From, string Path)> queued = new Queue<(int, int, long, string)>();
         string path;
         AudioFile file, coming;
         bool playing, done, disposed;
@@ -97,17 +97,28 @@ namespace CodexEngine.Audio
             {
                 lock (sync)
                 {
-                    if (disposed || queued.Count == 0 || rate == 0) return 0;
-                    int into;
-                    unsafe { Al.PInvoke.GetSourcei(source, AL_SAMPLE_OFFSET, &into); }
-                    foreach (var (frames, r, from) in queued)
-                    {
-                        if (into < frames) return (float)((from + into) / (double)r);
-                        into -= frames;
-                    }
-                    return 0;
+                    return Playhead(out var at, out int into) ? (float)((at.From + into) / (double)at.Rate) : 0;
                 }
             }
+        }
+
+        /// <summary>The file that is heard now; <see cref="Path"/> until the first of it is.</summary>
+        public string Heard { get { lock (sync) return Playhead(out var at, out _) ? at.Path : path; } }
+
+        // The buffer that is heard, and how many of its frames were.
+        bool Playhead(out (int Frames, int Rate, long From, string Path) at, out int into)
+        {
+            at = default; into = 0;
+            if (disposed || queued.Count == 0 || rate == 0) return false;
+            int offset;
+            unsafe { Al.PInvoke.GetSourcei(source, AL_SAMPLE_OFFSET, &offset); }
+            into = offset;
+            foreach (var buffer in queued)
+            {
+                if (into < buffer.Frames) { at = buffer; return true; }
+                into -= buffer.Frames;
+            }
+            return false;
         }
 
         /// <summary>Seconds of the file left to hear, or infinity while it loops or is not open yet.</summary>
@@ -182,7 +193,7 @@ namespace CodexEngine.Audio
                     fixed (short* s = samples) Al.PInvoke.BufferData(buffer, AL_FORMAT_STEREO16, s, got * 4, rate);
                     Al.PInvoke.SourceQueueBuffers(source, 1, &buffer);
                 }
-                queued.Enqueue((got, rate, from));
+                queued.Enqueue((got, rate, from, path));
                 if (playing && !AudioDevice.IsPlaying(source)) Al.PInvoke.SourcePlay(source);
             }
             if (got < BufferFrames)
@@ -299,8 +310,8 @@ namespace CodexEngine.Audio
         public MusicPlayer(AudioBus bus) => this.bus = bus;
 
         public float Volume { get; set; } = 1;
-        /// <summary>The file that plays, or null.</summary>
-        public string Playing => now?.Stream.Path;
+        /// <summary>The file that is heard, or null.</summary>
+        public string Playing => now?.Stream.Heard;
         /// <summary>The stream that plays, to seek in or to read its place; null for none.</summary>
         public MusicStream Current => now?.Stream;
         /// <summary>The last file that could not be read, and why; null for none.</summary>

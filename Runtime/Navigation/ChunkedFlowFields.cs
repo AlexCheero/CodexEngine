@@ -383,9 +383,13 @@ public sealed partial class DynamicFlowField : IDisposable
     /// <summary>Stops the field; agents fall back to their baked fields.</summary>
     public void Stop()
     {
-        cancel?.Cancel();
-        Active = false;
-        published.Clear();
+        // (one lock with Publish: a worker past its last look at the token would put a chunk into the emptied field)
+        lock (published)
+        {
+            cancel?.Cancel();
+            Active = false;
+            published.Clear();
+        }
     }
 
     /// <summary>
@@ -458,9 +462,14 @@ public sealed partial class DynamicFlowField : IDisposable
                 farthest = Math.Max(farthest, d[i]);
             }
         var refuges = best.Where(b => b.Value >= farthest / 3).Select(b => (b.X, b.Z)).ToArray();
-        if (refuges.Length == 0) { TotalMilliseconds = clock.Elapsed.TotalMilliseconds; Complete = true; return; }
-        refugeArray = refuges.Select(r => grid.Center(r.X, r.Z)).ToArray();
-        Refuge = refugeArray[0];
+        if (refuges.Length == 0) { Finish(); return; }
+        var places = refuges.Select(r => grid.Center(r.X, r.Z)).ToArray();
+        lock (published)
+        {
+            if (token.IsCancellationRequested) return;
+            refugeArray = places;
+            Refuge = places[0];
+        }
 
         // Pass two: toward the nearest refuge, chunks nearest a refuge first so each chunk is seeded from finished
         // neighbours. Until a chunk is redone its away-from-danger directions stand.
@@ -483,8 +492,18 @@ public sealed partial class DynamicFlowField : IDisposable
                     if (directions[(z + 1) * padded + x + 1] == FlowDirections.None) directions[(z + 1) * padded + x + 1] = old[z * n + x];
             Publish(c, directions, token);
         }
-        TotalMilliseconds = clock.Elapsed.TotalMilliseconds;
-        Complete = true;
+        Finish();
+
+        // (a run stopped at its very end says nothing about the next one)
+        void Finish()
+        {
+            lock (published)
+            {
+                if (token.IsCancellationRequested) return;
+                TotalMilliseconds = clock.Elapsed.TotalMilliseconds;
+                Complete = true;
+            }
+        }
     }
 
     static bool IsRefuge((int X, int Z)[] refuges, int x, int z)
@@ -540,11 +559,10 @@ public sealed partial class DynamicFlowField : IDisposable
 
     void Publish(FlowChunk c, byte[] padded, CancellationToken token)
     {
-        if (token.IsCancellationRequested) return;
         int n = grid.ChunkSize, p = n + 2;
         var own = new byte[n * n];
         for (int z = 0; z < n; z++) Array.Copy(padded, (z + 1) * p + 1, own, z * n, n);
-        published[(c.X, c.Z)] = own;
+        lock (published) if (!token.IsCancellationRequested) published[(c.X, c.Z)] = own;
     }
 
     public void Dispose() { cancel?.Cancel(); try { work?.Wait(1000); } catch { } }

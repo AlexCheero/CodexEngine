@@ -352,4 +352,25 @@ static class NetBitStreamTests
             }
         }
     }
+
+    /// <summary>A number of several parts goes whole or not at all: after a refusal smaller things may follow and are read back.</summary>
+    [Test]
+    public static void ARefusedNumberLeavesNoPart()
+    {
+        for (int room = 0; room <= 66; room++)
+            for (int which = 0; which < 4; which++)
+            {
+                var bytes = new byte[12];
+                var w = new BitWriter(bytes);
+                for (int i = 0; i < 96 - room; i++) w.WriteBool(i % 3 == 0);
+                int before = w.BitsWritten;
+                bool fits = which switch { 0 => w.WriteVar(70000, 32), 1 => w.WriteRelative(900000, 3, 24), 2 => w.WriteTickTime(1.5, .5), _ => w.WriteTickTime(Math.PI, .5) };
+                if (fits) continue;
+                Check.That(w.BitsWritten == before && w.Overflowed, $"{which} with {room} bits left wrote {w.BitsWritten - before}");
+                for (int i = 0; i < room; i++) Check.That(w.WriteBool(i % 2 == 0), "there is room yet");
+                w.Flush();
+                var r = new BitReader(bytes);
+                for (int i = 0; i < 96; i++) Check.That(r.ReadBool(out bool bit) && bit == (i < before ? i % 3 == 0 : (i - before) % 2 == 0), $"bit {i}");
+            }
+    }
 }

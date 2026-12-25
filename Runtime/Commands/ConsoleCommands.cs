@@ -50,12 +50,12 @@ public class ConsoleCommands
         if (words.Length <= 1)
         {
             var w = words[0].ToLowerInvariant();
-            foreach (var c in Commands) if (c.Name.StartsWith(w)) found.Add(c.Name);
+            foreach (var c in Commands) if (c.Name.StartsWith(w, StringComparison.Ordinal)) found.Add(c.Name);
             return found;
         }
         if (Find(words[0].ToLowerInvariant()) is not { } command) return found;
         string part = Letters(string.Join(" ", words[1..]));
-        foreach (string option in Options(command)) if (Letters(option).StartsWith(part)) found.Add($"{command.Name} {option}");
+        foreach (string option in Options(command)) if (Letters(option).StartsWith(part, StringComparison.Ordinal)) found.Add($"{command.Name} {option}");
         return found;
     }
 

@@ -149,6 +149,9 @@ static class ExportGameTests
         foreach (string f in new[] { "Content/Meshes/a.psd", "Content/Notes/todo.txt", "Content/Scenes/town/scene.json", "Content/.git/x", "Kite.exe", "Kite.pdb", "sub/Lib.pdb", "createdump.exe", "codex-bake.dll", "CodexEngine.ShaderCompiler.exe", "engine.lib", "extra/keep.dat" })
             Check.That(!There(f), f + " is not for players");
         Check.That(File.ReadAllText(to + "-symbols/sub/Lib.pdb") == "more symbols", "the symbols beside it");
+        File.WriteAllText(to + "-symbols/sub/Old.pdb", "of a library it had once"); File.WriteAllText(to + "-symbols/notes.txt", "mine");
+        yard.Run();
+        Check.That(!File.Exists(to + "-symbols/sub/Old.pdb") && File.Exists(to + "-symbols/sub/Lib.pdb") && File.Exists(to + "-symbols/notes.txt"), "made again it has no old symbols, and loses nothing else");
         Check.That(File.ReadAllText(Path.Combine(to, GameExport.Requirements)).Contains(GameExport.VcRuntimeAddress), "what the PC needs is said");
 
         using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(to, GameExport.Manifest)));

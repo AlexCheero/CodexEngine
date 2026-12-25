@@ -131,7 +131,7 @@ public struct UtilityScore
 /// must hold for them to work) and <c>gives</c> (facts they bring about). When the winner's needs are not met, the
 /// highest-scoring option that gives a missing fact is taken instead, at <c>enablerShare</c> of the winner's score when
 /// that is more than its own: one level, a table, no search (reload to shoot, take cover to reload, advance to see).
-/// Ties go to the lower index. Allocation-free.
+/// Among enablers taken at the same share the one that scores higher itself is chosen; ties go to the lower index. Allocation-free.
 /// </summary>
 public static class UtilitySelector
 {
@@ -160,7 +160,7 @@ public static class UtilitySelector
         ulong missing = needs.IsEmpty ? 0 : needs[wanted] & ~facts;
         if (missing == 0 || gives.IsEmpty) return wanted;
         // The wanted option cannot work yet: the best option that brings about something it lacks (and needs nothing missing itself).
-        int enabler = -1; float enablerScore = 0;
+        int enabler = -1; float enablerScore = 0, enablerOwn = 0;
         for (int i = 0; i < scores.Length; i++)
         {
             if (i == wanted || (gives[i] & missing) == 0) continue;
@@ -169,7 +169,8 @@ public static class UtilitySelector
             if (s <= 0) continue;
             if (i == current) s *= 1 + inertia;
             float lifted = Math.Max(s, best * enablerShare);
-            if (enabler < 0 || lifted > enablerScore) { enabler = i; enablerScore = lifted; }
+            // (those lifted to the same score stand in the order of their own)
+            if (enabler < 0 || lifted > enablerScore || lifted == enablerScore && s > enablerOwn) { enabler = i; enablerScore = lifted; enablerOwn = s; }
         }
         if (enabler >= 0) return enabler;
         // Nothing can bring it about: the best option whose needs are met.

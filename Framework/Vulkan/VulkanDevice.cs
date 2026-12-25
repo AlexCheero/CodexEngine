@@ -34,6 +34,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     internal readonly VmaAllocator allocator;
     internal readonly VkPhysicalDeviceLimits limits;
     readonly bool fillModeNonSolid, samplerAnisotropy, occlusionQueryPrecise;
+    readonly bool instanceRates;
     // Indirect draws (VulkanDevice.Indirect): several draws per call, and the draw count read from a buffer.
     internal readonly bool multiDrawIndirect, drawIndirectCount;
 
@@ -124,6 +125,35 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
 
         var deviceExtensions = new HashSet<string> { "VK_KHR_swapchain", "VK_KHR_push_descriptor" };
         VulkanHelpers.AddMandatoryIfSupportedDeviceExtensions(deviceExtensions, physical);
+        // Extensions that only add: points a shader gives no size are one pixel wide, and instance data may advance every
+        // so many instances.
+        var maintenance5 = new VkPhysicalDeviceMaintenance5Features();
+        var divisors = new VkPhysicalDeviceVertexAttributeDivisorFeatures();
+        var known = DeviceExtensions(physical);
+        void* optional = null;
+        if (known.Contains("VK_KHR_maintenance5"))
+        {
+            var asked = new VkPhysicalDeviceFeatures2 { Next = &maintenance5 };
+            physical.GetFeatures2(ref asked);
+            if (maintenance5.Maintenance5)
+            {
+                deviceExtensions.Add("VK_KHR_maintenance5");
+                optional = &maintenance5;
+            }
+        }
+        string divisor = known.Contains("VK_KHR_vertex_attribute_divisor") ? "VK_KHR_vertex_attribute_divisor" : "VK_EXT_vertex_attribute_divisor";
+        if (known.Contains(divisor))
+        {
+            var asked = new VkPhysicalDeviceFeatures2 { Next = &divisors };
+            physical.GetFeatures2(ref asked);
+            if (instanceRates = divisors.VertexAttributeInstanceRateDivisor)
+            {
+                deviceExtensions.Add(divisor);
+                divisors.VertexAttributeInstanceRateZeroDivisor = false;
+                divisors.Next = optional;
+                optional = &divisors;
+            }
+        }
         var features = new VkPhysicalDeviceFeatures
         {
             SamplerAnisotropy = samplerAnisotropy,
@@ -136,7 +166,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             MultiDrawIndirect = multiDrawIndirect,
             DrawIndirectFirstInstance = supported.DrawIndirectFirstInstance,
         };
-        var vulkan11 = new VkPhysicalDeviceVulkan11Features { ShaderDrawParameters = supported11.ShaderDrawParameters };
+        var vulkan11 = new VkPhysicalDeviceVulkan11Features { ShaderDrawParameters = supported11.ShaderDrawParameters, Next = optional };
         var vulkan12 = new VkPhysicalDeviceVulkan12Features
         {
             ScalarBlockLayout = true,
@@ -210,6 +240,16 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         EnabledExtensions = extensions,
         EnabledLayers = layers,
     });
+
+    static HashSet<string> DeviceExtensions(PhysicalDevice physical)
+    {
+        var all = new VkExtensionProperties[physical.EnumerateDeviceExtensionProperties_Count(default)];
+        physical.EnumerateDeviceExtensionProperties_Write(default, all);
+        var names = new HashSet<string>();
+        fixed (VkExtensionProperties* e = all)
+            for (int i = 0; i < all.Length; i++) names.Add(System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) (&e[i])));   // (the name is what it begins with)
+        return names;
+    }
 
     static (PhysicalDevice, int) PickDevice(Instance instance, VkSurfaceKHR surface)
     {

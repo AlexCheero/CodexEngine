@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace CodexEngine.AI;
 
@@ -22,8 +23,8 @@ public struct GoapAction
 
 /// <summary>
 /// Goal-oriented action planning: the cheapest sequence of actions that turns the facts now into ones that satisfy a goal
-/// (every bit of <c>want</c> set, none of <c>unwanted</c>). A* over the fact sets, forwards from the present, with half the
-/// number of statements still unsatisfied as the estimate (every action costs at least 1). Ported from FpsDeathmatch's
+/// (every bit of <c>want</c> set, none of <c>unwanted</c>). A* over the fact sets, forwards from the present; the estimate is the
+/// fewest actions that could put right the statements still unsatisfied, each at the cheapest action's cost, so it is never too high. Ported from FpsDeathmatch's
 /// bot planner (Brains/GoapBrain.cs), made allocation-free: the nodes live in an array made once, the open set is a scan
 /// (plans here are a few steps over a few dozen nodes), ties go to the node made first, so a plan is the same on every
 /// machine. One planner per thread.
@@ -56,7 +57,13 @@ public sealed class GoapPlanner
     {
         length = 0; cost = 0;
         count = 0; LastExpanded = 0;
-        nodes[count++] = new Node { State = state, Estimate = Remaining(state, want, unwanted), Parent = -1, Action = -1 };
+        int most = 1; float least = float.MaxValue;
+        foreach (ref readonly var action in actions)
+        {
+            most = Math.Max(most, BitOperations.PopCount(action.Adds & ~action.Removes & want | action.Removes & unwanted));
+            least = Math.Min(least, Math.Max(1f, action.Cost));
+        }
+        nodes[count++] = new Node { State = state, Estimate = Remaining(state, want, unwanted, most, least), Parent = -1, Action = -1 };
         while (true)
         {
             int current = -1;
@@ -98,11 +105,15 @@ public sealed class GoapPlanner
                     better.Cost = total; better.Parent = current; better.Action = a; better.Closed = false;
                 }
                 else if (count < nodes.Length)
-                    nodes[count++] = new Node { State = next, Cost = total, Estimate = Remaining(next, want, unwanted), Parent = current, Action = a };
+                    nodes[count++] = new Node { State = next, Cost = total, Estimate = Remaining(next, want, unwanted, most, least), Parent = current, Action = a };
             }
         }
     }
 
-    static float Remaining(ulong state, ulong want, ulong unwanted) =>
-        System.Numerics.BitOperations.PopCount((want & ~state) | (unwanted & state)) * .5f;
+    // most: the statements of the goal one action can put right; least: what the cheapest costs.
+    static float Remaining(ulong state, ulong want, ulong unwanted, int most, float least)
+    {
+        int open = BitOperations.PopCount((want & ~state) | (unwanted & state));
+        return open == 0 ? 0 : (open + most - 1) / most * least;
+    }
 }

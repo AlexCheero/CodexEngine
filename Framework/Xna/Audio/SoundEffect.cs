@@ -53,6 +53,8 @@ namespace Microsoft.Xna.Framework.Audio
 		#region Internal Variables
 
 		internal readonly List<WeakReference> Instances = new List<WeakReference>();
+		/// <summary>Sources that hold the buffer: it cannot be deleted before them.</summary>
+		internal int sources;
 		/// <summary>The OpenAL buffer with the samples.</summary>
 		internal uint buffer;
 		internal ushort channels;
@@ -155,6 +157,8 @@ namespace Microsoft.Xna.Framework.Audio
 
 			this.loopStart = (uint) Math.Max(0, loopStart);
 			this.loopLength = (uint) Math.Max(0, loopLength);
+			// (some programs name the frame after the loop's last as its end)
+			if (this.loopLength > 0 && this.loopStart + this.loopLength == frames + 1) this.loopLength--;
 			if (this.loopLength > 0 && this.loopStart + this.loopLength <= frames && AudioDevice.HasLoopPoints)
 			{
 				var points = stackalloc int[2] { (int) this.loopStart, (int) (this.loopStart + this.loopLength) };
@@ -168,12 +172,16 @@ namespace Microsoft.Xna.Framework.Audio
 
 		~SoundEffect()
 		{
-			if (!IsDisposed && Instances.Count > 0)
+			if (IsDisposed || buffer == 0) return;
+			if (System.Threading.Volatile.Read(ref sources) > 0)
 			{
 				// A sound playing with no reference to its effect would lose its samples mid-play.
 				GC.ReRegisterForFinalize(this);
 				return;
 			}
+			uint b = buffer;
+			buffer = 0;
+			AudioDevice.DeleteBuffers(&b, 1);
 		}
 
 		#endregion
@@ -185,7 +193,8 @@ namespace Microsoft.Xna.Framework.Audio
 			if (IsDisposed) return;
 			lock (Instances)
 			{
-				foreach (WeakReference reference in Instances)
+				// (each takes itself off the list)
+				foreach (WeakReference reference in Instances.ToArray())
 				{
 					if (reference.Target is IDisposable instance) instance.Dispose();
 				}
@@ -335,7 +344,9 @@ namespace Microsoft.Xna.Framework.Audio
 			}
 
 			return new SoundEffect(string.Empty, data, 0, data.Length, null, wFormatTag, nChannels, nSamplesPerSec,
-				nAvgBytesPerSec, nBlockAlign, wBitsPerSample, samplerLoopStart, samplerLoopEnd - samplerLoopStart);
+				nAvgBytesPerSec, nBlockAlign, wBitsPerSample, samplerLoopStart,
+				// The chunk's end is the last frame that is heard.
+				samplerLoopEnd > samplerLoopStart ? samplerLoopEnd - samplerLoopStart + 1 : 0);
 		}
 
 		#endregion

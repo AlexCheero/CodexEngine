@@ -201,6 +201,8 @@ static class FrameworkBoundsTests
             Check.That(new Ray(way * -3 + beside, way).Intersects(box) == null, "past it");
             Check.That(new Ray(way * -3 + new Vector3(d.Z, d.X, d.Y) * -2, way).Intersects(box) == null, "past it on the other side");
         }
+        var around = new BoundingBox(-Vector3.One, Vector3.One);
+        Check.That(new Ray(Vector3.Zero, Vector3.Zero).Intersects(around) == 0 && new Ray(new Vector3(3, 0, 0), Vector3.Zero).Intersects(around) == null, "of no direction it is where it is");
         Check.That(new Ray(Vector3.Zero, Vector3.UnitX).Intersects(new Plane(Vector3.UnitY, -1)) == null, "along a plane");
         Check.That(new Ray(Vector3.Zero, Vector3.UnitX).Intersects(new Plane(Vector3.UnitX, 5)) == null, "away from a plane");
         Check.That(new Ray(new Vector3(-3, 0, 0), Vector3.UnitX).Intersects(new BoundingSphere(Vector3.Zero, 1)) == 2, "a sphere");

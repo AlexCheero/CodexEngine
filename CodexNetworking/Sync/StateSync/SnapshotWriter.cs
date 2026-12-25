@@ -41,9 +41,13 @@ namespace CodexNetworking.Sync.StateSync
             // Per net id: newest tick acked for this ghost, or -1 when the client does not know it.
             public int[] LastAcked = Array.Empty<int>();
             public bool[] DespawnPending = Array.Empty<bool>();
-            // Per net id: the client may have the ghost. True from its first snapshot, acknowledged or not (one the transport
+            // Per net id: the client may have the ghost. True from its first snapshot or event, acknowledged or not (one the transport
             // gave up may have arrived all the same), until a despawn or hide newer than all of them is acknowledged.
             public bool[] MayHold = Array.Empty<bool>();
+            // Per net id: 1 + the tick of the last event queued for the ghost, or 0. The client makes an empty ghost for an event
+            // that comes before its ghost does (StateSyncConfig.EventsCreateGhosts).
+            public int[] EventAt = Array.Empty<int>();
+            public readonly Action<uint> EventQueued;
             // Per net id: tick of the last despawn or hide record sent, or -1. Snapshots from that
             // tick or earlier are no baseline any more: the client drops what they carried.
             public int[] GoneAt = Array.Empty<int>();
@@ -59,8 +63,14 @@ namespace CodexNetworking.Sync.StateSync
             public bool StagedPending;
             public int StagedTick;
 
-            public ClientState(int packetHistory, int maxGhostsPerPacket)
+            public ClientState(SnapshotWriter writer, int packetHistory, int maxGhostsPerPacket)
             {
+                EventQueued = netId =>
+                {
+                    Ensure(netId);
+                    MayHold[netId] = true;
+                    EventAt[netId] = writer._tick + 1;
+                };
                 Sent = new SequenceBuffer<SentRecord>(packetHistory);
                 int capacity = 1;
                 while (capacity < packetHistory * maxGhostsPerPacket)
@@ -78,6 +88,7 @@ namespace CodexNetworking.Sync.StateSync
                 Array.Resize(ref LastAcked, size);
                 Array.Resize(ref DespawnPending, size);
                 Array.Resize(ref MayHold, size);
+                Array.Resize(ref EventAt, size);
                 Array.Resize(ref GoneAt, size);
                 Array.Resize(ref LastSent, size);
                 for (int i = old; i < size; i++)
@@ -249,7 +260,7 @@ namespace CodexNetworking.Sync.StateSync
             _simulation = simulation;
             _clients = new ClientState[maxClients];
             for (int i = 0; i < maxClients; i++)
-                _clients[i] = new ClientState(packetHistory, SentIdsPerPacket);
+                _clients[i] = new ClientState(this, packetHistory, SentIdsPerPacket);
             _priority = new PriorityAccumulator(maxClients);
             _networkIdComponent = ComponentMeta<NetworkId>.Id;
             _ownerComponent = simulation.Contains(ComponentMeta<NetworkOwner>.Id) ? ComponentMeta<NetworkOwner>.Id : -1;
@@ -304,6 +315,7 @@ namespace CodexNetworking.Sync.StateSync
                 state.LastAcked[i] = -1;
                 state.DespawnPending[i] = false;
                 state.MayHold[i] = false;
+                state.EventAt[i] = 0;
                 state.GoneAt[i] = -1;
                 state.LastSent[i] = -1;
             }
@@ -543,7 +555,7 @@ namespace CodexNetworking.Sync.StateSync
                 {
                     uint netId = id & ~DespawnFlag;
                     cs.Ensure(netId);
-                    if (cs.LastSent[netId] <= record.Tick)
+                    if (cs.LastSent[netId] <= record.Tick && cs.EventAt[netId] <= record.Tick + 1)
                         cs.MayHold[netId] = false;
                     // A hide that the ghost outlived (it came back and newer data was acknowledged
                     // since) says nothing about what the client holds now.
@@ -706,7 +718,7 @@ namespace CodexNetworking.Sync.StateSync
             for (int i = 0; i < _registry.Count; i++)
             {
                 if (_registry.IsEventAt(i))
-                    sent += _registry.EventWriterAt(i)(world, i, _tick, Relevance, client, _state, channel, scratch, _entities);
+                    sent += _registry.EventWriterAt(i)(world, i, _tick, Relevance, client, _state, channel, scratch, _entities, _clients[client].EventQueued);
             }
             return sent;
         }

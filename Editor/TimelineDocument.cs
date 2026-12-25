@@ -138,11 +138,14 @@ public sealed class TimelineDocument
         Touch();
     }
 
+    /// <summary>Keys closer than this are at the same time (seconds).</summary>
+    const float SameTime = 1e-3f;
+
     /// <summary>Puts a key into the selected line, in place of one at the same time (then with that one's easing), and selects it.</summary>
     public void Put(TimelineKey key)
     {
         if (Keys is not { } keys) return;
-        int at = keys.FindIndex(k => MathF.Abs(k.At - key.At) < 1e-3f);
+        int at = keys.FindIndex(k => MathF.Abs(k.At - key.At) < SameTime);
         if (at >= 0) { key.Easing = keys[at].Easing; key.Curve = keys[at].Curve; keys[at] = key; }
         else
         {
@@ -170,7 +173,8 @@ public sealed class TimelineDocument
         else if (Clip is { } clip) { clip = clip.Copy(); clip.At = at; Put(clip); }
     }
 
-    /// <summary>Moves the selected key or clip to a time; it stays selected as the order changes.</summary>
+    /// <summary>Moves the selected key or clip to a time; it stays selected as the order changes. A key does not move onto another
+    /// of its line (dragged on, it passes it).</summary>
     public void Shift(float to)
     {
         to = Math.Max(0, to);
@@ -185,12 +189,19 @@ public sealed class TimelineDocument
         if (!OnKey) return;
         var keys = Keys;
         var key = keys[Item];
-        if (key.At == to) return;
+        if (key.At == to || HasOther(keys, Item, to)) return;
         key.At = to;
         keys.RemoveAt(Item);
         int at = keys.FindIndex(k => k.At > to);
         keys.Insert(Item = at < 0 ? keys.Count : at, key);
         Touch();
+    }
+
+    // Another key of the line at that time: it can hold only one.
+    static bool HasOther(List<TimelineKey> keys, int item, float at)
+    {
+        for (int i = 0; i < keys.Count; i++) if (i != item && MathF.Abs(keys[i].At - at) < SameTime) return true;
+        return false;
     }
 
     /// <summary>Changes the selected key.</summary>

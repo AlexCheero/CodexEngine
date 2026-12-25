@@ -29,6 +29,9 @@ public static class NetShapes
         public Fix64 O;
     }
 
+    public struct OneSignedBit { [NetBits(1)] public int Flag; }
+    public struct OneBit { [NetBits(1)] public uint Flag; }
+
     [CodexNetworking.Serialization.Replicated(ReplicationFlags.Predicted)]
     public struct Packed : IComponent
     {
@@ -337,6 +340,7 @@ static class NetGeneratorTests
         Check.That(Error(typeof(NetShapes.NoConstructor)).Contains("NoConstructor") && Error(typeof(NetShapes.Hidden)).Contains("_a is not public"), "read-only fields without a constructor; private ones");
         Check.That(Error(typeof(NetShapes.BadCount)).Contains("NetCount") && Error(typeof(NetShapes.CountOnScalar)).Contains("NetCount"), "a count that names nothing, or is on no array");
         Check.That(Error(typeof(NetShapes.BadRange)).Contains("max must exceed min") && Error(typeof(NetShapes.WideRange)).Contains("too wide"), "impossible ranges");
+        Check.That(Error(typeof(NetShapes.OneSignedBit)).Contains("value.Flag") && Error(typeof(NetShapes.OneBit)) == "", "one bit of a signed number is only 0 and -1");
         Check.That(NetSerializerGenerator.CSharpName(typeof(Dictionary<int, Buffer8<NetShapes.Vec>>)) == "global::System.Collections.Generic.Dictionary<int, global::CodexNetworking.Serialization.Buffer8<global::CodexEngine.Tests.NetShapes.Vec>>"
             && NetSerializerGenerator.CSharpName(typeof(double*)) == "double*", "names in full");
     }

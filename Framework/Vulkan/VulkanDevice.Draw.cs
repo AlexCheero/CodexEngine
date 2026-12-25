@@ -286,6 +286,8 @@ internal sealed unsafe partial class VulkanDevice
         viewportDirty = true;
         // A depth bias counts in steps of the depth format, which may be another one now.
         rasterDirty = true;
+        // A texture that was a target may be read now, and one that is now may not.
+        descriptorsDirty = true;
     }
 
     public void ResolveTarget(ref Gpu.RenderTargetBinding target)
@@ -607,7 +609,9 @@ internal sealed unsafe partial class VulkanDevice
                     // Slang's resource shapes: 3 = 3D, 4 = cube.
                     var expected = r.Shape switch { 3 => GpuTexture.Kind.Texture3D, 4 => GpuTexture.Kind.Cube, _ => GpuTexture.Kind.Texture2D };
                     if (texture == null || texture.Type != expected || texture.Image.IsNull())
-                        texture = expected switch { GpuTexture.Kind.Texture3D => dummy3D, GpuTexture.Kind.Cube => dummyCube, _ => dummy2D };
+                        texture = Dummy(expected);
+                    // What is drawn to cannot be read in the same pass: it reads as nothing, as in Direct3D, until the target is left.
+                    if (graphics && IsTarget(texture)) texture = Dummy(expected);
                     if (sampler.IsNull()) sampler = DefaultSampler();
                     texture.LastUsed = recordingSerial;
                     ref var held = ref pushed[i];
@@ -641,6 +645,14 @@ internal sealed unsafe partial class VulkanDevice
         }
         if (n > 0) cmd.PushDescriptorSetKHR(point, p.Layout, 0, n, writes);
         descriptorsDirty = false;
+    }
+
+    GpuTexture Dummy(GpuTexture.Kind kind) => kind switch { GpuTexture.Kind.Texture3D => dummy3D, GpuTexture.Kind.Cube => dummyCube, _ => dummy2D };
+
+    bool IsTarget(GpuTexture texture)
+    {
+        for (int i = 0; i < colorCount; i++) if (colorTargets[i].Texture == texture) return true;
+        return false;
     }
 
     /// <summary>Whether the buffer descriptor pushed last is this one already; if not, notes it as pushed.</summary>
@@ -709,7 +721,7 @@ internal sealed unsafe partial class VulkanDevice
     #region Pipelines
 
     readonly record struct PipelineKey(int Program, int Vertex, int Fragment, int Layout, long Blend, int Color0, int Color1, int Color2, int Color3,
-        int Depth, int Samples, int Topology, int Fill);
+        int Depth, int Samples, int Topology, int Fill, int SampleMask);
 
     /// <summary>A built pipeline and the recipe it was built from or recorded as (null for none).</summary>
     readonly record struct PipelineEntry(VkPipeline Pipeline, PipelineRecipe Recipe);
@@ -771,7 +783,7 @@ internal sealed unsafe partial class VulkanDevice
         int samples = colorCount > 0 ? colorTargets[0].Msaa?.Samples ?? 1 : depthTarget?.Samples ?? 1;
         var key = new PipelineKey(program.Id, programPassVertex, programPassFragment, CurrentLayout(), BlendKey(blend),
             Color(0), Color(1), Color(2), Color(3), depthTarget == null ? 0 : (int) depthTarget.Format, samples,
-            Formats.TopologyClass(type), fillModeNonSolid ? (int) rasterizer.fillMode : 0);
+            Formats.TopologyClass(type), fillModeNonSolid ? (int) rasterizer.fillMode : 0, MaskOf(multiSampleMask, samples));
         // Most draws follow one of the same kind.
         if (!lastPipeline.IsNull() && key == lastPipelineKey) return lastPipeline;
         if (pipelines.TryGetValue(key, out var entry))
@@ -785,6 +797,14 @@ internal sealed unsafe partial class VulkanDevice
         var pipeline = CreatePipeline(program, key);
         pipelines.Add(key, new PipelineEntry(pipeline, Record(program, key)));
         return pipeline;
+    }
+
+    // The samples a draw may write; -1 for all of them, which every mask with the target's samples set says. A target of one
+    // sample takes no mask, as in Direct3D 9.
+    static int MaskOf(int mask, int samples)
+    {
+        int all = (1 << samples) - 1;
+        return samples <= 1 || (mask & all) == all ? -1 : mask & all;
     }
 
     static Gpu.BlendState BlendOf(long key) => new()
@@ -827,6 +847,15 @@ internal sealed unsafe partial class VulkanDevice
             var layout = layouts[key.Layout];
             int streamsUsed = layout.Length;
             var bindingDescriptions = stackalloc VkVertexInputBindingDescription[streamsUsed + 1];
+            // Instance data that advances once in several instances.
+            var divisors = stackalloc VkVertexInputBindingDivisorDescription[streamsUsed + 1];
+            var rates = new VkPipelineVertexInputDivisorStateCreateInfo { VertexBindingDivisors = divisors };
+            for (int i = 0; i < streamsUsed; i++)
+            {
+                if (layout[i].Frequency <= 1) continue;
+                if (!instanceRates) throw new NotSupportedException("This device has no instance frequency above 1 (VK_KHR_vertex_attribute_divisor).");
+                divisors[rates.VertexBindingDivisorCount++] = new VkVertexInputBindingDivisorDescription { Binding = i, Divisor = layout[i].Frequency };
+            }
             for (int i = 0; i < streamsUsed; i++)
                 bindingDescriptions[i] = new VkVertexInputBindingDescription
                 {
@@ -862,6 +891,7 @@ internal sealed unsafe partial class VulkanDevice
             }
             var vertexInput = new VkPipelineVertexInputStateCreateInfo
             {
+                Next = rates.VertexBindingDivisorCount > 0 ? &rates : null,
                 VertexBindingDescriptionCount = streamsUsed + (zerosUsed ? 1 : 0),
                 VertexBindingDescriptions = bindingDescriptions,
                 VertexAttributeDescriptionCount = vs.Inputs.Length,
@@ -874,8 +904,8 @@ internal sealed unsafe partial class VulkanDevice
                 PolygonMode = key.Fill == (int) FillMode.WireFrame ? VkPolygonMode.Line : VkPolygonMode.Fill,
                 LineWidth = 1,
             };
-            var mask = (uint) multiSampleMask;
-            var multisample = new VkPipelineMultisampleStateCreateInfo { RasterizationSamples = Formats.Samples(samples) };
+            var mask = new VkSampleMask((uint) key.SampleMask);
+            var multisample = new VkPipelineMultisampleStateCreateInfo { RasterizationSamples = Formats.Samples(samples), SampleMask = key.SampleMask == -1 ? null : &mask };
             var depthState = new VkPipelineDepthStencilStateCreateInfo();
 
             var blendAttachments = stackalloc VkPipelineColorBlendAttachmentState[4];

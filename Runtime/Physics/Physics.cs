@@ -45,13 +45,28 @@ public partial class CollisionWorld
     internal bool HasSupport(RigidBody body,Vector3 up,float tolerance,float minimumDot,int mask)=>
         SupportLayers(body,up,tolerance,minimumDot,mask,true)!=0;
 
-    /// The layers (bits of mask) of every body that holds this one up, from one cast. With firstOnly the cast
+    /// The layers (bits of mask) of every body that holds this one up, from two casts. With firstOnly the cast
     /// stops at the first support, so the result has one bit or none.
     internal int SupportLayers(RigidBody body,Vector3 up,float tolerance,float minimumDot,int mask,bool firstOnly=false)
     {
         up=up.normalized;
         using var shape=RetainBodyShape(body,up*tolerance,out var probe);
-        var cast=probe.Cast(up*(-2*tolerance));
+        int found=Supports(body,probe.Cast(up*(-2*tolerance)),up,minimumDot,mask,firstOnly);
+        if(found!=0&&firstOnly)return found;
+        // Two sides in one plane, as of equal crates stacked flush: the sweep may name the side's normal for a body that
+        // is below, or miss it. A shape a little smaller, its underside where it was, has no side there; walls it does not meet.
+        const float Less=.02f;
+        var bounds=probe.Shape.GetWorldSpaceBounds(probe.Pose,float3.One);
+        Vector3 low=Managed(bounds.Min),high=Managed(bounds.Max),half=(high-low)*.5f;
+        var centre=new Vector3(probe.Pose.M41,probe.Pose.M42,probe.Pose.M43);
+        float under=Vector3.Dot(centre-(low+high)*.5f,up)+MathF.Abs(half.x*up.x)+MathF.Abs(half.y*up.y)+MathF.Abs(half.z*up.z);
+        var smaller=new Probe(probe.Shape,probe.Pose*float4x4.CreateTranslation(Native(up*(-under*Less))));
+        return found|Supports(body,smaller.Cast(up*(-2*tolerance),1-Less),up,minimumDot,mask,firstOnly);
+    }
+
+    // One cast of SupportLayers.
+    private int Supports(RigidBody body,in RShapeCast cast,Vector3 up,float minimumDot,int mask,bool firstOnly)
+    {
         var work=scratch.Value;
         work.Exclusion.Id=body.Id;
         var filter=Filter(mask,QueryTriggerInteraction.Ignore);
@@ -248,8 +263,8 @@ public partial class CollisionWorld
             Shape = shape;
             Pose = float4x4.CreateFromQuaternion(Native(q))*float4x4.CreateTranslation(Native(at));
         }
-        public RShapeCast Cast(Vector3 delta) => new() {Shape=Shape, Scale=float3.One, CenterOfMassStart=Pose,
-            Direction=Native(delta), ShapeWorldBounds=Shape.GetWorldSpaceBounds(Pose,float3.One)};
+        public RShapeCast Cast(Vector3 delta,float scale=1) => new() {Shape=Shape, Scale=float3.One*scale, CenterOfMassStart=Pose,
+            Direction=Native(delta), ShapeWorldBounds=Shape.GetWorldSpaceBounds(Pose,float3.One*scale)};
     }
     internal Probe CapsuleProbe(Vector3 a,Vector3 b,float radius)
     {

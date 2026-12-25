@@ -168,6 +168,35 @@ static class GpuBufferTests
         }
     }
 
+    /// <summary>A stream that moves on once in several instances.</summary>
+    [Test(Gpu = true)]
+    public static void InstanceDataMayServeSeveralInstances()
+    {
+        if (GpuLabShader.Effect is not { } lab) return;
+        var gpu = GpuLab.Device;
+        using var target = GpuLab.Target(4, 1);
+        using var mesh = Mesh(gpu, out var indices);
+        using (indices)
+        using (var instances = new VertexBuffer(gpu, Instance.Declaration, 4, BufferUsage.WriteOnly))
+        {
+            // Both rows of a place are the same but for the colour: with a rate of two the first two instances are one place.
+            Color[] tints = [Color.Yellow, Color.Red, Color.Lime, Color.Blue];
+            instances.SetData([.. tints.Select((t, i) => new Instance(new Vector4(-.75f + i * .5f, 0, .25f, 1), t))]);
+            foreach (int rate in new[] { 2, 1, 3 })
+            {
+                gpu.SetRenderTarget(target);
+                gpu.Clear(Color.Black);
+                gpu.SetVertexBuffers(new VertexBufferBinding(mesh), new VertexBufferBinding(instances, 0, rate));
+                gpu.Indices = indices;
+                lab.CurrentTechnique = lab.Techniques["Instances"];
+                lab.CurrentTechnique.Passes[0].Apply();
+                gpu.DrawInstancedPrimitives(PrimitiveType.TriangleList, 0, 0, 4, 0, 2, 4);
+                var p = GpuLab.Pixels(target);
+                for (int i = 0; i < 4; i++) Check.That(p[i] == (i <= 3 / rate ? tints[i] : Color.Black), $"every {rate}, column {i}: {p[i]}");
+            }
+        }
+    }
+
     static VertexBuffer Mesh(GraphicsDevice gpu, out IndexBuffer indices)
     {
         var mesh = new VertexBuffer(gpu, VertexPositionColorTexture.VertexDeclaration, 4, BufferUsage.WriteOnly);

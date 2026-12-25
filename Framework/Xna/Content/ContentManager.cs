@@ -530,7 +530,10 @@ namespace Microsoft.Xna.Framework.Content
 					{
 						break;
 					}
-					dec.Decompress(compressedStream, block_size, decompressedStream, frame_size);
+					if (dec.Decompress(compressedStream, block_size, decompressedStream, frame_size) != 0)
+					{
+						throw new ContentLoadException("Decompression of " + originalAssetName + " failed: its data is damaged.");
+					}
 					pos += block_size;
 					decodedBytes += frame_size;
 					/* Reset the position of the input just in case the bit

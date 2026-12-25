@@ -571,4 +571,69 @@ static class NetStateSyncTests
         int right = truth.Count(t => game.Got.TryGetValue(t.Key, out long got) && got == t.Value);
         Check.That(truth.Count > 100 && right > 100, $"the server played {right} of {truth.Count} inputs");
     }
+
+    /// <summary>Events go reliably and may come long after the ghost has gone, or for one whose snapshot never came: no empty ghost stays.</summary>
+    [Test]
+    public static void ALateEventLeavesNoEmptyGhost()
+    {
+        int late = 0;
+        for (ulong seed = 40; seed < 44; seed++)
+        {
+            var s = new Session(seed, 1, NetworkConditions.Create(0.05, 0.02, 0.35, 0));
+            s.Run(60);
+            var random = new Random((int)seed);
+            var doomed = new List<int>();
+            s.Game.Extra = (world, tick) =>
+            {
+                foreach (int id in doomed) { s.Game.Ghosts.Release(world.Get<NetworkId>(id).Value); world.Delete(id); }
+                doomed.Clear();
+                if (tick % 3 != 0 || tick > 400) return;
+                // It says something in its last ticks; many are gone before a snapshot of them arrives.
+                int drone = world.Create(); world.Add(drone, new Drone()); s.Game.Ghosts.Register(drone);
+                world.Add(drone, new Boom { Power = 1 });
+                doomed.Add(drone);
+            };
+            s.Run(400);
+            s.Net.Conditions = NetworkConditions.Create(0.02, 0, 0, 0);
+            s.Run(300);
+            var client = s.Players[0].Client;
+            Check.That(client.Ghosts.Count == 1, $"seed {seed}: only the player's avatar is left, not {client.Ghosts.Count}");
+            Check.That(client.EventsReceived + client.EventsDropped == s.Server.EventsQueued, "every event came, shown or not");
+            late += (int)client.EventsDropped;
+        }
+        Check.That(late > 20, $"{late} came too late");
+    }
+
+    /// <summary>The same client object connects again: what died in between is gone, what lives is there once, and it plays on.</summary>
+    [Test]
+    public static void AClientThatConnectsAgainStartsAnew()
+    {
+        var s = new Session(50, 1, NetworkConditions.Create(0.03, 0, 0, 0));
+        for (int i = 0; i < 6; i++) s.Game.AddDrone(s.Server.World);
+        s.Run(120);
+        var player = s.Players[0]; var client = player.Client;
+        Check.That(client.Ghosts.Count == 7, "all there");
+        client.Client.Disconnect();
+        s.Run(30);
+        for (int i = 0; i < 4; i++) { int id = s.Game.Drones[0]; s.Game.Drones.RemoveAt(0); s.Game.Ghosts.Release(s.Server.World.Get<NetworkId>(id).Value); s.Server.World.Delete(id); }
+        s.Run(30);
+        client.Connect(ServerAddress, s.Now);
+        s.Run(240);
+        Check.That(client.IsReady && client.Ghosts.Count == 3, $"two drones and itself, not {client.Ghosts.Count}");
+        int drones = 0; foreach (int id in client.World.Filter().With<Drone>().Build(gateSystem: false)) { drones++; Check.That(client.World.Get<Drone>(id).Beat > s.Server.Tick - 30, "kept up to date"); }
+        Check.That(drones == 2 && player.Mine() != 0 && client.LastInputLead is >= 1 and <= 6 && client.Reader.MissingBaselines == 0, $"{drones} drones, lead {client.LastInputLead}");
+    }
+
+    [Test]
+    public static void AnEventTooLargeForItsChannelIsCounted()
+    {
+        var config = new StateSyncConfig(); config.EventChannel.MaxMessageSize = 10;
+        var s = new Session(51, 1, NetworkConditions.Create(0.02, 0, 0, 0), config);
+        int drone = s.Game.AddDrone(s.Server.World);
+        s.Run(60);
+        bool once = true;
+        s.Game.Extra = (world, tick) => { if (once) world.Add(drone, new Boom()); once = false; };
+        s.Run(20);
+        Check.That(s.Server.EventsDropped == 1 && s.Server.EventsQueued == 0, $"{s.Server.EventsDropped} dropped");
+    }
 }

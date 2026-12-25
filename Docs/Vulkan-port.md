@@ -131,8 +131,13 @@ texture moved to a slot of its own (16–21) or to the vertex slots.
 - `BasicEffect` always lights per pixel.
 - Occlusion queries use Vulkan occlusion query pools (precise where the GPU supports it). Begin and End close the current
   render pass, so a query may span several passes; one still open at a submit (`Flush`, a frame end) carries on in the
-  next slot of its pool and the result sums them. A result is ready once that frame's fence has signalled; `PixelCount`
-  waits for it.
+  next slot of its pool and the result sums them. A result is ready once that frame's fence has signalled: ask `IsComplete`
+  first, as `PixelCount` throws before that.
+- `BlendState.MultiSampleMask` applies to multisampled targets. `RasterizerState.MultiSampleAntiAlias` has no effect: Vulkan has no way
+  to draw unsmoothed into a multisampled target, so draw such things into a target of one sample.
+- A texture that is a render target reads as black in the passes that draw to it, whatever slot it was left in.
+- `VertexBufferBinding.InstanceFrequency` above 1 needs `VK_KHR_vertex_attribute_divisor` (every desktop driver has it); without it the
+  draw throws.
 - `ClusteredLights.Build` dispatches the light culling: build the frame's lights before its first render pass, or the
   dispatch ends that pass and the next draw starts a new one.
 - `SoundEffectInstance.Apply3D` pans (OpenAL); one-shot and loop banks keep their APIs on OpenAL sources.

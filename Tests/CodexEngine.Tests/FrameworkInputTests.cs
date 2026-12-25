@@ -185,4 +185,15 @@ static class FrameworkInputTests
         Check.That(!Mouse.IsRelativeMouseModeEXT, "the pointer is free");
         Check.That(Keyboard.GetKeyNameEXT(Keys.A).Length > 0, "a key has a name");
     }
+
+    [Test]
+    public static void ThePadsDirectionsAreButtonsToo()
+    {
+        for (int i = 0; i < 16; i++)
+        {
+            var pad = new GamePadState(new GamePadThumbSticks(), new GamePadTriggers(), new GamePadButtons(Buttons.A), new GamePadDPad((ButtonState)(i & 1), (ButtonState)(i >> 1 & 1), (ButtonState)(i >> 2 & 1), (ButtonState)(i >> 3)));
+            Check.That(pad.IsButtonDown(Buttons.A) && pad.IsButtonDown(Buttons.DPadUp) == ((i & 1) != 0) && pad.IsButtonDown(Buttons.DPadDown) == ((i & 2) != 0)
+                && pad.IsButtonDown(Buttons.DPadLeft) == ((i & 4) != 0) && pad.IsButtonDown(Buttons.DPadRight) == ((i & 8) != 0), $"{i}: {pad.DPad}");
+        }
+    }
 }

@@ -193,4 +193,14 @@ static class FrameworkPackedVectorTests
         Same(float.PositiveInfinity); Same(float.NegativeInfinity); Same(float.Epsilon); Same(float.MaxValue);
         Check.That((new HalfSingle(float.NaN).PackedValue & 0x7C00) == 0x7C00 && (new HalfSingle(float.NaN).PackedValue & 0x3FF) != 0, "not a number stays none");
     }
+
+    [Test]
+    public static void EveryHalfUnpacks()
+    {
+        for (int bits = 0; bits < 65536; bits++)
+        {
+            float got = new HalfSingle { PackedValue = (ushort)bits }.ToSingle(), expected = (float)BitConverter.UInt16BitsToHalf((ushort)bits);
+            Check.That(got.Equals(expected), $"{bits:x4}: {got}, not {expected}");
+        }
+    }
 }

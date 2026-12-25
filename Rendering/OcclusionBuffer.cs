@@ -30,7 +30,9 @@ public struct Occluder
 /// from any thread. An occluder must be opaque everywhere and stand still for the frame.
 /// The image errs toward showing: a pixel holds the farthest depth its occluder reaches inside it, a sphere is
 /// tested by its nearest point over one more pixel on every side than it covers, and a triangle that crosses the
-/// near plane is left out.
+/// near plane is left out. A pixel is covered when its centre is, so what shows only through a slit between occluders
+/// narrower than one pixel of this image (1/256 of the screen's width as made by default) may count as hidden: leave out
+/// occluders with such gaps, or make the image larger.
 /// </summary>
 public sealed class OcclusionBuffer
 {

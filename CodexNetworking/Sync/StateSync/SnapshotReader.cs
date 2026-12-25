@@ -36,6 +36,9 @@ namespace CodexNetworking.Sync.StateSync
         private readonly int _maskWords;
         private MaskRing[] _masks = Array.Empty<MaskRing>(); // by net id
 
+        // By net id: 1 + the newest tick whose snapshot removed the ghost, or 0. Reliable events come late, after it.
+        private int[] _gone = Array.Empty<int>();
+
         private struct MaskRing
         {
             public int[] Ticks; // tick + 1; 0: none
@@ -77,6 +80,21 @@ namespace CodexNetworking.Sync.StateSync
         public int LastMissingBaselineTick { get; private set; }
         public bool LastMissingWasKnown { get; private set; }
         public bool LastMissingWasApply { get; private set; }
+
+        /// <summary>
+        /// A snapshot of <paramref name="tick"/> or a later one removed the ghost: what was sent about it at that tick (an
+        /// event) speaks of a ghost that is no more, or of an earlier one with its id.
+        /// </summary>
+        public bool WasRemovedSince(uint netId, int tick) => netId < _gone.Length && _gone[netId] > tick;
+
+        /// <summary>Forgets everything received, for a new session with a server.</summary>
+        public void Reset()
+        {
+            for (uint netId = 0; netId < Math.Max(_masks.Length, _gone.Length); netId++)
+                _registry.ForgetGhost(_history, netId);
+            Array.Clear(_masks);
+            Array.Clear(_gone);
+        }
 
         public void ResetStats()
         {
@@ -136,7 +154,7 @@ namespace CodexNetworking.Sync.StateSync
                     return false;
                 if (kind == 0)
                 {
-                    Despawn(world, map, netId, apply);
+                    Despawn(world, map, netId, header.Tick, apply);
                     continue;
                 }
                 int baselineTick = -1;
@@ -256,8 +274,11 @@ namespace CodexNetworking.Sync.StateSync
             return true;
         }
 
-        private void Despawn(EcsWorld world, GhostMap map, uint netId, bool apply)
+        private void Despawn(EcsWorld world, GhostMap map, uint netId, int tick, bool apply)
         {
+            if (netId >= _gone.Length)
+                Array.Resize(ref _gone, Math.Max((int)netId + 1, Math.Max(256, _gone.Length * 2)));
+            _gone[netId] = Math.Max(_gone[netId], tick + 1);
             // A despawn in a snapshot that is only recorded (it arrived out of order) changes
             // nothing: either a newer snapshot already removed the ghost, or the ghost came back
             // into view since (see SnapshotWriter.DespawnIrrelevant) and its newer values, the

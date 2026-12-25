@@ -183,6 +183,9 @@ namespace CodexNetworking.Transport.Reliable
             return true;
         }
 
+        /// <summary>Counts a message its sender could not even make for this channel.</summary>
+        internal void Refuse() => Refused++;
+
         private void Wait(ReadOnlySpan<byte> message)
         {
             if (_waitingCount == _waiting.Length)

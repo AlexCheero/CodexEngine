@@ -92,7 +92,8 @@ namespace CodexNetworking.Sync.StateSync
         public GhostMap Ghosts => _map;
         public SnapshotReader Reader => _reader;
 
-        /// <summary>True once the first snapshot arrived and the local simulation runs.</summary>
+        /// <summary>True once the first snapshot arrived and the local simulation runs; false again from a reconnect to its first
+        /// snapshot, which finds none of the last session's ghosts.</summary>
         public bool IsReady => _started;
 
         /// <summary>Client slot on the server, or -1 before the first snapshot.</summary>
@@ -129,7 +130,7 @@ namespace CodexNetworking.Sync.StateSync
         /// <summary>Event components received and applied.</summary>
         public long EventsReceived { get; private set; }
 
-        /// <summary>Events dropped because their ghost is not on this client (see <see cref="StateSyncConfig.EventsCreateGhosts"/>).</summary>
+        /// <summary>Events dropped because their ghost is gone, or not on this client (see <see cref="StateSyncConfig.EventsCreateGhosts"/>).</summary>
         public long EventsDropped { get; private set; }
 
         public void Connect(in Address server, double now) => _client.Connect(server, now);
@@ -213,11 +214,31 @@ namespace CodexNetworking.Sync.StateSync
                 _messages.PacketDropped();
         }
 
-        // A new session numbers its reliable messages from zero on both ends (the server resets its channels too).
+        // A new session numbers its reliable messages from zero on both ends (the server resets its channels too), and the
+        // server tells nothing of what it removed in between: the ghosts of the last session go, the first snapshot starts anew.
         public override void OnConnected(int connection)
         {
+            if (_started)
+                ForgetSession();
             _events.Reset();
             _messages.Reset();
+        }
+
+        private void ForgetSession()
+        {
+            for (uint netId = 1; netId <= _map.MaxId; netId++)
+            {
+                if (!_map.TryGetEntity(netId, out Entity entity))
+                    continue;
+                _loop.World.Delete((int)(uint)entity.Val);
+                _map.Remove(netId);
+            }
+            _reader.Reset();
+            _inputs.Clear();
+            _eventRemovalCount = 0;
+            _started = false;
+            _lastAppliedTick = -1;
+            ClientIndex = -1;
         }
 
         public override void OnPacketAcked(int connection, ushort sequence) => _messages.OnPacketAcked(sequence);
@@ -341,7 +362,7 @@ namespace CodexNetworking.Sync.StateSync
             while (_events.TryPeek(out ReadOnlySpan<byte> message))
             {
                 var reader = new BitReader(message);
-                if (!reader.ReadUInt32(out uint netId) || netId == 0 || netId >= _map.IdLimit || !reader.ReadBits(8, out uint rawIndex) || !reader.ReadInt32(out _))
+                if (!reader.ReadUInt32(out uint netId) || netId == 0 || netId >= _map.IdLimit || !reader.ReadBits(8, out uint rawIndex) || !reader.ReadInt32(out int tick))
                 {
                     _events.Dequeue();
                     continue;
@@ -350,6 +371,12 @@ namespace CodexNetworking.Sync.StateSync
                 if (index >= _registry.Count || !_registry.IsEventAt(index))
                 {
                     _events.Dequeue();
+                    continue;
+                }
+                if (_reader.WasRemovedSince(netId, tick))
+                {
+                    _events.Dequeue(); // it came after its ghost had gone
+                    EventsDropped++;
                     continue;
                 }
                 int entityId;

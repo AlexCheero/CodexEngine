@@ -215,6 +215,13 @@ public sealed class JointRange
         {
             if (twist > CentreTwistHi) CentreTwistHi = twist;
             if (twist < CentreTwistLo) CentreTwistLo = twist;
+            // (an edge that twists less pulls the range in on the way out to it: the centre makes up for that)
+            if (twisted[k])
+            {
+                float top = Lerp(CentreTwistHi, TwistHi[k], share), bottom = Lerp(CentreTwistLo, TwistLo[k], share);
+                if (twist > top) CentreTwistHi += (twist - top) / (1 - share);
+                if (twist < bottom) CentreTwistLo -= (bottom - twist) / (1 - share);
+            }
             return;
         }
         // the edge such that the range between the centre's and it holds the twist here

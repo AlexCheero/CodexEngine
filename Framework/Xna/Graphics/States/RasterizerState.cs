@@ -51,6 +51,7 @@ namespace Microsoft.Xna.Framework.Graphics
 			}
 		}
 
+		/// <summary>Kept for XNA's sake, without effect: a multisampled target is always drawn to with all its samples.</summary>
 		public bool MultiSampleAntiAlias
 		{
 			get

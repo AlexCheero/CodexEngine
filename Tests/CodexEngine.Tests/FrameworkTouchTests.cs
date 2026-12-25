@@ -228,4 +228,14 @@ static class FrameworkTouchTests
         var able = TouchPanel.GetCapabilities();
         Check.That(able.MaximumTouchCount == (able.IsConnected ? 4 : 0), "what the panel can");
     }
+
+    [Test]
+    public static void AGesturesTimeIsInMilliseconds()
+    {
+        Reset(GestureType.Tap);
+        long before = Environment.TickCount64;
+        Press(1, 100, 100); Release(1, 100, 100);
+        double at = Read().Single().Timestamp.TotalMilliseconds;
+        Check.That(at >= before - 1 && at <= Environment.TickCount64 + 1, $"{at} ms, not {before}");
+    }
 }

@@ -383,6 +383,8 @@ namespace CodexNetworking.Serialization.Generation
                 s.Append(pad).Append("writer.WriteUInt64((ulong)").Append(expr).AppendLine(");");
                 return;
             }
+            if (signed && bits == 1)
+                throw new InvalidOperationException(expr + ": one bit of a signed integer says 0 or -1; give it [NetBits(2)], [NetRange(0, 1)], or make it unsigned or a bool");
             if (signed)
                 s.Append(pad).Append("writer.WriteSignedBits((int)").Append(expr).Append(", ").Append(bits).AppendLine(");");
             else

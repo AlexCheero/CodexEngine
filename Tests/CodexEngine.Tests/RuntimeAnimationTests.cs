@@ -254,4 +254,22 @@ static class RuntimeAnimationTests
             Check.That(refused, $"'{text}' is refused by name");
         }
     }
+
+    /// <summary>A twist at a small swing, where the edge that way was seen to twist less.</summary>
+    [Test]
+    public static void ARangeHoldsATwistNearItsCentre()
+    {
+        var random = new Random(6);
+        for (int round = 0; round < 500; round++)
+        {
+            var r = new JointRange { Kind = JointKind.Ball };
+            var reached = new bool[JointRange.Slices]; var twisted = new bool[JointRange.Slices];
+            int k = random.Next(JointRange.Slices); float way = k * 360f / JointRange.Slices, far = 40 + random.NextSingle() * 60;
+            r.Grow(way, far, random.NextSingle() * 20 - 10, reached, twisted);
+            float near = far * random.NextSingle() * .49f, twist = random.NextSingle() * 120 - 60;
+            r.Grow(way, near, twist, reached, twisted);
+            Check.That(r.TwistExcess(way, near, twist) < .01f, $"{twist} at {near} of {far}: over by {r.TwistExcess(way, near, twist)}");
+            Check.That(Math.Max(r.CentreTwistHi, -r.CentreTwistLo) < 125, "and not far more");
+        }
+    }
 }

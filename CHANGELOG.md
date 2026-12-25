@@ -32,10 +32,25 @@ tried and what not is in `Docs/FullEngine.md`.
 - Networking, repaired: a link that connects again gets a new session under its old peer index; a player may rejoin a replayed game more than once (up to `MaxIntervalsPerPeer`);
   events beyond the reliable window wait (`ReliableChannelConfig.Backlog`) and lost ones are counted (`StateSyncServer.EventsDropped`); a slow reader of a
   reliable channel no longer stops it; ghosts are despawned though the transport gave up the packet that brought them; inputs too large to repeat in one
-  packet are sent; "server full" is said again when it was lost; replayed packets keep no session alive; damaged packets allocate nothing large.
+  packet are sent; "server full" is said again when it was lost; replayed packets keep no session alive; damaged packets allocate nothing large;
+  an event that comes after its ghost has gone makes no empty ghost and is counted (`StateSyncClient.EventsDropped`), as is one too large for its channel;
+  a `BitWriter` that has no room for a number writes no part of it.
+- AI, physics and tools, repaired: `GoapPlanner` finds the cheapest plan also when an action gives many facts; of several enablers a `UtilitySelector` takes the
+  best; equal boxes stacked flush support each other (`SupportLayers`); a `JointRange` holds every twist it grew from; a stopped flow field stays
+  empty; `ConsoleSession.RunScripted` is heard by the listener; a timeline's key is not dragged onto another; a new export drops the old one's symbols.
+- Framework, repaired: sources of sounds nobody holds are freed; `MusicPlayer.Playing` names what is heard, not what is read ahead; a WAV's loop has its last
+  frame; the D-pad in a `GamePadState` made by hand; packed `.xnb` files with x86 code, and damaged ones refused; infinite halves; gesture times.
+- Drawing: `BlendState.MultiSampleMask` and an instance frequency above 1 work (`Docs/Vulkan-port.md`); entries of a material library may leave things out;
+  the validation layer has nothing to say about the engine's own tests.
 
 **Breaks**
 
+- `StateSyncClient`: connecting again empties its world of the last session's ghosts; they stayed for ever if they died in between.
+- `EventWriter` takes one more argument, `Action<uint> queued`. Only code that registers its own instead of `[EventComponent]` notices.
+- `Fix64.Asin`, `Acos` (near ±1) and `Sqrt` (above about 2^31) give other, exact values: peers and replays need the same build.
+- `NetSerializerGenerator` refuses `[NetBits(1)]` on a signed integer, which could only hold 0 and -1: use an unsigned one.
+- A texture reads as black in the passes that draw to it; what it read before was undefined.
+- The loop of a `SoundEffect` read from a WAV is one frame longer: the file names its last frame, not the one after.
 - Network ids stay under `NetworkId.DefaultLimit` (1,048,576): clients refuse higher ones and `GhostTable.Register` throws. Only a server that never set
   `GhostTable.Gate`, so that no id comes back, can reach it: set the gate, or raise `GhostTable.IdLimit` and `StateSyncConfig.NetworkIdLimit` together.
 - `InputSyncClientLink` calls its session factory again after a reconnect: it has to return a session with a new initial world each time.

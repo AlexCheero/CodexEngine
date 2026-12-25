@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Content;
@@ -233,7 +234,7 @@ static class FrameworkContentTests
         file.Shared = 1;
         Thing(file.Object(2), 1, "part");
         file.Object(1).Write(0).Write(false).Object(4).Write("a word");
-        Check.That(Thrown(() => Load<ContentPart>(file)) is ArgumentException or ContentLoadException, "one of another type is refused");
+        Check.That(Thrown(() => Load<ContentPart>(file)) is ContentLoadException, "one of another type is refused");
     }
 
     [Test]
@@ -443,9 +444,13 @@ static class FrameworkContentTests
             }
         }
 
+        /// <summary>The size of the program whose calls it says were made absolute; 0: none.</summary>
+        public int Program;
+
         public (byte[] Plain, byte[] Packed) Make(int total, params int[] kinds)
         {
-            Bits(0, 1);
+            Bits(Program != 0 ? 1 : 0, 1);
+            if (Program != 0) { Bits(Program >> 16, 16); Bits(Program & 0xffff, 16); }
             for (int i = 0; plain.Count < total; i++)
             {
                 int left = total - plain.Count, size = Math.Min(left, random.Next(1, 30000)), kind = kinds[i % kinds.Length];
@@ -491,6 +496,37 @@ static class FrameworkContentTests
                 int wrong = Enumerable.Range(0, total).FirstOrDefault(i => got[i] != plain[i], -1);
                 Check.That(wrong < 0, $"{name}, seed {seed}: byte {wrong} of {total}");
             }
+    }
+
+    /// <summary>A file with x86 code in it: the calls' targets come back relative.</summary>
+    [Test]
+    public static void CallsOfPackedProgramsAreMadeRelative()
+    {
+        foreach (int kind in new[] { 1, 2, 3 })
+            for (int seed = 0; seed < 4; seed++)
+            {
+                int total = seed == 0 ? 9 : 80000 + seed * 5000, program = seed == 3 ? int.MaxValue : 0x40000000, calls = 0;
+                var (plain, packed) = new Lzx(220 + seed) { Program = program }.Make(total, kind);
+                for (int frame = 0; frame < total; frame += 0x8000)
+                    for (int at = frame, end = Math.Min(total, frame + 0x8000) - 10; at < end; at++)
+                    {
+                        if (plain[at] != 0xE8) continue;
+                        long to = BinaryPrimitives.ReadInt32LittleEndian(plain.AsSpan(at + 1));
+                        if (to >= -at && to < program) { BinaryPrimitives.WriteInt32LittleEndian(plain.AsSpan(at + 1), (int)(to < 0 ? to + program : to - at)); calls++; }
+                        at += 4;
+                    }
+                Check.That(seed == 0 || kind != 3 || calls > 20, $"{calls} calls");
+                Check.That(Unpack(packed, total).AsSpan().SequenceEqual(plain), $"kind {kind}, seed {seed}");
+            }
+    }
+
+    [Test]
+    public static void ADamagedFileIsRefusedByName()
+    {
+        // Frames whose first block is of a kind there is not.
+        byte[] Pack(byte[] plain) { byte[] block = new byte[40]; block[1] = 0x70; return [0xFF, (byte)(plain.Length >> 8), (byte)plain.Length, 0, 40, .. block]; }
+        using var content = new Memory { Files = { ["bad"] = new Xnb("StringReader").Object(1).Write("a word").Packed(Pack) } };
+        Check.That(Thrown(() => content.Load<string>("bad")) is ContentLoadException e && e.Message.Contains("bad"), "it says which");
     }
 
     [Test]

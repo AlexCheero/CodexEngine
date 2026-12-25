@@ -294,4 +294,20 @@ static class RenderingDataTests
             Check.That(MathF.Abs(c.W - 12) < 1e-3f && MathF.Abs(c.X / c.W * .5f + .5f - uv.X) < 1e-4f && MathF.Abs(.5f - c.Y / c.W * .5f - uv.Y) < 1e-4f, $"{uv}: {c}");
         }
     }
+
+    [Test]
+    public static void AMaterialsEntryMayLeaveThingsOut() => RenderingTextureTests.InFolder(folder =>
+    {
+        string path = Path.Combine(folder, "m.json");
+        File.WriteAllText(path, """{"materials": [{"name": "a", "texture": "a.png"}, {"texture": "b.png", "normal": "b_n", "metallic": 1, "bump": 0.5}, {}]}""");
+        var all = SurfaceMaterials.Load(path);
+        var a = all.Find("a", Vector4.One); var b = all.Find("b", Vector4.One);
+        Check.That((a.Normal, a.Mask, a.Glow) == (SurfaceMaterial.Plain.Normal, SurfaceMaterial.Plain.Mask, SurfaceMaterial.Plain.Glow) && a.Factors.Z == 1, "nothing said, nothing there");
+        Check.That(b.Normal == "b_n" && b.Factors.X == 1, "what is said is taken");
+        foreach (string empty in new[] { "{}", "null", "{\"materials\": null}" })
+        {
+            File.WriteAllText(path, empty);
+            Check.That(SurfaceMaterials.Load(path).Find("a", Vector4.One) == SurfaceMaterial.Plain, empty);
+        }
+    });
 }

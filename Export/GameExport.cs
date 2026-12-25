@@ -430,6 +430,9 @@ public sealed class GameExport
         Directory.CreateDirectory(Path.GetDirectoryName(to));
         Directory.Move(part, to);
         if (symbols == null) return;
+        // (those of an earlier export that this one has no more would be taken for its own)
+        if (Directory.Exists(to + "-symbols"))
+            foreach (string old in Directory.GetFiles(to + "-symbols", "*.pdb", SearchOption.AllDirectories)) File.Delete(old);
         foreach (var (path, data) in symbols)
         {
             string file = Path.Combine(to + "-symbols", path);

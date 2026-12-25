@@ -705,4 +705,25 @@ static class RuntimeNavigationTests
         }
         finally { File.Delete(path); }
     }
+
+    /// <summary>Stopped or started again at any moment, a field holds nothing of the run before.</summary>
+    [Test]
+    public static void AStoppedFieldStaysEmpty()
+    {
+        var grid = Open(6, 6);
+        using var field = new DynamicFlowField(grid);
+        var random = new Random(8);
+        var danger = new Vector3(48.5f, 0, 48.5f);
+        for (int i = 0; i < 150; i++)
+        {
+            field.StartFlee(danger, 10);
+            Thread.SpinWait(random.Next(60000));
+            field.Stop();
+            for (int look = 0; look < 20; look++)
+            {
+                Check.That(field.ChunksDone == 0 && !field.Ready(danger), $"round {i}: {field.ChunksDone} chunks came after the end");
+                Thread.SpinWait(500);
+            }
+        }
+    }
 }

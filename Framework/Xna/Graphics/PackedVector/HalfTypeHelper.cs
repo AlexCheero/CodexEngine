@@ -78,7 +78,12 @@ namespace Microsoft.Xna.Framework.Graphics.PackedVector
 			uint mantissa = (uint)(value & 1023);
 			uint exp = 0xfffffff2;
 
-			if ((value & 0x7C00) == 0)
+			if ((value & 0x7C00) == 0x7C00)
+			{
+				// Infinity, or not a number.
+				rst = (uint) ((value & 0x8000) << 16) | 0x7F800000 | (mantissa << 13);
+			}
+			else if ((value & 0x7C00) == 0)
 			{
 				if (mantissa != 0)
 				{

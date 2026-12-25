@@ -24,6 +24,8 @@ internal sealed class PipelineRecipe
     public (int Stride, int Frequency, VertexElement[] Elements)[] Layout;
     public long Blend;
     public int Color0, Color1, Color2, Color3, Depth, Samples, Topology, Fill;
+    /// <summary>The samples written, -1 for all.</summary>
+    public int SampleMask;
     /// <summary>Runs, as loaded, that loaded its effect without drawing with it.</summary>
     public int Idle;
     /// <summary>Drawn with in this run; <see cref="Broken"/>: failed to build, dropped at the next save.</summary>
@@ -165,7 +167,7 @@ internal sealed unsafe partial class VulkanDevice
     static PipelineRecipe ParseRecipe(string id)
     {
         var f = id.Split('|');
-        if (f.Length != 13) return null;
+        if (f.Length is not (13 or 14)) return null;
         try
         {
             static int I(string s) => int.Parse(s, NumberStyles.Integer, CultureInfo.InvariantCulture);
@@ -176,7 +178,7 @@ internal sealed unsafe partial class VulkanDevice
                 Layout = ParseLayout(f[3]),
                 Blend = long.Parse(f[4], NumberStyles.Integer, CultureInfo.InvariantCulture),
                 Color0 = I(f[5]), Color1 = I(f[6]), Color2 = I(f[7]), Color3 = I(f[8]),
-                Depth = I(f[9]), Samples = I(f[10]), Topology = I(f[11]), Fill = I(f[12]),
+                Depth = I(f[9]), Samples = I(f[10]), Topology = I(f[11]), Fill = I(f[12]), SampleMask = f.Length > 13 ? I(f[13]) : -1,
             };
         }
         catch (FormatException) { return null; }
@@ -235,6 +237,7 @@ internal sealed unsafe partial class VulkanDevice
             p.Fingerprint, p.Shaders[key.Vertex].Name, key.Fragment >= 0 ? p.Shaders[key.Fragment].Name : "", layoutTexts[key.Layout],
             key.Blend.ToString(inv), key.Color0.ToString(inv), key.Color1.ToString(inv), key.Color2.ToString(inv), key.Color3.ToString(inv),
             key.Depth.ToString(inv), key.Samples.ToString(inv), key.Topology.ToString(inv), key.Fill.ToString(inv));
+        if (key.SampleMask != -1) id += "|" + key.SampleMask.ToString(inv);
         if (!recipes.TryGetValue(id, out var r))
         {
             r = ParseRecipe(id);
@@ -277,7 +280,7 @@ internal sealed unsafe partial class VulkanDevice
             int fragment = -1;
             if (r.Fragment.Length > 0 && (fragment = p.FindShader(r.Fragment, VkShaderStageFlags.FragmentBit)) < 0) continue;
             var key = new PipelineKey(p.Id, vertex, fragment, LayoutIndex(r.Layout), r.Blend, r.Color0, r.Color1, r.Color2, r.Color3,
-                r.Depth, r.Samples, r.Topology, r.Fill);
+                r.Depth, r.Samples, r.Topology, r.Fill, r.SampleMask);
             if (pipelines.ContainsKey(key)) continue;
             try { pipelines.Add(key, new PipelineEntry(CreatePipeline(p, key), r)); }
             catch (InvalidOperationException) { r.Broken = true; }

@@ -125,6 +125,19 @@ namespace CodexNetworking.Serialization
         /// </summary>
         public bool WriteVar(uint value, int naturalBits)
         {
+            int start = BitsWritten;
+            return VarParts(value, naturalBits) || Undo(start);
+        }
+
+        // A value of several parts goes whole or not at all: takes back the parts that did fit. Always false.
+        private bool Undo(int start)
+        {
+            Seek(start);
+            return false;
+        }
+
+        private bool VarParts(uint value, int naturalBits)
+        {
             if (naturalBits > 4 && value < 1u << 4)
                 return WriteBool(false) && WriteBits(value, 4);
             if (naturalBits > 4)
@@ -148,6 +161,12 @@ namespace CodexNetworking.Serialization
         /// </summary>
         public bool WriteRelative(uint now, uint before, int bits)
         {
+            int start = BitsWritten;
+            return RelativeParts(now, before, bits) || Undo(start);
+        }
+
+        private bool RelativeParts(uint now, uint before, int bits)
+        {
             if (bits <= 8)
                 return WriteBits(now, bits);
             long change = (long)now - before;
@@ -168,10 +187,11 @@ namespace CodexNetworking.Serialization
         /// </summary>
         public bool WriteTickTime(double value, double step)
         {
+            int start = BitsWritten;
             double k = Math.Round(value / step);
             if (Math.Abs(k) < 1 << 30 && BitConverter.DoubleToInt64Bits((int)k * step) == BitConverter.DoubleToInt64Bits(value))
-                return WriteBool(true) && WriteVar(ZigZag((int)k), 32);
-            return WriteBool(false) && WriteInt64(BitConverter.DoubleToInt64Bits(value));
+                return WriteBool(true) && WriteVar(ZigZag((int)k), 32) || Undo(start);
+            return WriteBool(false) && WriteInt64(BitConverter.DoubleToInt64Bits(value)) || Undo(start);
         }
 
         /// <summary>Pads with zero bits up to the next byte boundary.</summary>

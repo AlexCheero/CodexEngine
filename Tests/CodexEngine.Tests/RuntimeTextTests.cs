@@ -139,4 +139,21 @@ static class RuntimeTextTests
         Check.That(names.Of(new InputBinding { Control = InputControl.E, Gesture = InputGesture.Hold, With = InputControl.LeftShift }) == "Halten Umschalt + E", names.Of(new InputBinding { Control = InputControl.E, Gesture = InputGesture.Hold, With = InputControl.LeftShift }));
         Check.That(names.Of(new InputBinding { Control = InputControl.F, Gesture = InputGesture.DoubleTap }) == "2 × F" && names.Of(new InputBinding { Up = InputControl.W, Left = InputControl.A, Down = InputControl.S, Right = InputControl.D }) == "W A S D" && names.Of(default(InputBinding)) == "", "gestures and parts");
     }
+
+    [Test]
+    public static void AScriptedConsoleIsHeardAndCompletesInEveryCulture()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("hu-HU"); // (where "cs" is a letter of its own)
+            var commands = new ConsoleCommands(); commands.Add("csay", "csay <what>", "says", (w, to) => to.Add("said " + string.Join(' ', w)));
+            var session = new ConsoleSession(commands);
+            var heard = new List<string>(); session.Listener = heard.Add;
+            session.RunScripted(["csay hello", " "], _ => { });
+            Check.That(heard.SequenceEqual(["> csay hello", "said hello"]), string.Join("; ", heard));
+            Check.That(session.Commands.Complete("c").SequenceEqual(["csay"]), "a word that begins with half a letter");
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+    }
 }

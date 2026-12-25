@@ -308,9 +308,8 @@ static class AudioVoicesTests
             player.Play(new MusicPlaylist([folder["short.wav"], folder["second.wav"]], again: false), cross, 0);
             var heard = new List<string>();
             Check.That(Quiet.Until(() => { player.Update(.005f); if (player.Playing is { } now && !heard.Contains(now)) heard.Add(now); return player.Playing == null; }), "it ends");
-            // (without a pause between them the next is taken, and named, before the first is heard to its end)
-            if (cross == 0) heard.Remove(folder["short.wav"]); else Check.That(heard.Remove(folder["short.wav"]), "the first");
-            Check.That(heard.SequenceEqual([folder["second.wav"]]) && player.Error == null, $"one after the other, {cross} s across: {string.Join(", ", heard)} {player.Error}");
+            // (without a pause between them the next is read ahead; what is named is what is heard)
+            Check.That(heard.SequenceEqual([folder["short.wav"], folder["second.wav"]]) && player.Error == null, $"one after the other, {cross} s across: {string.Join(", ", heard)} {player.Error}");
         }
     }
 
@@ -320,5 +319,44 @@ static class AudioVoicesTests
         if (!Quiet.Ready()) return;
         AudioOutput.Paused = true; bool could = AudioOutput.Paused; AudioOutput.Paused = false;
         Check.That(could && !AudioOutput.Paused, "held and let go");
+    }
+
+    /// <summary>Sounds nobody holds any more: their sources and their places on the effect's list go too.</summary>
+    [Test]
+    public static void SoundsLetGoOfAreFreed()
+    {
+        if (!Quiet.Ready()) return;
+        const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var effect = new SoundEffect(new byte[800], 8000, AudioChannels.Mono);
+        var list = (List<WeakReference>)typeof(SoundEffect).GetField("Instances", inner).GetValue(effect);
+        for (int i = 0; i < 20; i++) effect.CreateInstance().Dispose();
+        Check.That(list.Count == 0, $"{list.Count} of those disposed are listed yet");
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Many(SoundEffect of) { for (int i = 0; i < 20; i++) of.CreateInstance().Play(); }
+        Many(effect);
+        int Sources() => (int)typeof(SoundEffect).GetField("sources", inner).GetValue(effect);
+        Check.That(Sources() == 20, "each has a source");
+        Check.That(Quiet.Until(() => { GC.Collect(); GC.WaitForPendingFinalizers(); return Sources() == 0; }) && list.Count == 0, $"{Sources()} sources and {list.Count} places are kept");
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference Whole() { var one = new SoundEffect(new byte[8000], 8000, AudioChannels.Mono); one.CreateInstance().Play(); return new WeakReference(one, true); }
+        var gone = Whole();
+        Check.That(Quiet.Until(() => { GC.Collect(); GC.WaitForPendingFinalizers(); return !gone.IsAlive; }), "an effect nobody holds goes once it is silent");
+        effect.Dispose();
+    }
+
+    /// <summary>A file's loop names its last frame, which is heard.</summary>
+    [Test]
+    public static void ALoopHasItsLastFrame()
+    {
+        if (!Quiet.Ready()) return;
+        const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        foreach (var (start, last, length) in new[] { (100, 199, 100u), (100, 799, 700u), (100, 800, 700u), (0, 0, 0u) })
+        {
+            byte[] file = Wav.Riff(Wav.Format(1, 1, 8000, 8), Wav.Chunk("data", new byte[800]), Wav.Loop(start, last));
+            using var it = SoundEffect.FromStream(new MemoryStream(file));
+            Check.That((uint)typeof(SoundEffect).GetField("loopLength", inner).GetValue(it) == length, $"{start} to {last}");
+            using var music = AudioFile.Open(new MemoryStream(file));
+            Check.That(length == 0 || music.LoopStart == start && music.LoopEnd == start + length, $"{start} to {last} as music: {music.LoopStart} to {music.LoopEnd}");
+        }
     }
 }

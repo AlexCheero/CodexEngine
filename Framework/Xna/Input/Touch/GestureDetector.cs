@@ -142,7 +142,7 @@ namespace Microsoft.Xna.Framework.Input.Touch
 				if (IsGestureEnabled(GestureType.DoubleTap))
 				{
 					// Must tap again within 300ms of original tap's release
-					TimeSpan timeSinceRelease = DateTime.UtcNow - eventTimestamp;
+					TimeSpan timeSinceRelease = Now - eventTimestamp;
 					if (timeSinceRelease <= TimeSpan.FromMilliseconds(300))
 					{
 						// If the new tap is close to the original tap
@@ -171,7 +171,7 @@ namespace Microsoft.Xna.Framework.Input.Touch
 
 			state = GestureState.HOLDING;
 			pressPosition = touchPosition;
-			eventTimestamp = DateTime.UtcNow;
+			eventTimestamp = Now;
 		}
 
 		internal static void OnReleased(int fingerId, Vector2 touchPosition)
@@ -208,7 +208,7 @@ namespace Microsoft.Xna.Framework.Input.Touch
 				if (tapEnabled || dtapEnabled)
 				{
 					// How long did the user hold the touch?
-					TimeSpan timeHeld = DateTime.UtcNow - eventTimestamp;
+					TimeSpan timeHeld = Now - eventTimestamp;
 					if (timeHeld < TimeSpan.FromSeconds(1))
 					{
 						// Don't register a Tap immediately after a Double Tap
@@ -323,7 +323,7 @@ namespace Microsoft.Xna.Framework.Input.Touch
 				state = GestureState.NONE;
 			}
 
-			eventTimestamp = DateTime.UtcNow;
+			eventTimestamp = Now;
 		}
 
 		internal static void OnMoved(int fingerId, Vector2 touchPosition, Vector2 delta)
@@ -501,14 +501,14 @@ namespace Microsoft.Xna.Framework.Input.Touch
 					 * -caleb
 					 */
 
-					float dt = (float)(DateTime.UtcNow - updateTimestamp).TotalSeconds;
+					float dt = (float)(Now - updateTimestamp).TotalSeconds;
 					Vector2 delta = activeFingerPosition - lastUpdatePosition;
 					Vector2 instVelocity = delta / (0.001f + dt);
 					velocity += (instVelocity - velocity) * 0.45f;
 				}
 
 				lastUpdatePosition = activeFingerPosition;
-				updateTimestamp = DateTime.UtcNow;
+				updateTimestamp = Now;
 			}
 
 			#endregion
@@ -517,7 +517,7 @@ namespace Microsoft.Xna.Framework.Input.Touch
 
 			if (IsGestureEnabled(GestureType.Hold) && state == GestureState.HOLDING)
 			{
-				TimeSpan timeSincePress = DateTime.UtcNow - eventTimestamp;
+				TimeSpan timeSincePress = Now - eventTimestamp;
 				if (timeSincePress >= TimeSpan.FromSeconds(1))
 				{
 					// Hold!
@@ -548,8 +548,11 @@ namespace Microsoft.Xna.Framework.Input.Touch
 			/* XNA calculates gesture timestamps from
 			 * how long the device has been turned on.
 			 */
-			return TimeSpan.FromTicks(Environment.TickCount);
+			return TimeSpan.FromMilliseconds(Environment.TickCount64);
 		}
+
+		// Time that only goes forward: the clock on the wall may be set in the middle of a gesture.
+		private static DateTime Now => new DateTime(System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks + 1);
 
 		private static bool IsGestureEnabled(GestureType gestureType)
 		{

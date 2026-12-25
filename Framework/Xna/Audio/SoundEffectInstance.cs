@@ -109,6 +109,7 @@ namespace Microsoft.Xna.Framework.Audio
 			source = AudioDevice.GenSource();
 			Al.PInvoke.Sourcei(source, AL_BUFFER, (int) parent.buffer);
 			Al.PInvoke.Source3f(source, AL_POSITION, 0f, 0f, -1f);
+			System.Threading.Interlocked.Increment(ref parent.sources);
 			lock (parent.Instances) parent.Instances.Add(new WeakReference(this));
 		}
 
@@ -124,6 +125,7 @@ namespace Microsoft.Xna.Framework.Audio
 				GC.ReRegisterForFinalize(this);
 				return;
 			}
+			Release();
 		}
 
 		#endregion
@@ -133,11 +135,32 @@ namespace Microsoft.Xna.Framework.Audio
 		public virtual void Dispose()
 		{
 			if (IsDisposed) return;
-			AudioDevice.DeleteSource(source);
-			AudioDevice.DeleteFilter(filter);
-			source = 0;
-			filter = 0;
+			Release();
+			GC.SuppressFinalize(this);
+		}
+
+		private void Release()
+		{
+			if (IsDisposed) return;
 			IsDisposed = true;
+			if (source != 0)
+			{
+				AudioDevice.DeleteSource(source);
+				AudioDevice.DeleteFilter(filter);
+				source = 0;
+				filter = 0;
+				System.Threading.Interlocked.Decrement(ref parent.sources);
+			}
+			if (parent == null) return;
+			// Off the effect's list, with those the collector took: it would grow with every Play().
+			lock (parent.Instances)
+			{
+				for (int i = parent.Instances.Count - 1; i >= 0; i--)
+				{
+					object target = parent.Instances[i].Target;
+					if (target == null || target == this) parent.Instances.RemoveAt(i);
+				}
+			}
 		}
 
 		/// <summary>

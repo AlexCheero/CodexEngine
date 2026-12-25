@@ -263,7 +263,17 @@ namespace Microsoft.Xna.Framework.Content
 			{
 				return (input, parent) =>
 				{
-					Action<object> action = value => setter(parent, value);
+					Action<object> action = value =>
+					{
+						if (value != null && !elementType.IsInstanceOfType(value))
+						{
+							throw new ContentLoadException(string.Format(
+								"Error loading shared resource. Expected type {0}, received type {1}",
+								elementType.Name, value.GetType().Name
+							));
+						}
+						setter(parent, value);
+					};
 					input.ReadSharedResource(action);
 				};
 			}

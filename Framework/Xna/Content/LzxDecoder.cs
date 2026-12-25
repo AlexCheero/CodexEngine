@@ -427,35 +427,35 @@ namespace Microsoft.Xna.Framework.Content
 			int start_window_pos = (int)window_posn;
 			if(start_window_pos == 0) start_window_pos = (int)window_size;
 			start_window_pos -= outLen;
-			outData.Write(window, start_window_pos, outLen);
 			
 			m_state.window_posn = window_posn;
 			m_state.R0 = R0;
 			m_state.R1 = R1;
 			m_state.R2 = R2;
 			
-			// TODO: Finish intel E8 decoding.
-			// Intel E8 decoding.
-			if((m_state.frames_read++ < 32768) && m_state.intel_filesize != 0)
+			// The encoder turned the targets of x86 calls (E8 and four bytes) from relative to absolute: back again, in the
+			// output alone, as later matches refer to the window as it was encoded.
+			if(m_state.frames_read++ < 32768 && m_state.intel_filesize != 0)
 			{
-				if(outLen <= 6 || m_state.intel_started == 0)
+				if(m_state.intel_started != 0 && outLen > 10)
 				{
-					m_state.intel_curpos += outLen;
-				}
-				else
-				{
-					int dataend = outLen - 10;
-					uint curpos = (uint)m_state.intel_curpos;
-					
-					m_state.intel_curpos = (int)curpos + outLen;
-					
-					while(outData.Position < dataend)
+					byte[] frame = new byte[outLen];
+					Buffer.BlockCopy(window, start_window_pos, frame, 0, outLen);
+					for(int at = 0; at < outLen - 10; at++)
 					{
-						if(outData.ReadByte() != 0xE8) { curpos++; continue; }
+						if(frame[at] != 0xE8) continue;
+						int curpos = m_state.intel_curpos + at;
+						int target = BitConverter.ToInt32(frame, at + 1);
+						if(target >= -curpos && target < m_state.intel_filesize)
+							BitConverter.TryWriteBytes(new Span<byte>(frame, at + 1, 4), target >= 0 ? target - curpos : target + m_state.intel_filesize);
+						at += 4;
 					}
+					outData.Write(frame, 0, outLen);
 				}
-				return -1;
+				else outData.Write(window, start_window_pos, outLen);
+				m_state.intel_curpos += outLen;
 			}
+			else outData.Write(window, start_window_pos, outLen);
 			return 0;
 		}
 		

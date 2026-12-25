@@ -118,7 +118,8 @@ static class NetFixedPointTests
             BigInteger r = Fix64.Sqrt(Fix64.FromRaw(raw)).Raw, wide = (BigInteger)raw << 16;
             Check.That(r * r <= wide && (r + 1) * (r + 1) > wide, $"root of raw {raw}");
             long huge = random.NextInt64(1L << 47, long.MaxValue);
-            Near(Fix64.Sqrt(Fix64.FromRaw(huge)).ToDouble(), Math.Sqrt(huge / 65536.0), 1.0 / 256, "root of a huge value");
+            r = Fix64.Sqrt(Fix64.FromRaw(huge)).Raw; wide = (BigInteger)huge << 16;
+            Check.That(r * r <= wide && (r + 1) * (r + 1) > wide, $"root of raw {huge}");
         }
         Check.That(Fix64.IntegerSqrt(ulong.MaxValue) == uint.MaxValue && Fix64.IntegerSqrt(0) == 0 && Fix64.Sqrt(Fix64.Zero) == Fix64.Zero && Fix64.Sqrt(9) == 3, "the ends");
         bool threw = false;
@@ -151,8 +152,7 @@ static class NetFixedPointTests
         Check.That(Fix64.Atan2(0, 0) == 0 && Fix64.Atan2(0, -1) == Fix64.Pi && Fix64.Atan2(1, 0) == Fix64.PiOver2 && Fix64.Atan2(-1, 0) == -Fix64.PiOver2, "the axes");
         for (double v = -1; v <= 1; v += 1.0 / 512)
         {
-            // (near ±1 the angle moves by the root of a raw step)
-            double tolerance = 5e-5 + Step / Math.Sqrt(Math.Max(Step, 1 - v * v));
+            const double tolerance = 5e-5; // (near ±1 too, where the angle is steepest)
             Near(Fix64.Asin(F(v)).ToDouble(), Math.Asin(v), tolerance, $"asin {v}");
             Near(Fix64.Acos(F(v)).ToDouble(), Math.Acos(v), tolerance, $"acos {v}");
             Near(Fix64.Atan(F(v * 5)).ToDouble(), Math.Atan(v * 5), 5e-5, $"atan {v * 5}");

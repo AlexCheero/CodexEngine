@@ -137,6 +137,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		private static int GetVertexStride(VertexElement[] elements)
 		{
+			if (elements == null) throw new ArgumentNullException("elements", "Elements cannot be empty");
 			int max = 0;
 
 			for (int i = 0; i < elements.Length; i += 1)

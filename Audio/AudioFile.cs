@@ -35,6 +35,8 @@ namespace CodexEngine.Audio
             stream.ReadExactly(head);
             stream.Position = 0;
             AudioFile file = head.SequenceEqual("OggS"u8) ? new Ogg(stream) : head.SequenceEqual("RIFF"u8) ? new Wave(stream) : throw new InvalidDataException("It is neither a WAV nor an Ogg Vorbis.");
+            // (some programs name the frame after the loop's last as its end)
+            if (file.LoopEnd == file.Frames + 1) file.LoopEnd--;
             if (file.LoopEnd <= file.LoopStart || file.LoopEnd > file.Frames || file.LoopStart < 0) { file.LoopStart = 0; file.LoopEnd = file.Frames; }
             return file;
         }

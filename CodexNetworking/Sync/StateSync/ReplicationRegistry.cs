@@ -58,8 +58,9 @@ namespace CodexNetworking.Sync.StateSync
         /// which components the ghost had in a snapshot it acknowledged, the baseline of a delta's component mask.</summary>
         public delegate bool Holder(object store, uint netId, int tick);
 
-        /// <summary>Server: queues one reliable event message per entity that currently owns the Event component.</summary>
-        public delegate int EventWriter(EcsWorld world, int componentIndex, int tick, IRelevance relevance, int client, WorldState state, ReliableChannel channel, byte[] scratch, INetEntityMap map);
+        /// <summary>Server: queues one reliable event message per entity that currently owns the Event component, and tells
+        /// <c>queued</c> the net id of each.</summary>
+        public delegate int EventWriter(EcsWorld world, int componentIndex, int tick, IRelevance relevance, int client, WorldState state, ReliableChannel channel, byte[] scratch, INetEntityMap map, Action<uint> queued);
 
         /// <summary>Client: reads an event value and adds it to the entity for one tick.</summary>
         public delegate bool EventApplier(ref BitReader reader, EcsWorld world, int entityId, INetEntityMap map);
@@ -489,7 +490,7 @@ namespace CodexNetworking.Sync.StateSync
             }
 
             public static int WriteEvents(EcsWorld world, int componentIndex, int tick, IRelevance relevance, int client, WorldState state,
-                ReliableChannel channel, byte[] scratch, INetEntityMap map)
+                ReliableChannel channel, byte[] scratch, INetEntityMap map, Action<uint> queued)
             {
                 int sent = 0;
                 ComponentStorage storage = world.GetComponentStorage<T>();
@@ -513,9 +514,14 @@ namespace CodexNetworking.Sync.StateSync
                         writer.WriteInt32(tick);
                         NetSerializer<T>.Instance.Write(ref writer, IsTag ? default : world.Get<T>(slot), map);
                         if (writer.Overflowed)
+                        {
+                            channel.Refuse(); // larger than the channel's messages: it can never go
                             continue;
-                        if (channel.TrySend(new ReadOnlySpan<byte>(scratch, 0, writer.Flush())))
-                            sent++;
+                        }
+                        if (!channel.TrySend(new ReadOnlySpan<byte>(scratch, 0, writer.Flush())))
+                            continue;
+                        queued?.Invoke(netId);
+                        sent++;
                     }
                 }
                 return sent;

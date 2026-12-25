@@ -186,6 +186,59 @@ static class GpuDeviceTests
         Check.That(p.Count(c => c.R is > 40 and < 215) > 5, "between them the edge is grey");
     }
 
+    /// <summary>Draws to a target of four samples reach those of the blend state's mask; one of one sample takes no mask.</summary>
+    [Test(Gpu = true)]
+    public static void AMaskChoosesTheSamples()
+    {
+        var gpu = GpuLab.Device;
+        try
+        {
+            foreach (int samples in new[] { 0, 4 })
+            {
+                using var target = GpuLab.Target(4, 4, samples: samples);
+                if (samples > 0 && target.MultiSampleCount != 4) { GpuLab.Skip("multisampling"); return; }
+                foreach (var (mask, light) in new[] { (-1, 255), (1, 64), (6, 128), (15, 255), (14, 191), (0, 0), (16, 0) })
+                {
+                    gpu.SetRenderTarget(target);
+                    gpu.Clear(Color.Black);
+                    using var blend = new BlendState { ColorSourceBlend = Blend.One, AlphaSourceBlend = Blend.One, ColorDestinationBlend = Blend.Zero, AlphaDestinationBlend = Blend.Zero, MultiSampleMask = mask };
+                    gpu.BlendState = blend;
+                    GpuLab.DrawQuad(Color.White);
+                    gpu.BlendState = BlendState.Opaque;
+                    int expected = samples == 0 ? 255 : light;
+                    GpuLab.Same(GpuLab.Pixels(target)[5], new Color(expected, expected, expected, 255), $"mask {mask} of {samples} samples", 2);
+                }
+            }
+        }
+        finally { gpu.BlendState = BlendState.Opaque; }
+    }
+
+    /// <summary>A target left in a texture slot reads as black while it is drawn to, and as its picture again after.</summary>
+    [Test(Gpu = true)]
+    public static void ATargetIsNotReadWhileItIsDrawnTo()
+    {
+        var gpu = GpuLab.Device;
+        using var target = GpuLab.Target(4, 4);
+        using var other = GpuLab.Target(4, 4);
+        using var effect = new BasicEffect(gpu) { TextureEnabled = true, Texture = target };
+        gpu.SetRenderTarget(target);
+        gpu.Clear(Color.Lime);
+        void Draw(RenderTarget2D to, Color expected, string what)
+        {
+            gpu.SetRenderTarget(to);
+            gpu.Clear(Color.Blue);
+            effect.CurrentTechnique.Passes[0].Apply();
+            gpu.DrawUserPrimitives(PrimitiveType.TriangleList, GpuStateTests.Textured(-1, -1, 1, 1), 0, 2);
+            GpuLab.Same(GpuLab.Pixels(to)[5], expected, what);
+        }
+        Draw(other, Color.Lime, "elsewhere it is read");
+        Draw(target, Color.Black, "in itself it reads as black");
+        gpu.SetRenderTarget(target);
+        gpu.Clear(Color.Red);
+        Draw(other, Color.Red, "and is read again");
+        gpu.Textures[0] = null;
+    }
+
     [Test(Gpu = true)]
     public static void ATargetsMipsFollowItsPictureWhenItIsLeft()
     {

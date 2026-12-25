@@ -33,7 +33,7 @@ public sealed class SurfaceMaterial
 /// </summary>
 public sealed class SurfaceMaterials
 {
-    sealed record Entry(string name, string texture, float[] tint, string normal, float bump, string mask,
+    sealed record Entry(string name, string texture, float[] tint, string normal, float? bump, string mask,
         float metallic, float smoothness, string glow, float[] emission, bool blend, string[] models,
         bool? reflections, bool? highlights);
     sealed record Library(Entry[] materials);
@@ -41,16 +41,21 @@ public sealed class SurfaceMaterials
 
     readonly Dictionary<string, List<Candidate>> byTexture = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>A missing file leaves every surface plain.</summary>
     static float Decode(float c) => MathF.Pow(Math.Max(c, 0), 2.2f);
 
+    /// <summary>A missing file leaves every surface plain.</summary>
     public static SurfaceMaterials Load(string path)
     {
         var materials = new SurfaceMaterials();
         if (!File.Exists(path)) return materials;
         var library = JsonSerializer.Deserialize<Library>(File.ReadAllBytes(path));
-        foreach (var e in library.materials)
+        foreach (var entry in library?.materials ?? [])
         {
+            // What an entry leaves out is plain: white, no maps, no light of its own.
+            var e = entry with
+            {
+                tint = entry.tint ?? [1, 1, 1, 1], emission = entry.emission ?? [0, 0, 0], normal = entry.normal ?? "", mask = entry.mask ?? "", glow = entry.glow ?? ""
+            };
             // The library keeps emission in display space. Surfaces add it as linear light.
             var emission = new Vector3(Decode(e.emission[0]), Decode(e.emission[1]), Decode(e.emission[2]));
             var material = new SurfaceMaterial
@@ -59,11 +64,11 @@ public sealed class SurfaceMaterials
                 Mask = e.mask.Length > 0 ? e.mask : StaticMeshRenderer.PlainMask,
                 // A glow colour without a map lights the whole surface.
                 Glow = e.glow.Length > 0 ? e.glow : emission == Vector3.Zero ? StaticMeshRenderer.NoGlow : "",
-                Factors = new Vector4(e.metallic, e.smoothness, e.bump, SurfaceMaterial.Specular(e.reflections != false, e.highlights != false)),
+                Factors = new Vector4(e.metallic, e.smoothness, e.bump ?? 1, SurfaceMaterial.Specular(e.reflections != false, e.highlights != false)),
                 Emission = emission,
                 Blend = e.blend
             };
-            string key = Path.GetFileNameWithoutExtension(e.texture);
+            string key = Path.GetFileNameWithoutExtension(e.texture ?? "");
             if (!materials.byTexture.TryGetValue(key, out var list)) materials.byTexture.Add(key, list = new());
             int maps = (e.normal.Length > 0 ? 2 : 0) + (e.mask.Length > 0 ? 1 : 0) + (e.glow.Length > 0 ? 1 : 0);
             float show = emission.X + emission.Y + emission.Z + e.metallic + e.smoothness + (e.blend ? 1 : 0);

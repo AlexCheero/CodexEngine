@@ -46,7 +46,7 @@ namespace CodexNetworking.Serialization
         }
     }
 
-    /// <summary>An integer field sent with exactly this many bits.</summary>
+    /// <summary>An integer field sent with exactly this many bits (at least 2 for a signed one).</summary>
     [AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
     public sealed class NetBitsAttribute : Attribute
     {

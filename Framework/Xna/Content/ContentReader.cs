@@ -219,12 +219,12 @@ namespace Microsoft.Xna.Framework.Content
 				sharedResourceFixups[index - 1].Add(
 					delegate(object v)
 					{
-						if (!(v is T))
+						if (!(v is T) && (v != null || default(T) != null))
 						{
 							throw new ContentLoadException(
 								String.Format(
 									"Error loading shared resource. Expected type {0}, received type {1}",
-									typeof(T).Name, v.GetType().Name
+									typeof(T).Name, v == null ? "null" : v.GetType().Name
 								)
 							);
 						}

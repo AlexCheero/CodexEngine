@@ -35,9 +35,9 @@ static class RuntimeAiTests
         for (int i = 0; i < 400; i++)
         {
             ulong Bit(double chance) => random.NextDouble() < chance ? 1ul << random.Next(6) : 0;
-            // (one fact added and one taken an action: at most two statements put right, which the planner's estimate allows for)
-            var actions = Enumerable.Range(0, 9).Select(_ => new GoapAction(Bit(.7) | Bit(.2), Bit(.2), Bit(.9), Bit(.25), 1 + random.Next(5) * .5f)).ToArray();
-            ulong from = (ulong)random.Next(64), want = Bit(1) | Bit(.6) | Bit(.3), unwanted = Bit(.3) & ~want;
+            // (up to four facts an action: one may put right several statements of the goal at once)
+            var actions = Enumerable.Range(0, 9).Select(_ => new GoapAction(Bit(.7) | Bit(.2), Bit(.2), Bit(.9) | Bit(.4) | Bit(.3), Bit(.25) | Bit(.1), 1 + random.Next(5) * .5f)).ToArray();
+            ulong from = (ulong)random.Next(64), want = Bit(1) | Bit(.7) | Bit(.6) | Bit(.5), unwanted = Bit(.3) & ~want;
             float best = Cheapest(actions, from, want, unwanted);
             bool found = planner.Plan(actions, from, want, unwanted, steps, out int length, out float cost);
             Check.That(found == float.IsFinite(best), $"{i}: found {found}, the cheapest costs {best}");
@@ -118,5 +118,22 @@ static class RuntimeAiTests
         Check.That(Of([.9f, .1f, .5f], [1, 0, 0], [0, 1, 0], 1, -1, out _) == 0, "once it is possible, itself");
         Check.That(Of([.9f, 0, .5f], [1, 0, 0], [0, 1, 0], 0, -1, out w) == 2 && w == 0, "if nothing can help, the best that is possible");
         Check.That(Of([.9f, .3f], [1, 2], [0, 1], 0, -1, out _) == -1, "or none");
+    }
+
+    /// <summary>One cheap action does all of it once another has opened the way: the estimate must not hide it behind a dear one that needs none.</summary>
+    [Test]
+    public static void OneActionForWholeGoalIsSeen()
+    {
+        GoapAction[] actions = [new(0, 0, 255, cost: 3), new(0, 0, 256, cost: 1), new(256, 0, 255, cost: 1)];
+        var steps = new int[4];
+        Check.That(new GoapPlanner().Plan(actions, 0, 255, 0, steps, out int length, out float cost) && length == 2 && cost == 2 && steps[0] == 1 && steps[1] == 2, $"{length} steps for {cost}");
+    }
+
+    [Test]
+    public static void TheBetterOfTwoEnablersIsTaken()
+    {
+        ulong[] needs = [1, 0, 0], gives = [0, 1, 1];
+        Check.That(UtilitySelector.Choose([.9f, .2f, .5f], needs, gives, 0, -1, .1f, .9f, out int wanted) == 2 && wanted == 0, "both stand at the winner's share: the one that scores more");
+        Check.That(UtilitySelector.Choose([.9f, .5f, .5f], needs, gives, 0, -1, .1f, .9f, out _) == 1, "alike, the first");
     }
 }

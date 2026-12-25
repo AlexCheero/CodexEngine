@@ -242,7 +242,6 @@ static class RuntimePhysicsTests
         using var world = new CollisionWorld(new CollisionLayerPair(1, 2), new CollisionLayerPair(2, 2));
         Floor(world);
         var crate = world.CreateDynamicBody(CollisionShape.Box(new V(.5f, .5f, .5f)), new V(0, .5f, 0), Q.identity, 10, 2, V.zero);
-        // (narrower: with sides in one plane the solver's sweep may say that it meets the lower one's side)
         var on = world.CreateDynamicBody(CollisionShape.Box(new V(.4f, .5f, .4f)), new V(0, 1.5f, 0), Q.identity, 10, 2, V.zero);
         Run(world, 60);
         Check.That(crate.HasSupport(V.up, .05f, .7f, 2), "the lower stands on the floor");
@@ -537,5 +536,28 @@ static class RuntimePhysicsTests
         world.Add(car, ComponentMeta<Drivetrain>.GetDefault()); Tick(2);
         Check.That(world.Have<VehicleHandle>(car) && world.Get<WheelMotion>(wheels[0]).Rest.Y is > -.45f and < -.35f, "made again, its wheels are where they were first");
         world.Delete(car); Tick(3);
+    }
+
+    /// <summary>Equal crates stacked flush hold each other up; a wall one stands flush against does not.</summary>
+    [Test]
+    public static void SidesInOnePlaneDoNotHideWhatIsBelow()
+    {
+        using var world = new CollisionWorld(new CollisionLayerPair(1, 2), new CollisionLayerPair(2, 2));
+        Floor(world);
+        foreach (float off in new[] { 0, 1e-4f, -1e-4f, 1e-3f, .01f, .2f })
+            for (float turn = 0; turn < 90; turn += 7.5f)
+            {
+                var q = Q.AngleAxis(turn, V.up);
+                var low = world.CreateDynamicBody(CollisionShape.Box(new V(.5f, .5f, .5f)), new V(0, .5f, 0), q, 10, 2, V.zero);
+                var high = world.CreateDynamicBody(CollisionShape.Box(new V(.5f, .5f, .5f)), new V(off, 1.5f, 0), q, 10, 2, V.zero);
+                world.Step(1 / 60f);
+                Check.That(high.HasSupport(V.up, .05f, .7f, 4) && high.SupportLayers(V.up, .05f, .7f, -1) == 4, $"{off} aside, turned {turn}: it stands on the lower");
+                Check.That(low.SupportLayers(V.up, .05f, .7f, -1) == 2, "and the lower on the floor");
+                low.Dispose(); high.Dispose();
+            }
+        var wall = world.CreateNode("wall"); wall.layer = 3; wall.AddBox(new V(1, 20, 4)); wall.position = new V(1, 10, 0);
+        world.Step(1 / 60f);
+        var beside = world.CreateDynamicBody(CollisionShape.Box(new V(.5f, .5f, .5f)), new V(0, 5, 0), Q.identity, 10, 2, V.zero);
+        Check.That(beside.SupportLayers(V.up, .05f, .7f, -1) == 0, "a wall is no ground");
     }
 }

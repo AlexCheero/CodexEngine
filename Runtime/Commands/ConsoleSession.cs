@@ -54,9 +54,9 @@ public sealed class ConsoleSession
         {
             var text = l.Trim();
             if (text.Length == 0) continue;
-            output.Add("> " + text);
+            Put("> " + text);
             echo($"console> {text}");
-            foreach (var o in Commands.Run(text)) { output.Add(o); echo("  " + o); }
+            foreach (var o in Commands.Run(text)) { Put(o); echo("  " + o); }
         }
         Said();
     }
@@ -121,7 +121,7 @@ public sealed class ConsoleSession
         {
             if (completionAt < 0)
             {
-                output.Add(string.Join("  ", completions.Take(40).Select(c => c.Split(' ')[^1])) + (completions.Count > 40 ? $"  ... ({completions.Count})" : ""));
+                Put(string.Join("  ", completions.Take(40).Select(c => c.Split(' ')[^1])) + (completions.Count > 40 ? $"  ... ({completions.Count})" : ""));
                 Said();
             }
             completionAt = (completionAt + 1) % completions.Count;

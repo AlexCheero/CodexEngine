@@ -323,4 +323,15 @@ static class FrameworkGraphicsDataTests
         foreach (var (length, at, count) in new[] { (10, 10, 1), (10, -1, 1), (10, 0, 11), (10, 5, 6), (10, 0, 0), (10, 0, -1), (0, 0, 1) })
             Check.That(Of(length, at, count) is ArgumentOutOfRangeException, $"{count} from {at} of {length}");
     }
+
+    [Test]
+    public static void AVertexLayoutOfNothingIsRefused()
+    {
+        foreach (var none in new VertexElement[][] { null, [] })
+        {
+            Exception thrown = null;
+            try { _ = new VertexDeclaration(none); } catch (Exception e) { thrown = e; }
+            Check.That(thrown is ArgumentNullException, $"{thrown?.GetType().Name}");
+        }
+    }
 }

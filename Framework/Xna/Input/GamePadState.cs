@@ -116,6 +116,11 @@ namespace Microsoft.Xna.Framework.Input
 				GamePad.RightDeadZone
 			);
 
+			if (dPad.Up == ButtonState.Pressed) buttons.buttons |= Input.Buttons.DPadUp;
+			if (dPad.Down == ButtonState.Pressed) buttons.buttons |= Input.Buttons.DPadDown;
+			if (dPad.Left == ButtonState.Pressed) buttons.buttons |= Input.Buttons.DPadLeft;
+			if (dPad.Right == ButtonState.Pressed) buttons.buttons |= Input.Buttons.DPadRight;
+
 			ThumbSticks = thumbSticks;
 			Triggers = triggers;
 			Buttons = buttons;

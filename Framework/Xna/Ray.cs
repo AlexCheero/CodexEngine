@@ -163,6 +163,9 @@ namespace Microsoft.Xna.Framework
 				if (!tMax.HasValue || tMaxZ < tMax) tMax = tMaxZ;
 			}
 
+			// No direction at all, and within the box on every axis.
+			if (!tMin.HasValue) return 0;
+
 			/* Having a positive tMin and a negative tMax means the ray is inside the
 			 * box we expect the intesection distance to be 0 in that case.
 			 */
