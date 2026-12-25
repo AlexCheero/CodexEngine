@@ -254,6 +254,9 @@ namespace Microsoft.Xna.Framework.Audio
 		public static int GetSampleSizeInBytes(TimeSpan duration, int sampleRate, AudioChannels channels) =>
 			(int) (duration.TotalSeconds * sampleRate * (int) channels * 2);
 
+		// A chunk of an odd size has a byte of padding after it.
+		static void Skip(BinaryReader reader, int size) => reader.ReadBytes(size + (size & 1));
+
 		public static SoundEffect FromStream(Stream stream)
 		{
 			if (stream == null) throw new ArgumentNullException("stream");
@@ -272,7 +275,7 @@ namespace Microsoft.Xna.Framework.Audio
 				string signature = new string(reader.ReadChars(4));
 				while (signature != "fmt ")
 				{
-					reader.ReadBytes(reader.ReadInt32());
+					Skip(reader, reader.ReadInt32());
 					signature = new string(reader.ReadChars(4));
 				}
 				int formatSize = reader.ReadInt32();
@@ -292,10 +295,11 @@ namespace Microsoft.Xna.Framework.Audio
 				signature = new string(reader.ReadChars(4));
 				while (signature.ToLowerInvariant() != "data")
 				{
-					reader.ReadBytes(reader.ReadInt32());
+					Skip(reader, reader.ReadInt32());
 					signature = new string(reader.ReadChars(4));
 				}
 				data = reader.ReadBytes(reader.ReadInt32());
+				if ((data.Length & 1) != 0) reader.ReadBytes(1);
 
 				// Other chunks: a sampler chunk gives the loop region.
 				while (reader.BaseStream.Position + 8 <= reader.BaseStream.Length)
@@ -325,7 +329,7 @@ namespace Microsoft.Xna.Framework.Audio
 					}
 					else
 					{
-						reader.ReadBytes(size + (size & 1));
+						Skip(reader, size);
 					}
 				}
 			}

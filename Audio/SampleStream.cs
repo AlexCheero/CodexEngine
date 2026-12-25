@@ -68,6 +68,8 @@ namespace CodexEngine.Audio
         public bool Write(ReadOnlySpan<short> samples)
         {
             if (disposed || samples.Length < 2 || Free == 0) return false;
+            // (a source that ran dry calls whatever is queued on it next already heard, until it is played or rewound)
+            if (count == 0) Al.PInvoke.SourceRewind(source);
             int at = (first + count) % buffers.Length;
             uint buffer = buffers[at];
             unsafe

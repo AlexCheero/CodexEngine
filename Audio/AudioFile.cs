@@ -77,13 +77,15 @@ namespace CodexEngine.Audio
 
         sealed class Ogg : AudioFile
         {
-            readonly VorbisReader reader;
+            readonly Stream stream;
+            VorbisReader reader;
             readonly int channels;
             readonly float[] decoded;
 
             public Ogg(Stream stream)
             {
-                try { reader = new VorbisReader(stream, true); }
+                this.stream = stream;
+                try { reader = new VorbisReader(stream, false); }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException) { throw new InvalidDataException("It is not Vorbis: " + e.Message, e); }
                 channels = reader.Channels; Rate = reader.SampleRate; Frames = reader.TotalSamples;
                 decoded = new float[4096 * channels];
@@ -107,8 +109,30 @@ namespace CodexEngine.Audio
                 return read;
             }
 
-            protected override void Move(long frame) => reader.SeekTo(frame, SeekOrigin.Begin);
-            public override void Dispose() => reader.Dispose();
+            /// <summary>
+            /// Decodes from here, or from the start for what is behind. NVorbis' own SeekTo (0.10.5) lands up to hundreds of frames
+            /// beside, throws before the first read and with some files never returns. A loop that starts late in a long file costs
+            /// that much decoding each time round.
+            /// </summary>
+            protected override void Move(long frame)
+            {
+                long at = Position;
+                if (frame < at)
+                {
+                    reader.Dispose();
+                    stream.Position = 0;
+                    reader = new VorbisReader(stream, false);
+                    at = 0;
+                }
+                while (at < frame)
+                {
+                    int read = reader.ReadSamples(decoded, 0, (int)Math.Min(decoded.Length, (frame - at) * channels)) / channels;
+                    if (read <= 0) break;
+                    at += read;
+                }
+            }
+
+            public override void Dispose() { reader.Dispose(); stream.Dispose(); }
         }
 
         sealed class Wave : AudioFile

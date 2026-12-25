@@ -87,10 +87,10 @@ namespace Microsoft.Xna.Framework.Design
 				throw new ArgumentNullException("propertyValues");
 			}
 			return (object) new Color(
-				(int) propertyValues["R"],
-				(int) propertyValues["G"],
-				(int) propertyValues["B"],
-				(int) propertyValues["A"]
+				Convert.ToInt32(propertyValues["R"]),
+				Convert.ToInt32(propertyValues["G"]),
+				Convert.ToInt32(propertyValues["B"]),
+				Convert.ToInt32(propertyValues["A"])
 			);
 		}
 

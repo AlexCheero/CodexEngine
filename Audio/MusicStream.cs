@@ -155,6 +155,8 @@ namespace CodexEngine.Audio
         {
             Collect();
             if (seek >= 0) Rewind();
+            // (a source that has stopped calls whatever is queued on it next already heard, until it is played or rewound)
+            if (queued.Count == 0) Al.PInvoke.SourceRewind(source);
             if (done && file == null && coming == null)
             {
                 if (queued.Count == 0) Ended = true;
@@ -218,7 +220,10 @@ namespace CodexEngine.Audio
             long to = seek;
             seek = -1;
             Al.PInvoke.SourceStop(source);
-            Collect();
+            // All of the queue goes, not only what was heard: one that never played has heard none of it.
+            Al.PInvoke.Sourcei(source, AL_BUFFER, 0);
+            queued.Clear(); free.Clear();
+            foreach (uint b in buffers) free.Enqueue(b);
             coming?.Dispose(); coming = null;
             file ??= Take(path);
             file.Seek(to * file.Rate / 1000);

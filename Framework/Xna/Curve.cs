@@ -168,7 +168,7 @@ namespace Microsoft.Xna.Framework
 
 					case CurveLoopType.Linear:
 						// Linear y = a*x +b with a tangent of last point.
-						return last.Value + first.TangentOut * (position - last.Position);
+						return last.Value + last.TangentOut * (position - last.Position);
 
 					case CurveLoopType.Cycle:
 						// Start -> end / start -> end...
@@ -351,7 +351,7 @@ namespace Microsoft.Xna.Framework
 				{
 					if (prev.Continuity == CurveContinuity.Step)
 					{
-						if (position >= 1f)
+						if (position >= next.Position)
 						{
 							return next.Value;
 						}
@@ -382,7 +382,8 @@ namespace Microsoft.Xna.Framework
 				}
 				prev = next;
 			}
-			return 0f;
+			// A repeated position may round to just past the last key.
+			return prev.Value;
 		}
 
 		#endregion

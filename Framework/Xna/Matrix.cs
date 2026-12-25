@@ -352,13 +352,21 @@ namespace Microsoft.Xna.Framework
 			translation.Y = M42;
 			translation.Z = M43;
 
-			float xs = (Math.Sign(M11 * M12 * M13 * M14) < 0) ? -1 : 1;
-			float ys = (Math.Sign(M21 * M22 * M23 * M24) < 0) ? -1 : 1;
-			float zs = (Math.Sign(M31 * M32 * M33 * M34) < 0) ? -1 : 1;
+			scale.X = (float) Math.Sqrt(M11 * M11 + M12 * M12 + M13 * M13);
+			scale.Y = (float) Math.Sqrt(M21 * M21 + M22 * M22 + M23 * M23);
+			scale.Z = (float) Math.Sqrt(M31 * M31 + M32 * M32 + M33 * M33);
 
-			scale.X = xs * (float) Math.Sqrt(M11 * M11 + M12 * M12 + M13 * M13);
-			scale.Y = ys * (float) Math.Sqrt(M21 * M21 + M22 * M22 + M23 * M23);
-			scale.Z = zs * (float) Math.Sqrt(M31 * M31 + M32 * M32 + M33 * M33);
+			// A mirrored matrix is no rotation: as XNA does, the longest axis takes the minus sign.
+			float handedness =
+				M11 * (M22 * M33 - M23 * M32) -
+				M12 * (M21 * M33 - M23 * M31) +
+				M13 * (M21 * M32 - M22 * M31);
+			if (handedness < 0.0f)
+			{
+				if (scale.X >= scale.Y && scale.X >= scale.Z) scale.X = -scale.X;
+				else if (scale.Y >= scale.Z) scale.Y = -scale.Y;
+				else scale.Z = -scale.Z;
+			}
 
 			if (	MathHelper.WithinEpsilon(scale.X, 0.0f) ||
 				MathHelper.WithinEpsilon(scale.Y, 0.0f) ||
