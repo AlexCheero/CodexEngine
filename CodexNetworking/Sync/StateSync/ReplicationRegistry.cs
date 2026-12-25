@@ -357,6 +357,8 @@ namespace CodexNetworking.Sync.StateSync
             private static bool ReadForm(ref BitReader reader, in T baseline, out T value, bool owner, INetEntityMap map)
             {
                 INetSerializer<T> serializer = NetSerializer<T>.Instance;
+                if (IsTag)
+                    return serializer.Read(ref reader, out value, map); // as WriteFull wrote it
                 if (!owner && serializer is INetSerializerForms<T> forms)
                     return forms.ReadDeltaOthers(ref reader, baseline, out value, map);
                 return serializer.ReadDelta(ref reader, baseline, out value, map);

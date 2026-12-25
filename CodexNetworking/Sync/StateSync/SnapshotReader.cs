@@ -28,6 +28,19 @@ namespace CodexNetworking.Sync.StateSync
         private readonly ReplicationRegistry _registry;
         private readonly ReplicationRegistry.ReceivedHistory _history;
         private readonly bool[] _mask;
+        // The component mask each ghost came with, by net id and tick: what a delta's "same components as its baseline"
+        // refers to. Kept apart from the received values, which go with a despawn: a snapshot from before the despawn may
+        // still arrive after it, and must be read to its end, because the server counts it as received. Twice the
+        // baseline window, so that a late snapshot finds its baseline too.
+        private const int MaskHistoryLength = 2 * ReplicationRegistry.ReceivedHistoryLength;
+        private readonly int _maskWords;
+        private MaskRing[] _masks = Array.Empty<MaskRing>(); // by net id
+
+        private struct MaskRing
+        {
+            public int[] Ticks; // tick + 1; 0: none
+            public ulong[] Words; // _maskWords per tick
+        }
 
         public SnapshotReader(ReplicationRegistry registry)
         {
@@ -36,6 +49,7 @@ namespace CodexNetworking.Sync.StateSync
                 throw new ArgumentException("registry must be sealed", nameof(registry));
             _history = registry.CreateReceivedHistory();
             _mask = new bool[registry.Count];
+            _maskWords = (registry.Count + 63) >> 6;
         }
 
         /// <summary>The values received per ghost and component, also the source for interpolation.</summary>
@@ -140,16 +154,26 @@ namespace CodexNetworking.Sync.StateSync
                 bool sameMask = false;
                 if (kind == 2 && !reader.ReadBool(out sameMask))
                     return false;
-                for (int i = 0; i < componentCount; i++)
-                {
-                    if (sameMask)
-                        _mask[i] = _registry.HolderAt(i)(_history.Stores[i], netId, baselineTick);
-                    else if (!reader.ReadBool(out _mask[i]))
-                        return false;
-                }
-
                 int entityId = -1;
                 bool known = map.TryGetEntity(netId, out Entity entity);
+                if (sameMask)
+                {
+                    // Without that mask nothing says how long this ghost's record is: the rest cannot be read.
+                    if (!TryRecallMask(netId, baselineTick))
+                    {
+                        NoteMissing(netId, header.Tick, baselineTick, known, apply);
+                        return false;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < componentCount; i++)
+                    {
+                        if (!reader.ReadBool(out _mask[i]))
+                            return false;
+                    }
+                }
+                RememberMask(netId, header.Tick);
                 if (apply)
                 {
                     if (known)
@@ -201,6 +225,35 @@ namespace CodexNetworking.Sync.StateSync
                 }
             }
             return !reader.Overflowed;
+        }
+
+        private void RememberMask(uint netId, int tick)
+        {
+            if (netId >= _masks.Length)
+                Array.Resize(ref _masks, Math.Max((int)netId + 1, Math.Max(256, _masks.Length * 2)));
+            ref MaskRing ring = ref _masks[netId];
+            ring.Ticks ??= new int[MaskHistoryLength];
+            ring.Words ??= new ulong[MaskHistoryLength * _maskWords];
+            int entry = tick & (MaskHistoryLength - 1);
+            ring.Ticks[entry] = tick + 1;
+            Span<ulong> words = ring.Words.AsSpan(entry * _maskWords, _maskWords);
+            words.Clear();
+            for (int i = 0; i < _mask.Length; i++)
+            {
+                if (_mask[i])
+                    words[i >> 6] |= 1UL << (i & 63);
+            }
+        }
+
+        private bool TryRecallMask(uint netId, int tick)
+        {
+            int entry = tick & (MaskHistoryLength - 1);
+            if (netId >= _masks.Length || _masks[netId].Ticks == null || _masks[netId].Ticks[entry] != tick + 1)
+                return false;
+            ulong[] words = _masks[netId].Words;
+            for (int i = 0; i < _mask.Length; i++)
+                _mask[i] = (words[entry * _maskWords + (i >> 6)] & (1UL << (i & 63))) != 0;
+            return true;
         }
 
         private void Despawn(EcsWorld world, GhostMap map, uint netId, bool apply)
