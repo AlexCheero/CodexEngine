@@ -27,9 +27,7 @@ static class NetHistoryTests
         return registry;
     }
 
-    /// <summary>A small deterministic game: bodies move, age, get and lose a tag, die and are born, all by a random stream kept in the world.
-    /// It stays within one page of 64 slots: EcsWorld.RestoreState keeps the versions of pages first used after the capture, so a replay
-    /// that makes and deletes entities there does not end with the versions (and so the hash) of the straight run.</summary>
+    /// <summary>A small deterministic game: bodies move, age, get and lose a tag, die and are born, all by a random stream kept in the world.</summary>
     sealed class Game : ISimulationStep
     {
         public readonly EcsWorld World = new();

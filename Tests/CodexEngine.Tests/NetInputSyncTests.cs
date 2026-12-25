@@ -26,7 +26,7 @@ static class NetInputSyncTests
         return registry;
     }
 
-    /// <summary>Pawns move and shoot by their inputs; at most a few dozen entities at once (see NetHistoryTests.Game for why one page).</summary>
+    /// <summary>Pawns move and shoot by their inputs; at most a few dozen entities at once.</summary>
     sealed class Game : IInputStep<Pad>
     {
         public readonly EcsWorld World = new();

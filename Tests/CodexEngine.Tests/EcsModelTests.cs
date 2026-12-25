@@ -309,4 +309,33 @@ static class EcsModelTests
         Check.That(world.Have<ModelTag>(a) && !world.Have<ModelTag>(b) && world.GetFirst<ModelB>().Value == 42 && !world.IsEntityValid(handle) && !world.Have<ModelA>(dead) && commands.IsEmpty && world.EntitiesCount == 3, "the rest");
         commands.Remove<ModelA>(b); commands.Delete(a); commands.Playback(); Check.That(world.EntitiesCount == 1 && world.Have<ModelB>(world.Filter().With<ModelB>().Build().First()), "one lane in order");
     }
+
+    /// <summary>A rollback on one peer must not show: what is done again after a restore gives the handles it gave the first time.</summary>
+    [Test]
+    public static void ChangesMadeAgainGiveTheSameHandles()
+    {
+        var world = new EcsWorld();
+        world.Add(world.Create(), new Position3());
+        var state = new WorldState();
+        world.CaptureState(state, [ComponentMeta<Position3>.Id]);
+        // (well over a page of 64 slots, so that pages unused at the capture take part)
+        List<Entity> Change()
+        {
+            var ids = new List<int>();
+            for (int i = 0; i < 300; i++) { ids.Add(world.Create()); world.Add(ids[^1], new Position3()); }
+            for (int i = 0; i < 300; i += 2) world.Delete(ids[i]);
+            var made = new List<Entity>();
+            for (int i = 0; i < 200; i++) { int id = world.Create(); world.Add(id, new Position3()); made.Add(world.GetById(id)); }
+            return made;
+        }
+        var first = Change();
+        for (int again = 0; again < 3; again++)
+        {
+            world.RestoreState(state);
+            Check.That(first.All(e => !world.IsEntityValid(e)), "handles of what was undone are dead");
+            Check.That(Change().SequenceEqual(first), $"the same handles, time {again + 2}");
+        }
+    }
+
+    struct Position3 : IComponent { public float X, Y, Z; }
 }

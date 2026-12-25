@@ -194,7 +194,8 @@ namespace CodexECS
         /// outside the state keep their components only on slots that are alive after the restore with
         /// an unchanged version; on dead or reused slots they are removed with Cleanup, without
         /// reactions. Pages handed out after the capture are emptied. Entity handles captured in the
-        /// state stay valid; handles created after the capture become invalid.
+        /// state stay valid; handles created after the capture become
+        /// invalid until the same slot is used again: changes repeated after the restore give the same handles.
         /// Pending deferred deletes and reactions are flushed first. The world must not be locked.
         /// Restoring into a different world than the captured one is allowed; only allocation grouping
         /// of later entities may differ.
@@ -261,10 +262,11 @@ namespace CodexECS
                 }
             }
 
-            // 3. Alive set and versions. Versions of slots beyond the captured pages stay as they are:
-            //    they only ever grow, which keeps every handle to them stale.
+            // 3. Alive set and versions. Slots beyond the captured pages go back to never used, as they were at the capture:
+            //    the same changes made again must give the same handles, or a peer that rolled back differs from one that did not.
             Alive.RestoreMembership(state.AliveWordsArray, pages, state.AliveCount);
             Array.Copy(state.VersionsArray, Versions, pages << Layout.PageShift);
+            Array.Clear(Versions, pages << Layout.PageShift, (totalPages - pages) << Layout.PageShift);
 
             // 4. Page bookkeeping.
             for (int p = 0; p < pages; p++)
