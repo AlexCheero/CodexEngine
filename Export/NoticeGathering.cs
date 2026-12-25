@@ -19,8 +19,9 @@ static class NoticeGathering
     /// <param name="game">The published folder.</param>
     /// <param name="packages">The folders of NuGet's packages.</param>
     /// <param name="own">Full paths of the game's own licence files.</param>
+    /// <param name="more">Packages the game's own list does not name.</param>
     /// <returns>Lines to tell: packages that say nothing of a licence.</returns>
-    public static List<string> Gather(string game, IReadOnlyList<string> packages, IEnumerable<string> own, string product)
+    public static List<string> Gather(string game, IReadOnlyList<string> packages, IEnumerable<string> own, string product, IEnumerable<(string Id, string Version)> more = null)
     {
         var tell = new List<string>();
         // (what the engine's projects put there themselves stays where it is)
@@ -54,7 +55,7 @@ static class NoticeGathering
             font.ReadExactly(text);
             index.Append($"\r\nDejaVu Sans Mono (the engine's console and debug text)\r\n    {Keep("DejaVu-LICENSE.txt", text)}\r\n");
         }
-        foreach (var (id, version) in Packages(game))
+        foreach (var (id, version) in Packages(game).Union(more ?? []))
         {
             string at = packages.Select(p => Path.Combine(p, id.ToLowerInvariant(), version.ToLowerInvariant())).FirstOrDefault(Directory.Exists);
             index.Append($"\r\n{id} {version}\r\n");

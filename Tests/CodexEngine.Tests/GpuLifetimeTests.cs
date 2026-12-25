@@ -12,17 +12,21 @@ namespace CodexEngine.Tests;
 static class GpuLifetimeTests
 {
     const string Child = "CODEX_GPU_CHILD";
-    static bool IsChild => Environment.GetEnvironmentVariable(Child) != null;
+    internal static bool IsChild => Environment.GetEnvironmentVariable(Child) != null;
 
-    static string Run(string test, string cache, string role = "1", bool validation = false)
+    static string Run(string test, string cache, string role = "1", bool validation = false) =>
+        Run(typeof(GpuLifetimeTests), test, (Child, role), ("CODEX_PIPELINE_CACHE", cache), ("CODEX_VULKAN_VALIDATION", validation ? "1" : "0"));
+
+    /// <summary>Runs one test in a child with these variables set; what it said.</summary>
+    internal static string Run(Type tests, string test, params (string Name, string Value)[] variables)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true };
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(typeof(GpuLifetimeTests).Assembly.Location);
-        start.ArgumentList.Add(nameof(GpuLifetimeTests) + "." + test);
+        start.ArgumentList.Add(tests.Name + "." + test);
         start.ArgumentList.Add("--gpu");
-        start.Environment[Child] = role;
-        start.Environment["CODEX_PIPELINE_CACHE"] = cache;
-        start.Environment["CODEX_VULKAN_VALIDATION"] = validation ? "1" : "0";
+        start.Environment[Child] = "1";
+        start.Environment["CODEX_PIPELINE_CACHE"] = start.Environment["CODEX_VULKAN_VALIDATION"] = "0";
+        foreach (var (name, value) in variables) start.Environment[name] = value;
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
         string said = process.StandardOutput.ReadToEnd();

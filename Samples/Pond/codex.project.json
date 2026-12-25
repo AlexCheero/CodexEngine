@@ -14,6 +14,8 @@
     "Project": "Client/Pond.csproj",
     "Product": "Codex Pond",
     "Version": "1.0.0",
+    // Its name among all apps, for phones and macOS (--platform android,ios,macos,linux)
+    "Identifier": "com.codexengine.pond",
     "Description": "The sample game of CodexEngine",
     "Icon": "Client/icon.png",
     "Scenes": "Baked",

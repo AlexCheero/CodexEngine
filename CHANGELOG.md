@@ -17,6 +17,10 @@ tried and what not is in `Docs/FullEngine.md`.
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
+- Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; for phones the app's project is
+  written, and building it needs a Jolt for them that no package has (`Docs/Export.md`, "Phones"). `Tools/Native` builds the two smaller libraries.
+- Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, compressed textures unpacked on a GPU without
+  them, and no `VK_KHR_portability_enumeration` where it is not known.
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
 - A template for new games with `Tools/NewGame.ps1` and `.sh`, the sample `Samples/Pond`, content made with a game's build
   (`Tools/GameContent.targets`), `codex-bake` (`Docs/GettingStarted.md`).
@@ -51,6 +55,7 @@ tried and what not is in `Docs/FullEngine.md`.
 
 **Breaks**
 
+- `GameExport.Runtime` (the constant `win-x64`) is gone: the platform is `ExportSettings.Platform`, its name in .NET `ExportPlatforms.Runtime`.
 - `StateSyncClient`: connecting again empties its world of the last session's ghosts; they stayed for ever if they died in between.
 - `EventWriter` takes one more argument, `Action<uint> queued`. Only code that registers its own instead of `[EventComponent]` notices.
 - `Fix64.Asin`, `Acos` (near ±1) and `Sqrt` (above about 2^31) give other, exact values: peers and replays need the same build.

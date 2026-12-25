@@ -23,7 +23,7 @@ static class ExportTests
         Check.That(!tools.Match("a.timeline.json") && !tools.Match("a.meshmaterials.json") && !tools.Match("a.material.json") && !tools.Match("Effects/a.cfx") && !tools.Match("Films/a.mpg") && !tools.Match("UI/Game.gumx"), "what the engine reads goes along");
     }
 
-    static ExportSettings Settings(string json)
+    internal static ExportSettings Settings(string json)
     {
         string folder = Directory.CreateTempSubdirectory("codex-export-test").FullName;
         try
@@ -34,7 +34,7 @@ static class ExportTests
         finally { Directory.Delete(folder, true); }
     }
 
-    static bool Refused(string json)
+    internal static bool Refused(string json)
     {
         try { Settings(json); return false; }
         catch (InvalidDataException) { return true; }
@@ -78,7 +78,7 @@ static class ExportTests
         Check.That(refused, "what is no picture is refused");
     }
 
-    static byte[] PngImage(int side, byte[] rgba)
+    internal static byte[] PngImage(int side, byte[] rgba)
     {
         var made = new MemoryStream();
         made.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);

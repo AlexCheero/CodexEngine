@@ -61,6 +61,8 @@ internal sealed class GpuTexture
     public readonly VkFormat Format;
     public readonly int Width, Height, Depth, Levels, Layers;
     public readonly bool IsRenderTarget;
+    /// <summary>Given in blocks, kept as RGBA8: the GPU has no such format.</summary>
+    public readonly bool Decoded;
     public VkImage Image;
     public VmaAllocation Allocation;
     public VkImageView View;
@@ -76,7 +78,8 @@ internal sealed class GpuTexture
         this.owner = owner;
         Type = type;
         SurfaceFormat = format;
-        Format = Formats.Surface(format);
+        Decoded = owner.decodesBlocks && Formats.IsCompressed(format);
+        Format = Decoded ? Formats.Unpacked(format) : Formats.Surface(format);
         Width = Math.Max(1, width); Height = Math.Max(1, height); Depth = Math.Max(1, depth);
         Levels = Math.Max(1, levels);
         Layers = type == Kind.Cube ? 6 : 1;
@@ -559,6 +562,23 @@ internal sealed unsafe partial class VulkanDevice
     public void WriteTexture(GpuTexture t, int x, int y, int z, int w, int h, int d, int level, int layer, IntPtr data, int length)
     {
         if (length <= 0 || w <= 0 || h <= 0) return;
+        if (t.Decoded)
+        {
+            int size = checked(w * h * Math.Max(1, d) * 4);
+            var texels = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+            fixed (byte* to = texels)
+            {
+                BlockDecoder.Decode(t.SurfaceFormat, (byte*) data, length, w, h, Math.Max(1, d), to);
+                Upload(t, x, y, z, w, h, d, level, layer, (IntPtr) to, size);
+            }
+            System.Buffers.ArrayPool<byte>.Shared.Return(texels);
+            return;
+        }
+        Upload(t, x, y, z, w, h, d, level, layer, data, length);
+    }
+
+    void Upload(GpuTexture t, int x, int y, int z, int w, int h, int d, int level, int layer, IntPtr data, int length)
+    {
         lock (sync)
         {
             // Render targets change layouts in the frame's work, so their uploads go there, between passes.
@@ -617,6 +637,7 @@ internal sealed unsafe partial class VulkanDevice
     public void ReadTexture(GpuTexture t, int x, int y, int z, int w, int h, int d, int level, int layer, IntPtr data, int length)
     {
         if (length <= 0) return;
+        if (t.Decoded) throw new NotSupportedException($"This GPU has no {t.SurfaceFormat}: the texture was unpacked when it was written, and its blocks cannot be read back.");
         EndRendering();
         var (readback, allocation, mapped) = CreateReadback(length);
         var cmd = frame.Main;

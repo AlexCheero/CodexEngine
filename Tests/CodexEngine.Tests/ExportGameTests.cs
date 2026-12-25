@@ -67,7 +67,7 @@ static class ExportGameTests
 
     // ---------------------------------------------------------------- the export
     /// <summary>A project, a publish of it as it would be, and NuGet's folder.</summary>
-    sealed class Yard : IDisposable
+    internal sealed class Yard : IDisposable
     {
         public readonly string Root = Directory.CreateTempSubdirectory("codex-export-game").FullName;
         public readonly List<string> Log = new();
@@ -109,6 +109,9 @@ static class ExportGameTests
                 #!/bin/sh
                 echo "$*" >> "{Root}/calls"
                 if [ "$1" = msbuild ]; then echo 'a line before'; echo '{properties}'; exit 0; fi
+                [ "$1" = restore ] && exit 0
+                case "$2" in */export/android/*) mkdir -p bin/Release && for f in game.apk game-Signed.apk game-Signed.aab; do echo $f > bin/Release/$f; done; exit 0;; esac
+                case "$*" in *RuntimeIdentifier=osx-arm64*) echo host > "{Game}/.codex/export/machost";; esac
                 while [ "$1" != -o ]; do shift; done
                 mkdir -p "$2" && cp -r "{Root}/publish/." "$2" && echo published
                 exit {Ends}
@@ -132,7 +135,7 @@ static class ExportGameTests
     }
 
     // (the stand-in is a shell script)
-    static bool CanRun => !OperatingSystem.IsWindows();
+    internal static bool CanRun => !OperatingSystem.IsWindows();
 
     [Test]
     public static void AnExportIsWhatPlayersGet()

@@ -8,6 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="../Runtime/CodexEngine.Runtime.csproj" />
     <ProjectReference Include="../Import/CodexEngine.Import.csproj" />
+    <!-- What the app around a game on a phone starts with: written into its project, not compiled here. -->
+    <Compile Remove="Shell/**" />
+    <EmbeddedResource Include="Shell/*.cs" LogicalName="Shell.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="CodexEngine.Tests" />
     <!-- (the glyphs of GridFont are inside CodexEngine.Rendering.dll, so their licence goes with that) -->
     <EmbeddedResource Include="../Rendering/Fonts/DejaVu-LICENSE.txt" LogicalName="DejaVu-LICENSE.txt" />

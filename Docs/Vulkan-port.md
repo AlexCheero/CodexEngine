@@ -10,7 +10,7 @@ keep compiling. What sits under it is new.
 | Folder | What |
 | --- | --- |
 | `Framework/Xna` | The managed API forked from FNA 26.11 (MS-PL, `Framework/Notices`). Namespaces stay `Microsoft.Xna.Framework.*`. |
-| `Framework/Vulkan` | The GPU backend: `Gpu` (the old FNA3D entry points, now managed), device, swapchain, frames, resources, pipelines. |
+| `Framework/Vulkan` | The GPU backend: `Gpu` (the old FNA3D entry points, now managed), device, swapchain, frames, resources, pipelines. `BlockDecoder` unpacks BC textures for a GPU without them. |
 | `Framework/Platform` | Window, events, input, display modes and title storage on SDL3: FNA's `SDL3_FNAPlatform` over the SDL3-CS P/Invoke binding (`SDL3.Legacy.cs`), against the SDL3 library `Brutal.Sdl` ships; `SdlVulkan.cs` adds the Vulkan surface calls. |
 | `Framework/Audio` | `SoundEffect` / `SoundEffectInstance` on OpenAL Soft (`Brutal.OpenAl`). |
 | `Tools/ShaderCompiler` | Build-time Slang compiler (`Brutal.Slang`): `.slang` effect → `.cfx` (SPIR-V + reflection). `CompileShaders.targets` runs it for a project's `ShaderSource` items. |

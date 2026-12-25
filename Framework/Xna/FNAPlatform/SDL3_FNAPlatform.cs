@@ -144,6 +144,19 @@ namespace Microsoft.Xna.Framework
 				);
 			}
 
+			/* CodexEngine: an exported game for macOS has MoltenVK beside its
+			 * libraries. SDL looks for a Vulkan loader in the system's folders
+			 * only, so it is told where that one is.
+			 */
+			if (OSVersion.Equals("macOS"))
+			{
+				string vulkan = Path.Combine(AppContext.BaseDirectory, "libvulkan.1.dylib");
+				if (File.Exists(vulkan))
+				{
+					SDL.SDL_SetHint(SDL.SDL_HINT_VULKAN_LIBRARY, vulkan);
+				}
+			}
+
 			// This _should_ be the first real SDL call we make...
 			if (!SDL.SDL_Init(
 				SDL.SDL_InitFlags.SDL_INIT_VIDEO |
@@ -1138,6 +1151,25 @@ namespace Microsoft.Xna.Framework
 					}
 				}
 
+				/* CodexEngine: a phone's game goes to the background. It must not
+				 * draw there: iOS ends a game that does, and on Android the
+				 * window has no surface to draw to. Android's window comes back
+				 * with another surface.
+				 */
+				else if (	evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_WILL_ENTER_BACKGROUND ||
+						evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_DID_ENTER_BACKGROUND	)
+				{
+					game.IsMinimized = true;
+				}
+				else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_DID_ENTER_FOREGROUND)
+				{
+					game.IsMinimized = false;
+					if (!OSVersion.Equals("iOS"))
+					{
+						CodexEngine.Framework.Vulkan.Gpu.LoseSurface();
+					}
+				}
+
 				// Quit
 				else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_QUIT)
 				{
@@ -1396,7 +1428,9 @@ namespace Microsoft.Xna.Framework
 					OSVersion.Equals("Linux") ||
 					OSVersion.Equals("FreeBSD") ||
 					OSVersion.Equals("OpenBSD") ||
-					OSVersion.Equals("NetBSD")	)
+					OSVersion.Equals("NetBSD") ||
+					OSVersion.Equals("Android") || // CodexEngine: where the exported game
+					OSVersion.Equals("iOS")	) // unpacks its content, or has it
 				{
 					return AppDomain.CurrentDomain.BaseDirectory;
 				}

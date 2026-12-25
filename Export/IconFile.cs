@@ -2,16 +2,48 @@ using CodexEngine.Runtime;
 
 namespace CodexEngine.Export;
 
-/// <summary>Makes a Windows icon of a picture: the sizes the shell asks for, the small ones as bitmaps, 256 as a PNG inside.</summary>
+/// <summary>Makes the icons of the platforms of a picture.</summary>
 public static class IconFile
 {
     static readonly int[] Sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
-    public static byte[] FromPng(byte[] png)
+    static PngImage Square(byte[] png)
     {
         if (!PngImage.TryDecode(png, out var image)) throw new InvalidDataException("the icon is no PNG that can be read");
         if (image.Width != image.Height) throw new InvalidDataException($"the icon is {image.Width}x{image.Height}: it has to be square");
         if (image.Width < 16) throw new InvalidDataException("the icon is smaller than 16x16");
+        return image;
+    }
+
+    /// <summary>The picture as a PNG of a size.</summary>
+    /// <param name="opaque">White behind it: Apple's stores take no icon one can see through.</param>
+    public static byte[] Sized(byte[] png, int size, bool opaque = false)
+    {
+        var image = Square(png);
+        float[] whole = Read(image);
+        if (opaque) for (int i = 0; i < whole.Length; i += 4) { for (int c = 0; c < 3; c++) whole[i + c] += 1 - whole[i + 3]; whole[i + 3] = 1; }
+        return Png(Scale(whole, image.Width, size), size);
+    }
+
+    /// <summary>An icon of macOS (.icns): PNGs under Apple's names for their sizes. None is larger than the picture.</summary>
+    public static byte[] ToIcns(byte[] png)
+    {
+        var image = Square(png);
+        float[] whole = Read(image);
+        var parts = new (string Name, int Size)[] { ("icp4", 16), ("icp5", 32), ("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic08", 256), ("ic13", 256), ("ic09", 512), ("ic14", 512), ("ic10", 1024) }
+            .Where(p => p.Size <= image.Width).Select(p => (p.Name, Data: Png(Scale(whole, image.Width, p.Size), p.Size))).ToArray();
+        var made = new byte[8 + parts.Sum(p => 8 + p.Data.Length)];
+        int at = 0;
+        void Head(string name, int size) { System.Text.Encoding.ASCII.GetBytes(name, made.AsSpan(at)); System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(made.AsSpan(at + 4), size); at += 8; }
+        Head("icns", made.Length);
+        foreach (var (name, data) in parts) { Head(name, 8 + data.Length); data.CopyTo(made, at); at += data.Length; }
+        return made;
+    }
+
+    /// <summary>A Windows icon: the sizes the shell asks for, the small ones as bitmaps, 256 as a PNG inside.</summary>
+    public static byte[] FromPng(byte[] png)
+    {
+        var image = Square(png);
         float[] whole = Read(image);
         // (nothing is made larger than the picture: Windows does that itself)
         var sizes = Sizes.Where(s => s <= image.Width).ToArray();

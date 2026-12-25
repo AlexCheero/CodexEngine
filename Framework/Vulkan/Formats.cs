@@ -50,6 +50,10 @@ internal static class Formats
         _ => default,
     };
 
+    /// <summary>What a compressed format is kept as on a GPU without it (<see cref="BlockDecoder"/>).</summary>
+    public static VkFormat Unpacked(SurfaceFormat format) =>
+        format is SurfaceFormat.Dxt5SrgbEXT or SurfaceFormat.Bc7SrgbEXT ? VkFormat.R8G8B8A8SRGB : VkFormat.R8G8B8A8UNorm;
+
     public static bool IsCompressed(SurfaceFormat format) => Texture.GetBlockSizeSquaredEXT(format) == 16;
 
     public static VkFormat Vertex(VertexElementFormat format) => format switch

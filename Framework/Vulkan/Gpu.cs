@@ -412,6 +412,9 @@ internal static unsafe class Gpu
 
     #region Features
 
+    /// <summary>The window's surface is another one now, as when a phone gives a game back from the background.</summary>
+    public static void LoseSurface() => VulkanDevice.Current?.LoseSurface();
+
     public static byte SupportsDXT1(IntPtr device) => 1;
     public static byte SupportsS3TC(IntPtr device) => 1;
     public static byte SupportsBC7(IntPtr device) => 1;

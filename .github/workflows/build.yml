@@ -81,11 +81,43 @@ jobs:
           Tools/NewGame.sh Kite "$RUNNER_TEMP/Kite" --engine "$GITHUB_WORKSPACE"
           Tools/Codex.sh layout "$RUNNER_TEMP/Kite"
           dotnet build "$RUNNER_TEMP/Kite/Client/Kite.csproj" -c Release -p:NuGetAudit=false -p:CodexDevLink=false --nologo -v minimal
+      # (the app's project for Android is written, not built: Docs/Export.md, "Native libraries for phones")
+      - name: Export the sample
+        run: dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release --no-build -- --project Samples/Pond --platform linux,macos --out artifacts/Pond
+      - name: Export the sample's app
+        run: dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release --no-build -- --project Samples/Pond --platform android --project-only --out artifacts/PondApp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pond-linux-x64
+          path: artifacts/Pond-*-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
       - name: API docs
         run: dotnet run --project Tools/ApiDocs/CodexEngine.ApiDocs.csproj -c Release -p:NuGetAudit=false -p:CodexDocs=true -p:CodexDevLink=false
       - uses: actions/upload-artifact@v4
         with:
           name: api-docs
           path: artifacts/api/**
+          if-no-files-found: error
+          retention-days: 14
+  # Minutes on a Mac cost ten times those on Linux, so this one runs only when the workflow is started by hand.
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # (signed for no one: it shows that the .app can be signed, and what Apple's tools say of it)
+      - name: Export the sample
+        run: dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -p:NuGetAudit=false -- --project Samples/Pond --platform macos --out artifacts/Pond
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pond-osx-arm64
+          path: artifacts/Pond-*-osx-arm64.tar.gz
           if-no-files-found: error
           retention-days: 14

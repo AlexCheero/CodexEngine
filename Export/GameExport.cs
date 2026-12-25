@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security;
@@ -14,17 +15,17 @@ namespace CodexEngine.Export;
 /// <summary>What an export made.</summary>
 /// <param name="Folder">The game.</param>
 /// <param name="Program">Its program's full path.</param>
-/// <param name="Archive">The zip, or null.</param>
+/// <param name="Archive">The packed folder, or null.</param>
 public sealed record ExportResult(string Folder, string Program, string Version, long Size, int Files, string Archive, IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Makes a folder for players of a project: imports, <c>dotnet publish</c> for Windows with .NET inside, the content by rules, icon and version,
-/// licences, a manifest. The game is put together beside its place and takes it when all is well, so a failed export leaves the last one as it was.
+/// Makes a folder for players of a project: imports, <c>dotnet publish</c> for the platform with .NET inside, the content by rules, icon and version,
+/// licences, a manifest. For macOS the game is an .app in that folder (GameExport.Mac.cs), for phones an app is built around it (GameExport.Mobile.cs). The game is put together beside its place and takes it when all is well, so a failed export leaves the last one as it was.
 /// Failing is an <see cref="InvalidDataException"/> or an <see cref="IOException"/> that says what to do.
 /// </summary>
-public sealed class GameExport
+public sealed partial class GameExport
 {
-    public const string Manifest = "codex-export.json", Requirements = "REQUIREMENTS.txt", Runtime = "win-x64";
+    public const string Manifest = "codex-export.json", Requirements = "REQUIREMENTS.txt";
     public const string VcRuntimeAddress = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
     readonly ImportProject project;
@@ -32,6 +33,11 @@ public sealed class GameExport
     readonly string dotnet;
     readonly Action<string> log;
     readonly List<string> warnings = new();
+
+    ExportPlatform Platform => settings.Platform;
+    string Runtime => Platform.Runtime();
+    /// <summary>The program's file name.</summary>
+    string FileOf(string executable) => Platform == ExportPlatform.Windows ? executable + ".exe" : executable;
 
     /// <param name="dotnet">The dotnet with a .NET 10 SDK, or null for the one found (<see cref="FindDotNet"/>).</param>
     public GameExport(ImportProject project, ExportSettings settings, string dotnet, Action<string> log)
@@ -77,8 +83,10 @@ public sealed class GameExport
         string executable = settings.Executable ?? known["AssemblyName"];
         if (executable.AsSpan().IndexOfAny("\\/:*?\"<>|") >= 0) throw new InvalidDataException($"\"{executable}\" cannot be a program's name");
         string version = settings.Version ?? known["Version"];
-        string to = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.Root, settings.Out ?? "Export/" + executable)));
+        string to = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.Root, settings.Out ?? "Export/" + executable + (Platform == ExportPlatform.Windows ? "" : "-" + Platform.Word()))));
         CheckPlace(to);
+        if (settings.BuildNumber < 1) throw new InvalidDataException("\"BuildNumber\" starts at 1");
+        if (Platform.IsMobile()) CheckMobile();
         log($"exporting {settings.Product} {version} for {Runtime} to {to}");
 
         foreach (string line in settings.Before) Execute(line);
@@ -91,22 +99,40 @@ public sealed class GameExport
         Directory.CreateDirectory(work);
         try
         {
-            Publish(program, version, part, work);
-            Tidy(part, executable, known["AssemblyName"], out var symbols);
-            string place = Path.GetFullPath(Path.Combine(part, settings.ContentFolder));
-            if (content != null) CopyContent(content, place); else TrimContent(place);
-            Check(part, Path.Combine(part, executable + ".exe"));
-            Notices(part, known["ProjectAssetsFile"]);
-            WriteRequirements(part, Natives(part));
-            var files = WriteManifest(part, executable, version);
-            Place(part, to, symbols);
-            long size = files.Sum(f => f.Size);
-            Report(files);
-            string archive = settings.Zip ? Zip(to, executable, version) : null;
-            log($"exported {files.Count} files, {Size(size)}, in {clock.Elapsed.TotalSeconds:0} s: {Path.Combine(to, executable + ".exe")}");
-            return new(to, Path.Combine(to, executable + ".exe"), version, size, files.Count, archive, warnings);
+            if (Platform.IsMobile()) return Mobile(program, executable, known["AssemblyName"], version, to, part, work, content, clock);
+            // (what .NET takes for the program's folder: the content is beside it)
+            string app = Platform == ExportPlatform.MacOS ? Path.Combine(part, executable + ".app") : null, files = app == null ? part : Path.Combine(app, "Contents", "Resources");
+            Publish(program, version, files, work);
+            Tidy(files, executable, known["AssemblyName"], out var symbols);
+            Fill(files, content);
+            Check(files, Path.Combine(files, FileOf(executable)));
+            Notices(files, known["ProjectAssetsFile"]);
+            WriteRequirements(part, files);
+            if (app != null) MakeApp(app, executable, version, work);
+            else if (Platform == ExportPlatform.Linux && settings.Icon?.EndsWith(".png", StringComparison.OrdinalIgnoreCase) == true) File.Copy(IconPath(), Path.Combine(part, executable + ".png"), overwrite: true);
+            string started = app == null ? FileOf(executable) : $"{executable}.app/Contents/MacOS/{executable}";
+            return Finish(part, to, executable, version, started, symbols, clock);
         }
         finally { if (Directory.Exists(part)) Directory.Delete(part, true); }
+    }
+
+    /// <summary>The record, then the game takes its place, and is packed.</summary>
+    ExportResult Finish(string part, string to, string executable, string version, string program, List<(string Path, byte[] Data)> symbols, Stopwatch clock)
+    {
+        var files = WriteManifest(part, program, version);
+        Place(part, to, symbols);
+        long size = files.Sum(f => f.Size);
+        Report(files);
+        string archive = !settings.Zip || Platform.IsMobile() ? null : Platform == ExportPlatform.Windows ? Zip(to, executable, version) : Tar(to, executable, version);
+        program = Path.Combine(to, program);
+        log($"exported {files.Count} files, {Size(size)}, in {clock.Elapsed.TotalSeconds:0} s: {program}");
+        return new(to, program, version, size, files.Count, archive, warnings);
+    }
+
+    void Fill(string files, List<string> content)
+    {
+        string place = Path.GetFullPath(Path.Combine(files, settings.ContentFolder));
+        if (content != null) CopyContent(content, place); else TrimContent(place);
     }
 
     // ---------------------------------------------------------------- before the publish
@@ -182,7 +208,9 @@ public sealed class GameExport
     // ---------------------------------------------------------------- the publish
     List<string> Common()
     {
-        var with = new List<string> { "-p:Configuration=" + settings.Configuration, "-p:RuntimeIdentifier=" + Runtime, "-p:SelfContained=true", "-p:NuGetAudit=false" };
+        // (for a phone the game's own assemblies are made for no system: the app around them brings .NET)
+        var with = new List<string> { "-p:Configuration=" + settings.Configuration, "-p:RuntimeIdentifier=" + (Platform.IsMobile() ? "" : Runtime), "-p:SelfContained=" + (Platform.IsMobile() ? "false" : "true"), "-p:NuGetAudit=false" };
+        if (Platform.IsMobile()) with.Add("-p:UseAppHost=false");
         foreach (var (name, value) in settings.Properties) with.Add($"-p:{name}={value.Replace(";", "%3B")}");
         // (last, so that nothing above turns it on: the way the editor plays the game is not for players)
         with.Add("-p:CodexDevLink=false");
@@ -200,6 +228,12 @@ public sealed class GameExport
         if (code != 0 || open < 0) throw new InvalidDataException($"{settings.Project} cannot be read:{Environment.NewLine}{text.Trim()}");
         using var answer = JsonDocument.Parse(text[open..(text.LastIndexOf('}') + 1)]);
         return answer.RootElement.GetProperty("Properties").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString());
+    }
+
+    string IconPath()
+    {
+        string icon = Path.GetFullPath(Path.Combine(project.Root, settings.Icon));
+        return File.Exists(icon) ? icon : throw new InvalidDataException($"no icon {icon}");
     }
 
     void Publish(string program, string version, string part, string work)
@@ -238,8 +272,7 @@ public sealed class GameExport
         Give("OutputType", settings.Console ? "Exe" : "WinExe");
         if (settings.Icon != null)
         {
-            string icon = Path.GetFullPath(Path.Combine(project.Root, settings.Icon));
-            if (!File.Exists(icon)) throw new InvalidDataException($"no icon {icon}");
+            string icon = IconPath();
             if (!icon.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
             {
                 string made = Path.Combine(work, "game.ico");
@@ -260,7 +293,7 @@ public sealed class GameExport
               <Target Name="CodexExportLeaveNoHost" AfterTargets="Publish" Condition="'$(_CodexExports)' == 'true' And '$(AppHostIntermediatePath)' != ''">
                 <Delete Files="$(AppHostIntermediatePath)" />
               </Target>
-            </Project>
+            {(Platform == ExportPlatform.MacOS ? MacTargets(work) : "")}</Project>
             """;
     }
 
@@ -271,7 +304,7 @@ public sealed class GameExport
     {
         symbols = settings.Symbols ? new() : null;
         // (the shader compiler comes along with games that make their effects themselves; the logs with those that were run where they are built)
-        var remove = new FilePatterns([.. settings.Remove, "CodexEngine.ShaderCompiler", "CodexEngine.ShaderCompiler.*", "codex-*.dll", "codex-*.exe", "codex-*.deps.json", "codex-*.runtimeconfig.json", "codex-import", "codex-bake", "*.lib", "*.exp", "crash.log", "vulkan-validation.log", "createdump.exe"]);
+        var remove = new FilePatterns([.. settings.Remove, "CodexEngine.ShaderCompiler", "CodexEngine.ShaderCompiler.*", "codex-*.dll", "codex-*.exe", "codex-*.deps.json", "codex-*.runtimeconfig.json", "codex-import", "codex-bake", "*.lib", "*.exp", "crash.log", "vulkan-validation.log", "createdump.exe", "createdump"]);
         foreach (string file in Directory.GetFiles(part, "*", SearchOption.AllDirectories))
         {
             string path = Path.GetRelativePath(part, file).Replace('\\', '/');
@@ -279,7 +312,8 @@ public sealed class GameExport
             else if (!remove.Match(path)) continue;
             File.Delete(file);
         }
-        string made = Path.Combine(part, assembly + ".exe"), wanted = Path.Combine(part, executable + ".exe");
+        if (Platform.IsMobile()) return;
+        string made = Path.Combine(part, FileOf(assembly)), wanted = Path.Combine(part, FileOf(executable));
         if (File.Exists(made) && made != wanted) File.Move(made, wanted, overwrite: true);
         if (!File.Exists(wanted)) throw new InvalidDataException($"the publish made no {Path.GetFileName(made)}: does the project start its program in a way of its own? Then name that file with \"Executable\"");
     }
@@ -320,7 +354,7 @@ public sealed class GameExport
 
     void Check(string part, string exe)
     {
-        if (!settings.Console && !PortableExecutable.IsWindowed(exe)) throw new InvalidDataException($"{Path.GetFileName(exe)} opens a console window though \"Console\" is off: does the project make its program in a way of its own?");
+        if (Platform == ExportPlatform.Windows && !settings.Console && !PortableExecutable.IsWindowed(exe)) throw new InvalidDataException($"{Path.GetFileName(exe)} opens a console window though \"Console\" is off: does the project make its program in a way of its own?");
         var engine = Directory.GetFiles(part, "CodexEngine.Runtime.dll", SearchOption.AllDirectories);
         if (engine.Length == 0) Warn("no CodexEngine.Runtime.dll in the game (a single file?), so it is not checked that the editor's link is left out");
         foreach (string dll in engine)
@@ -328,10 +362,10 @@ public sealed class GameExport
                 throw new InvalidDataException("the engine in this game was built with the editor's link (CodexDevLink), which lets other programs into it: take what sets it out of the game's projects");
     }
 
-    void Notices(string part, string assets)
+    void Notices(string part, string assets, IEnumerable<(string Id, string Version)> more = null)
     {
         var folders = new List<string>();
-        if (File.Exists(assets))
+        if (assets != null && File.Exists(assets))
         {
             using var document = JsonDocument.Parse(File.ReadAllBytes(assets));
             if (document.RootElement.TryGetProperty("packageFolders", out var its)) folders.AddRange(its.EnumerateObject().Select(f => f.Name));
@@ -345,7 +379,7 @@ public sealed class GameExport
             if (found.Length == 0) throw new InvalidDataException($"no notice {pattern}");
             own.AddRange(found);
         }
-        foreach (string line in NoticeGathering.Gather(part, folders, own, settings.Product)) Warn(line);
+        foreach (string line in NoticeGathering.Gather(part, folders, own, settings.Product, more)) Warn(line);
     }
 
     /// <summary>Whether players need the Visual C++ runtime installed; with <see cref="VcRuntimeExport.AppLocal"/> its libraries are put beside the program.</summary>
@@ -402,14 +436,26 @@ public sealed class GameExport
         throw new InvalidDataException("\"VcRuntime\": \"AppLocal\" needs Visual Studio's folder with the libraries that may be given away: install its C++ tools, or name the folder with \"VcRuntimeFolder\"");
     }
 
-    void WriteRequirements(string part, bool vcRuntime) => File.WriteAllText(Path.Combine(part, Requirements),
-        $"{settings.Product} needs\r\n\r\n- Windows 10 or later, 64 bit\r\n- a graphics card with a current driver (Vulkan)\r\n" +
-        (vcRuntime ? $"- the Microsoft Visual C++ runtime (2015-2022, x64). Most PCs have it. If the game does not start, install it from\r\n  {VcRuntimeAddress}\r\n" : "") + "\r\n.NET does not have to be installed.\r\n");
+    void WriteRequirements(string part, string files)
+    {
+        string text = Platform switch
+        {
+            ExportPlatform.Windows => "- Windows 10 or later, 64 bit\n- a graphics card with a current driver (Vulkan 1.3)\n" +
+                (Natives(files) ? $"- the Microsoft Visual C++ runtime (2015-2022, x64). Most PCs have it. If the game does not start, install it from\n  {VcRuntimeAddress}\n" : ""),
+            ExportPlatform.Linux => $"- a 64-bit Linux for Intel and AMD processors with glibc {Newest(files, "*.so*", NativeFiles.Glibc) ?? new(2, 27)} or later\n- a graphics card with a current driver for Vulkan 1.3, and Vulkan's loader (libvulkan.so.1)\n- the libraries ICU and OpenSSL, which nearly every desktop has\n",
+            _ => $"- a Mac with an Apple processor (M1 or later)\n- macOS {MacVersion(files)} or later\n",
+        };
+        text = $"{settings.Product} needs\n\n{text}\n.NET does not have to be installed.\n";
+        File.WriteAllText(Path.Combine(part, Requirements), Platform == ExportPlatform.Windows ? text.Replace("\n", "\r\n") : text);
+    }
+
+    /// <summary>The newest of the versions that native libraries ask for.</summary>
+    static Version Newest(string folder, string pattern, Func<byte[], Version> says) => Directory.EnumerateFiles(folder, pattern, SearchOption.AllDirectories).Select(f => says(File.ReadAllBytes(f))).Max();
 
     // ---------------------------------------------------------------- the record of it
     sealed record FileEntry(string Path, long Size, string Sha256);
 
-    List<FileEntry> WriteManifest(string part, string executable, string version)
+    List<FileEntry> WriteManifest(string part, string program, string version)
     {
         var files = new List<FileEntry>();
         foreach (string file in Directory.GetFiles(part, "*", SearchOption.AllDirectories))
@@ -419,7 +465,7 @@ public sealed class GameExport
         }
         files.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         string engine = typeof(SceneSource).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
-        File.WriteAllText(Path.Combine(part, Manifest), JsonSerializer.Serialize(new { settings.Product, Version = version, Runtime, Program = executable + ".exe", Engine = engine, Files = files },
+        File.WriteAllText(Path.Combine(part, Manifest), JsonSerializer.Serialize(new { settings.Product, Version = version, Runtime, Program = program, Engine = engine, Files = files },
             new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         return files;
     }
@@ -447,6 +493,9 @@ public sealed class GameExport
         string content = settings.ContentFolder.Replace('\\', '/').Trim('/') + "/";
         string Of(string path)
         {
+            // (inside an .app)
+            int inner = path.IndexOf("/Contents/Resources/", StringComparison.Ordinal);
+            if (inner > 0) path = path[(inner + "/Contents/Resources/".Length)..];
             if (!path.StartsWith(content, StringComparison.OrdinalIgnoreCase)) return path.StartsWith(NoticeGathering.Folder + "/") ? NoticeGathering.Folder + "/" : "programs and libraries";
             int slash = path.IndexOf('/', content.Length);
             return slash < 0 ? content : path[..(slash + 1)];
@@ -467,6 +516,31 @@ public sealed class GameExport
         ZipFile.CreateFromDirectory(folder, archive, CompressionLevel.Optimal, includeBaseDirectory: true);
         log($"packed: {archive} ({Size(new FileInfo(archive).Length)})");
         return archive;
+    }
+
+    /// <summary>A .tar.gz: unlike a zip made on Windows it says which files may be started.</summary>
+    string Tar(string folder, string executable, string version)
+    {
+        string archive = Path.Combine(Path.GetDirectoryName(folder), $"{executable}-{version}-{Runtime}.tar.gz"), top = Path.GetFileName(folder);
+        using (var tar = new TarWriter(new GZipStream(File.Create(archive), CompressionLevel.Optimal), TarEntryFormat.Pax))
+            foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            {
+                string path = Path.GetRelativePath(folder, file).Replace('\\', '/');
+                using var data = File.OpenRead(file);
+                var entry = new PaxTarEntry(TarEntryType.RegularFile, $"{top}/{path}") { DataStream = data, ModificationTime = File.GetLastWriteTimeUtc(file), Mode = (UnixFileMode)Convert.ToInt32(Starts(data) ? "755" : "644", 8) };
+                tar.WriteEntry(entry);
+            }
+        log($"packed: {archive} ({Size(new FileInfo(archive).Length)})");
+        return archive;
+
+        // (a program or library of the system, or a script)
+        static bool Starts(FileStream data)
+        {
+            Span<byte> head = stackalloc byte[4];
+            int read = data.ReadAtLeast(head, 4, throwOnEndOfStream: false);
+            data.Position = 0;
+            return read == 4 && (head.SequenceEqual("\x7f"u8 + "ELF"u8) || NativeFiles.IsMachO(head)) || read >= 2 && head[..2].SequenceEqual("#!"u8);
+        }
     }
 
     /// <summary>Runs a program to its end and gives its lines, those of its errors too.</summary>

@@ -34,7 +34,7 @@ References go down this list, never up, and there are no cycles.
 | `Export` | packs a game for players | `CodexEngine.Export` | `Runtime`, `Import` |
 | `EditorApi` | the contract for a game's extensions of the editor | `CodexEngine.EditorApi` | `Runtime` |
 | `Editor` | `CodexEditor`; no game code | `CodexEngine.Editor` | all of the above but the network |
-| `Tools` | command line tools, build targets, generators | | |
+| `Tools` | command line tools, build targets, generators; `Tools/Native` builds native libraries for phones | | |
 | `Audio` | sound budgets, banks and music streams; compiled into `Framework` | `CodexEngine.Audio` | |
 | `Godot` | the older Godot integration | | `Runtime` |
 | `Samples/Pond`, `Templates/CodexGame` | a small complete game; what a new game is made from | | |
@@ -113,7 +113,7 @@ does not depend on wall-clock time.
 | the games of a PC: link, check, update | `Tools/Codex.sh --help` (Windows: `Codex.cmd`); `Docs/GameLayout.md` |
 | import assets | `dotnet run --project Tools/AssetImport -c Release -- --project <game>` |
 | bake scenes | `dotnet run --project Tools/SceneBake -c Release -- --help` |
-| pack for players | `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <game> --out <folder>` |
+| pack for players | `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <game> --platform windows,linux --out <folder>` (`Docs/Export.md`) |
 | the editor | `Edit.cmd`, or `Tools/EditProject.ps1 -Project <game>` |
 | check pipelines without a window | `CodexEditor --check-pipelines` (`Docs/Editor.md`) |
 | the public API as Markdown | `Tools/ApiDocs.ps1` writes `artifacts/api` |

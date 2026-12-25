@@ -22,3 +22,5 @@ The FNA licence (MS-PL) and the notices of what ships are in `Notices/` and go t
   `NormalizedByte4` and `NormalizedShort4` below 0, `ContentReader.ReadObject` into an object that is there, `ColorConverter`,
   `VertexDeclaration`'s finalizer, padding in WAV files, size checks of texture reads and writes, `BlendFactor` and
   `ReferenceStencil` set after a state, mips of a cube's faces.
+- `Xna/FNAPlatform/SDL3_FNAPlatform.cs`: SDL is told of a MoltenVK beside the program (macOS); a game sent to the background does not draw, and its window's
+  surface is made anew when it comes back (Android); Android and iOS find content by the program's folder, as PCs do.

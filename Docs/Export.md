@@ -1,13 +1,24 @@
 # Export
 
-Packs any project with a `codex.project.json` into a folder that a player on 64-bit Windows can start.
+Packs any project with a `codex.project.json` into what a player can start.
+
+| `--platform` | Made on | Gives | State |
+| --- | --- | --- | --- |
+| `windows` (win-x64) | any | a folder with `<Executable>.exe` | made; not started by us |
+| `linux` (linux-x64) | any | a folder with the program | `Samples/Pond` runs, on Mesa's software driver |
+| `macos` (osx-arm64) | any; signed for players only on a Mac | `<Executable>.app` | made on Linux; **not tried on a Mac** |
+| `android` (android-arm64) | any with .NET's Android workload | `.apk`, `.aab` | **needs a Jolt built for it**: "Native libraries for phones" |
+| `ios` (ios-arm64) | a Mac with Xcode; its project anywhere | `.ipa` | the same |
 
 - In the editor: `TOOLS` (`J`), `EXPORT`.
-- Command: `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <root>` (`codex-export`), or `CodexEditor.exe --export --project <root>`. It works on Linux too.
+- Command: `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <root> --platform linux,macos` (`codex-export`), or `CodexEditor.exe --export --project <root>`.
 
 | Option | |
 | --- | --- |
-| `--out DIR` | the folder, in place of `Out` |
+| `--platform P` | one or several, `linux,macos`; else the key `Platform` |
+| `--out DIR` | the folder, in place of `Out`; with several platforms each adds `-<platform>` |
+| `--build-number N` | the number of the build for the stores of phones |
+| `--project-only` | phones: writes the app's project and does not build it |
 | `--config C`, `--version V` | the build configuration, the version |
 | `--zip`, `--symbols`, `--console` | turn on what the keys below of the same names do |
 | `--vc-runtime require\|app-local` | see "Visual C++ runtime" |
@@ -31,7 +42,7 @@ Exit codes: 0 made, 1 not made, 2 the call is wrong.
 
 2. Let the program find its content beside itself: `Content` in `AppContext.BaseDirectory` (`Samples/Pond/Client/Program.cs`, `FindContent`).
 3. Put `/Export/` into `.gitignore`.
-4. Export, then start the result on a PC that has no developer tools.
+4. Export, then start the result on a machine that has no developer tools.
 
 ## The keys
 
@@ -40,15 +51,18 @@ Paths are from the project's folder. A key that is not known is an error.
 | Key | Default | |
 | --- | --- | --- |
 | `Project` | `Build` | the `.csproj` of the game's program |
-| `Out` | `Export/<Executable>` | replaced each time; a folder with other things in it is refused |
+| `Platform` | `Windows` | what is made when the command names nothing: `Windows`, `Linux`, `MacOS`, `Android`, `IOS` |
+| `Out` | `Export/<Executable>`, with `-<platform>` for all but Windows | replaced each time; a folder with other things in it is refused. It is that of `Platform`; other platforms add their name |
 | `Configuration` | `Release` | |
-| `Product`, `Company`, `Copyright`, `Description` | `Name`; none | what Windows shows of the program |
-| `Version` | the project's | `1.2.3` or `1.2.3-beta` |
+| `Product`, `Company`, `Copyright`, `Description` | `Name`; none | what the system shows of the program |
+| `Version` | the project's | `1.2.3` or `1.2.3-beta`. Apple is given the numbers alone |
+| `BuildNumber` | `1` | stores of phones want a larger one each time |
+| `Identifier` | none; macOS makes one of `Company` and `Product` | `com.company.game`, needed for phones. A store never lets it change |
 | `Executable` | the assembly's name | the program's file name, without `.exe` |
-| `Icon` | the project's | a square `.png` (256 or larger) or an `.ico` |
+| `Icon` | the project's | a square `.png` (256 or larger, 1024 for Apple) or an `.ico`, which only Windows takes |
 | `Console` | `false` | keeps the console window |
 | `Symbols` | `false` | debug symbols, in `<Out>-symbols`, never in the game |
-| `Zip` | `false` | also `<Executable>-<version>-win-x64.zip` beside the folder |
+| `Zip` | `false` | also `<Executable>-<version>-win-x64.zip` beside the folder; for Linux and macOS a `.tar.gz`, which keeps what may be started |
 | `Before` | none | commands run first, in the project's folder: the game's bakes |
 | `Properties` | none | more MSBuild properties for the publish |
 | `CopyContent` | `true` | `false`: the game's publish copies its content itself; `Exclude` and `Required` still count |
@@ -60,6 +74,8 @@ Paths are from the project's folder. A key that is not known is an error.
 | `Remove` | none | files of the publish that are not for players |
 | `Notices` | none | licence files of what the game itself brings |
 | `VcRuntime`, `VcRuntimeFolder` | `Require` | see below |
+| `ProjectOnly` | `false` | as `--project-only` |
+| `MacOS`, `Android`, `IOS` | | the parts below |
 
 Patterns: `*.psd` is a name in any folder; `Maps/*.json` starts at the content folder; `**` is any folders; `Maps/` is all of that folder.
 
@@ -67,25 +83,96 @@ Patterns: `*.psd` is a name in any folder; `Maps/*.json` starts at the content f
 
 1. Runs `Before`, then the imports of `Sources`. A failed import ends it.
 2. Checks the content: baked scenes, `Required`. It warns when a scene is newer than its bake.
-3. `dotnet publish`, self-contained for `win-x64`, without a console window and with the link to the editor compiled out (`-p:CodexDevLink=false`, whatever the project says; it then checks `DevLinkServer.Compiled` in the result).
+3. `dotnet publish`, self-contained for the platform (for phones: for no system in particular), without a console window and with the link to the editor compiled out (`-p:CodexDevLink=false`, whatever the project says; it then checks `DevLinkServer.Compiled` in the result).
 4. Takes out the shader compiler and other tools, symbols and logs, and copies the content.
 5. Gathers notices into `Licenses/` with the index `THIRD-PARTY.txt`: the NuGet packages', .NET's, the engine's (`Content/Licenses`) and those under `Notices`.
-6. Writes `REQUIREMENTS.txt` and `codex-export.json` (version, and each file's size and SHA-256), prints sizes, packs the zip.
+6. Writes `REQUIREMENTS.txt` and `codex-export.json` (version, and each file's size and SHA-256), prints sizes, packs the folder.
 
 The result takes the place of the last export only when all of it worked. Everything among the content that is not left out goes along, `*.timeline.json`,
 `*.material.json`, `*.meshmaterials.json`, effects (`.cfx`), films (`.mpg`) and Gum projects included.
 
+## Linux
+
+The folder is started by its program. `REQUIREMENTS.txt` says which glibc the native libraries ask for (2.34 with today's: Ubuntu 22.04, Debian 12, SteamOS 3).
+The player needs a Vulkan 1.3 driver and Vulkan's loader; both come with Mesa and with NVIDIA's driver. The icon lies beside the program for a `.desktop` file; none is written.
+
+## macOS
+
+`<Executable>.app` for Apple's own processors, macOS 15 or later (what BRUTAL's libraries are built for). macOS has no Vulkan: MoltenVK (NuGet `Silk.NET.MoltenVK.Native`) goes along as `libvulkan.1.dylib` and turns it into Metal.
+
+| Key of `MacOS` | Default | |
+| --- | --- | --- |
+| `SignIdentity` | none | the certificate, `Developer ID Application: ...`. None: signed for no one, which runs on the Mac that made it |
+| `NotaryProfile` | none | the profile `xcrun notarytool store-credentials` made. With it Apple notarizes the game, and the ticket is put into the `.app` |
+| `Entitlements` | those .NET needs | a file in their place |
+| `MinimumVersion` | what the native libraries say | |
+| `Category` | `public.app-category.games` | |
+
+- **Export on a Mac to give it away.** Elsewhere only the program itself is signed, so a Mac refuses the `.app` once it was downloaded.
+- `Contents/MacOS` holds only the program that starts .NET; the game and its content are in `Contents/Resources`, and that is `AppContext.BaseDirectory`. Write nothing there: a changed `.app` loses its signature.
+
+## Phones
+
+The game is the same: its `Main`, its assemblies, its content. The export writes a small project around them (`Export/Shell`), which starts SDL and calls `Main`, and lets the platform's SDK build it.
+
+1. Have the tools. Android: `dotnet workload install android`, Android's SDK (`ANDROID_HOME`) and a JDK (`JAVA_HOME`). iOS: a Mac, Xcode, `dotnet workload install ios`.
+2. Build the native libraries no package has (the next section) and name their folder.
+3. Name the app, and the keys:
+
+```json
+"Export": {
+  "Identifier": "com.company.kite", "BuildNumber": 1, "Icon": "Art/icon.png",
+  "Android": { "Natives": "Native/Android", "Keystore": "../keys/kite.jks", "KeyAlias": "kite" },
+  "IOS": { "Natives": "Native/IOS", "SignIdentity": "Apple Distribution: ...", "Provision": "Kite Store" }
+}
+```
+
+| Key of `Android` and `IOS` | Default | |
+| --- | --- | --- |
+| `Natives` | none | the folder with the libraries of the next section |
+| `Orientation` | `Landscape` | or `Portrait`, `Any` |
+| `Identifier` | the export's | |
+| `Properties` | none | more MSBuild properties for the app's project |
+| `MinimumApi` (Android) | `33` | Android 13: the first with Vulkan 1.3 |
+| `Keystore`, `KeyAlias` (Android) | the debug key, which no store takes | the passwords are read from the environment, `CODEX_KEYSTORE_PASSWORD` and `CODEX_KEY_PASSWORD` (left out when they are the same), and are never on a command line |
+| `MinimumVersion` (iOS) | `16.0` | |
+| `SignIdentity`, `Provision` (iOS) | what Xcode finds | |
+
+`--project-only` writes the app's project into the export's folder, to be opened, changed or built elsewhere: `dotnet publish <Executable>.csproj -c Release`. That is how an app for iOS begins on a PC.
+
+What is different on a phone:
+
+- **Android:** content is written out of the app at the first start of each version, as the engine reads files; it takes its size twice. **iOS:** it is read where it is. On both the content folder is `AppContext.BaseDirectory`, and it is not for writing: saves go to `Environment.SpecialFolder.LocalApplicationData`.
+- In the background a game does not draw (its `Update` goes on until the system stops it); Android gives it a new surface when it comes back, and the device goes on with that one.
+- A GPU without BC textures, as most phones have, is given them unpacked: the same picture, four to eight times the memory. `CODEX_DECODE_TEXTURES=1` does the same on a PC, to see how long loading takes.
+- There is no mouse and keyboard. Touches come through `TouchPanel` and as a mouse; buttons on the screen are the game's to make.
+- `Before` and the imports run on the machine that exports, as for PCs. Child processes, other programs and the link to the editor are not there.
+
+## Native libraries for phones
+
+BRUTAL's packages have their native libraries for PCs only. SDL (NuGet `ppy.SDL3-CS`), OpenAL Soft (`MonoGame.Library.OpenAL`) and MoltenVK are taken from packages that have them for phones; Vulkan is Android's own. Three are left:
+
+| Library | From | |
+| --- | --- | --- |
+| `vma` | Vulkan Memory Allocator, `vk_mem_alloc.h` | `Tools/Native` builds it |
+| `stb` | `stb_image.h`, `stb_image_write.h` | `Tools/Native` builds it |
+| `jolt` | **BRUTAL's own C interface to Jolt** (3246 functions) | has to be built from BRUTAL's source, or asked of its makers. **This is what stands between any game with physics and a phone** |
+
+Their names are `lib<name>.so` for Android (arm64-v8a) and `lib<name>.a` for iOS (arm64). `Tools/Native/CMakeLists.txt` begins with the commands for both. An export without them ends before the app is built and names what is missing; with `--project-only` it warns, and they can be put into the project's folder `natives`.
+
 ## Visual C++ runtime
 
-The native libraries (Jolt, SDL, VMA) need Microsoft's Visual C++ runtime, which a new Windows does not have.
+Windows alone. The native libraries (Jolt, SDL, VMA) need Microsoft's Visual C++ runtime, which a new Windows does not have.
 
 - `Require`, the default: `REQUIREMENTS.txt` names it with Microsoft's address. An installer or a store runs `vc_redist.x64.exe` (Steam has it among its common redistributables).
 - `AppLocal`: its libraries are copied beside the program. Microsoft allows that to holders of a Visual Studio licence, for the files of its redistributable folder, so they are taken from there and never from Windows. Not the default because it depends on that licence, and because Windows then does not update them.
 
 ## Limits
 
-- Windows x64 only. The program is not signed: Windows warns about a download from an unknown maker.
-- No single file, trimming or ahead-of-time compilation: assets, components and systems are found by reflection.
-- The notices are what the packages say of themselves. Whether that is all a game owes is for whoever gives it away. OpenAL Soft is LGPL: it stays a library of its own (`OpenAL32.dll`) that a player can replace.
+- One processor for each platform: Intel and AMD on Windows and Linux, Apple's own on macOS, 64-bit ARM on phones. BRUTAL has no libraries for others.
+- Windows programs are not signed: Windows warns about a download from an unknown maker.
+- No single file, trimming or ahead-of-time compilation, but for iOS, which compiles everything ahead: assets, components and systems are found by reflection.
+- The notices are what the packages say of themselves. Whether that is all a game owes is for whoever gives it away. OpenAL Soft is LGPL: on PCs and Android it stays a library of its own that a player can replace. On iOS it is linked into the program, for which the LGPL asks more: see to that before giving an app away.
 - The other games' own release scripts are untouched; `Before`, `CopyContent: false`, `Remove` and `Required` are there for taking them over.
-- An export of `Samples/Pond` has been made on Linux. No exported game has been started yet.
+- **What was tried** (with `Samples/Pond`): the export for Linux was made and started on Linux (window and picture; the machine had no sound device), also with textures unpacked as on phones and with `vma` and `stb` from `Tools/Native`. The export for macOS was made on Linux and read through; no Mac has started it. For Android and iOS the projects were written and their start compiled against the platforms' own assemblies; **no app has been built**, for want of the library above.
+- `Brutal.Vulkan` looks for Vulkan on Windows, Linux and macOS only. The copy in an app is changed to take a phone for a Linux (`PortableExecutable.FindVulkanOnPhones`); a version that asks in another way ends the export with a word about it.

@@ -35,6 +35,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     internal readonly VkPhysicalDeviceLimits limits;
     readonly bool fillModeNonSolid, samplerAnisotropy, occlusionQueryPrecise;
     readonly bool instanceRates;
+    /// <summary>The GPU has no BC formats, as on many phones: compressed textures are unpacked to RGBA8 as they are written.</summary>
+    internal readonly bool decodesBlocks;
     // Indirect draws (VulkanDevice.Indirect): several draws per call, and the draw count read from a buffer.
     internal readonly bool multiDrawIndirect, drawIndirectCount;
 
@@ -46,7 +48,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     VkSemaphore[] presentReady = [];
     VkExtent2D swapExtent;
     VkFormat swapFormat;
-    bool swapchainStale;
+    bool swapchainStale, surfaceLost;
     PresentInterval presentInterval;
 
     // The backbuffer the game draws into.
@@ -84,6 +86,9 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
 
         var instanceExtensions = new HashSet<string>(SdlVulkan.InstanceExtensions());
         VulkanHelpers.AddPlatformRequiredExtensions(instanceExtensions);
+        // Brutal asks for it on every Mac. The Vulkan loader has it, MoltenVK loaded by itself (as in an exported game) does not,
+        // and shows its one GPU without.
+        if (!InstanceExtensions().Contains(Portability)) instanceExtensions.Remove(Portability);
         var layers = new HashSet<string>();
         if (validation)
         {
@@ -107,6 +112,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         var properties = physical.GetProperties();
         limits = properties.Limits;
         var supported = physical.GetFeatures();
+        decodesBlocks = !supported.TextureCompressionBC || Environment.GetEnvironmentVariable("CODEX_DECODE_TEXTURES") == "1";
         fillModeNonSolid = supported.FillModeNonSolid;
         samplerAnisotropy = supported.SamplerAnisotropy;
         occlusionQueryPrecise = supported.OcclusionQueryPrecise;
@@ -236,15 +242,29 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     static Instance CreateInstance(HashSet<string> extensions, HashSet<string> layers) => Brutal.VulkanApi.Vulkan.CreateInstance(new Instance.CreateInfo
     {
         AppInfo = new VkApplicationInfo { ApiVersion = (int) VulkanHelpers.Api.VERSION_1_3 },
-        Flags = VulkanHelpers.GetPlatformRequiredInstanceCreateFlags(),
+        Flags = extensions.Contains(Portability) ? VulkanHelpers.GetPlatformRequiredInstanceCreateFlags() : VkInstanceCreateFlags.None,
         EnabledExtensions = extensions,
         EnabledLayers = layers,
     });
+
+    const string Portability = "VK_KHR_portability_enumeration";
+
+    static HashSet<string> InstanceExtensions()
+    {
+        var all = new VkExtensionProperties[Brutal.VulkanApi.Vulkan.EnumerateInstanceExtensionProperties_Count(default)];
+        Brutal.VulkanApi.Vulkan.EnumerateInstanceExtensionProperties_Write(default, all);
+        return Names(all);
+    }
 
     static HashSet<string> DeviceExtensions(PhysicalDevice physical)
     {
         var all = new VkExtensionProperties[physical.EnumerateDeviceExtensionProperties_Count(default)];
         physical.EnumerateDeviceExtensionProperties_Write(default, all);
+        return Names(all);
+    }
+
+    static HashSet<string> Names(VkExtensionProperties[] all)
+    {
         var names = new HashSet<string>();
         fixed (VkExtensionProperties* e = all)
             for (int i = 0; i < all.Length; i++) names.Add(System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr) (&e[i])));   // (the name is what it begins with)
@@ -324,7 +344,9 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             ImageArrayLayers = 1,
             ImageUsage = VkImageUsageFlags.TransferDstBit | VkImageUsageFlags.ColorAttachmentBit,
             ImageSharingMode = VkSharingMode.Exclusive,
-            PreTransform = capabilities.CurrentTransform,
+            // A phone held sideways says how its panel is turned. The game's picture is upright, so the system turns it.
+            PreTransform = (capabilities.SupportedTransforms & VkSurfaceTransformFlagsKHR.IdentityBitKHR) != 0
+                ? VkSurfaceTransformFlagsKHR.IdentityBitKHR : capabilities.CurrentTransform,
             CompositeAlpha = composite,
             PresentMode = mode,
             Clipped = true,
@@ -357,6 +379,54 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     }
 
     void RecreateSwapchain()
+    {
+        try
+        {
+            if (!surfaceLost || RenewSurface()) RebuildSwapchain();
+        }
+        catch (VkResultError e) when (e.Result == VkResult.ErrorSurfaceLostKHR)
+        {
+            // Gone while it was asked about: a new one the next frame.
+            surfaceLost = swapchainStale = true;
+        }
+    }
+
+    /// <summary>
+    /// The window is about to have, or has, another surface below it (Android gives a game back from the background a new one):
+    /// the next frame makes its own anew.
+    /// </summary>
+    public void LoseSurface()
+    {
+        lock (sync) surfaceLost = swapchainStale = true;
+    }
+
+    /// <summary>A new surface for the window. False while the window cannot have one, as in the background: nothing is presented then.</summary>
+    bool RenewSurface()
+    {
+        device.WaitIdle();
+        MarkAllComplete();
+        foreach (var s in presentReady) device.DestroySemaphore(s, null);
+        presentReady = [];
+        swapImages = [];
+        if (!swapchain.IsNull()) device.DestroySwapchainKHR(swapchain, null);
+        swapchain = default;
+        if (!surface.IsNull()) instance.DestroySurfaceKHR(surface, null);
+        surface = default;
+        swapchainStale = true;
+        try
+        {
+            surface = new VkSurfaceKHR((nint) SdlVulkan.CreateSurface(window, instance.VkHandle));
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        if (!physical.GetSurfaceSupportKHR(queueFamily, surface)) throw new NoSuitableGraphicsDeviceException("The GPU cannot draw to the window's new surface.");
+        surfaceLost = false;
+        return true;
+    }
+
+    void RebuildSwapchain()
     {
         // Minimized: there is nothing to build, so don't stall the GPU for it every frame either.
         // Keep the swapchain marked stale; presenting is skipped until the window has a size again.
@@ -550,7 +620,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     {
         EndRendering();
         var f = frame;
-        if (swapchainStale || swapchain.IsNull()) RecreateSwapchain();
+        if (swapchainStale || surfaceLost || swapchain.IsNull()) RecreateSwapchain();
 
         int imageIndex = -1;
         if (!swapchainStale)
@@ -558,13 +628,13 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             // When no image is acquired (imageIndex stays -1), f.Acquired is left unsignaled and the submit below
             // neither waits on it nor signals a present semaphore, so the frame's semaphores stay balanced.
             var acquired = AcquireImage(f.Acquired, out imageIndex);
-            if (acquired == VkResult.ErrorOutOfDateKHR)
+            if (Rebuild(acquired))
             {
                 RecreateSwapchain();
                 if (!swapchainStale)
                 {
                     acquired = AcquireImage(f.Acquired, out imageIndex);
-                    if (acquired == VkResult.ErrorOutOfDateKHR) swapchainStale = true;
+                    Rebuild(acquired);
                 }
             }
             if (acquired == VkResult.SuboptimalKHR) swapchainStale = true;
@@ -593,8 +663,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             // which is a normal result here (minimize, restore, resize). On out-of-date the present's semaphore
             // wait still executes, so presentReady[imageIndex] is free again once the swapchain is rebuilt.
             var presented = queue.PInvoke.vkQueuePresentKHR.Invoke(queue.Handle, &info);
-            if (presented is VkResult.ErrorOutOfDateKHR or VkResult.SuboptimalKHR) swapchainStale = true;
-            else if (presented != VkResult.Success) ThrowVk(presented, "vkQueuePresentKHR");
+            if (presented == VkResult.SuboptimalKHR) swapchainStale = true;
+            else if (!Rebuild(presented) && presented != VkResult.Success) ThrowVk(presented, "vkQueuePresentKHR");
         }
 
         recordingSerial++;
@@ -603,9 +673,18 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         ResumeQueries();
     }
 
+    /// <summary>Whether <paramref name="result"/> says the swapchain, or the surface below it, is of no more use; marks it so.</summary>
+    bool Rebuild(VkResult result)
+    {
+        if (result == VkResult.ErrorSurfaceLostKHR) surfaceLost = true;
+        else if (result != VkResult.ErrorOutOfDateKHR) return false;
+        return swapchainStale = true;
+    }
+
     /// <summary>
     /// Acquires the next swapchain image, signalling <paramref name="signal"/>. Returns Success or SuboptimalKHR with an index,
-    /// or ErrorOutOfDateKHR (and every other non-error result) with -1, in which case nothing is signalled. Other errors throw.
+    /// or ErrorOutOfDateKHR, ErrorSurfaceLostKHR (and every other non-error result) with -1, in which case nothing is signalled.
+    /// Other errors throw.
     /// </summary>
     VkResult AcquireImage(VkSemaphore signal, out int imageIndex)
     {
@@ -618,7 +697,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             return result;
         }
         imageIndex = -1;
-        if (result is VkResult.ErrorOutOfDateKHR or VkResult.Timeout or VkResult.NotReady) return result;
+        if (result is VkResult.ErrorOutOfDateKHR or VkResult.ErrorSurfaceLostKHR or VkResult.Timeout or VkResult.NotReady) return result;
         ThrowVk(result, "vkAcquireNextImageKHR");
         return result;
     }
