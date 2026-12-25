@@ -73,6 +73,16 @@ static class GpuLabShader
         //!   pass P0 vertex=Plain fragment=BouncedPicture
         //! technique Reflected
         //!   pass P0 vertex=Plain fragment=ReflectedPicture
+        //! technique Cards
+        //!   pass P0 vertex=Plain fragment=SkyPicture
+        //! technique CardsMerged
+        //!   pass P0 vertex=ByDraw fragment=CardPicture
+
+        // As CodexEngine.Rendering.MergedDraws has them.
+        struct CardMaterial { int texture; float cutoff; uint maps, numbers; };
+        [[vk::binding(3, 0)]] StructuredBuffer<CardMaterial> CardMaterials;
+        [[vk::binding(0, 1)]] Sampler2D Table[];
+        float DrawBase;
 
         float3 Place, Facing;
         float4x4 Before;
@@ -82,6 +92,16 @@ static class GpuLabShader
         struct Corner { float4 position : POSITION0; float4 colour : COLOR0; float2 uv : TEXCOORD0; };
         struct Pixel { float4 position : SV_Position; float4 colour : COLOR0; float2 uv : TEXCOORD0; };
         Pixel Plain(Corner v) { return { v.position, v.colour, v.uv }; }
+
+        struct CardPixel { float4 position : SV_Position; float2 uv : TEXCOORD0; nointerpolation uint draw : TEXCOORD1; };
+        CardPixel ByDraw(Corner v, uint draw : SV_DrawIndex) { return { v.position, v.uv, draw + (uint) DrawBase }; }
+        float4 CardPicture(CardPixel p) : SV_Target0
+        {
+            CardMaterial m = CardMaterials[p.draw];
+            float4 c = Table[NonUniformResourceIndex(m.texture)].Sample(p.uv);
+            clip(c.a - m.cutoff);
+            return c;
+        }
 
         float4 SkyPicture(Pixel p) : SV_Target0 { return float4(ScatteredSkyAt(normalize(Facing)), 1); }
         float4 ProbePicture(Pixel p) : SV_Target0 { return float4(ProbeIrradiance(Place, normalize(Facing)), 1); }
