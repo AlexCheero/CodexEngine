@@ -227,7 +227,9 @@ namespace CodexNetworking.Serialization
         {
             if (bitPosition < 0 || bitPosition > CapacityBits)
                 throw new ArgumentOutOfRangeException(nameof(bitPosition));
-            Flush();
+            // The pending partial byte goes in beside the bits already there: after a patch they are what was written behind it.
+            if (_scratchBits > 0)
+                _buffer[_byteIndex] = (byte)(_scratch | (_buffer[_byteIndex] & (0xFFu << _scratchBits)));
             _byteIndex = bitPosition >> 3;
             _scratchBits = bitPosition & 7;
             _scratch = _scratchBits == 0 ? 0UL : (ulong)(_buffer[_byteIndex] & ((1 << _scratchBits) - 1));
