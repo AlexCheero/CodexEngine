@@ -113,6 +113,7 @@ namespace Microsoft.Xna.Framework.Graphics.PackedVector
 
 		#region Private Static Pack Method
 
+		// By way of a signed number: a negative one made unsigned at once is 0 (.NET saturates), not its two's complement.
 		private static ulong Pack(float x, float y, float z, float w)
 		{
 			const float max = 0x7FFF;

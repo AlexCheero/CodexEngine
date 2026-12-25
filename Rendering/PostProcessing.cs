@@ -302,11 +302,11 @@ public sealed class PostProcessing : IDisposable
 
     void ReleaseChain() { foreach (var t in down) t.Dispose(); foreach (var t in up) t.Dispose(); down = up = []; }
 
-    void Fit(ref RenderTarget2D target, int width, int height)
+    void Fit(ref RenderTarget2D target, int width, int height, SurfaceFormat format = SurfaceFormat.HalfVector4)
     {
         if (target != null && target.Width == width && target.Height == height) return;
         target?.Dispose();
-        target = new(gpu, width, height, false, SurfaceFormat.HalfVector4, DepthFormat.None);
+        target = new(gpu, width, height, false, format, DepthFormat.None);
     }
 
     // The scene streaked along the path the camera moved it by while the shutter was open.
@@ -366,7 +366,10 @@ public sealed class PostProcessing : IDisposable
             }
             averages = chain.ToArray();
         }
-        Fit(ref exposureA, 1, 1); Fit(ref exposureB, 1, 1);
+        // (whole floats: a fast screen's steps are smaller than a half can add, and the exposure stopped short of its target)
+        Fit(ref exposureA, 1, 1, SurfaceFormat.Single); Fit(ref exposureB, 1, 1, SurfaceFormat.Single);
+        // (the first frame moves all the way, but from what a new target holds, which may be no number and would stay)
+        if (!exposed) { gpu.SetRenderTarget(exposureA); gpu.Clear(Color.Transparent); }
         Pass(source, averages[0], "Luminance");
         for (int i = 1; i < averages.Length; i++) Pass(averages[i - 1], averages[i], "Average");
         float seconds = Math.Clamp(FrameSeconds, 0, 1);

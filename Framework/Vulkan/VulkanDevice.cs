@@ -154,6 +154,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         {
             DynamicRendering = true,
             Synchronization2 = true,
+            ShaderDemoteToHelperInvocation = true,   // what discard compiles to; every Vulkan 1.3 device has it
             Next = &vulkan12,
         };
         float priority = 1f;

@@ -32,7 +32,8 @@ public static class ReliefTexture
                 luminance[i] = (.2126f * pixels[i * 4] + .7152f * pixels[i * 4 + 1] + .0722f * pixels[i * 4 + 2]) / 255f;
             layers[l] = Blur(luminance, w, h, Math.Max(1, (int)MathF.Round(1.2f * MathF.Max(w, h) / 512f)));
         }
-        if (width == 0 || (width & (width - 1)) != 0 || (height & (height - 1)) != 0) return null;
+        if (width == 0) return null;
+        if ((width & (width - 1)) != 0 || (height & (height - 1)) != 0) { report?.Invoke($"{Path.GetFileNameWithoutExtension(paths[0])} is {width} x {height}, no powers of two: no relief."); return null; }
         Texture2D texture;
         try { texture = new Texture2D(gpu, width, height, true, SurfaceFormat.Rgba64); }
         catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException)

@@ -286,6 +286,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				 * BlendState?
 				 * -flibit
 				 */
+				ApplyBlendState();
 				Gpu.SetBlendFactor(GLDevice, ref value);
 			}
 		}
@@ -306,6 +307,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				 * BlendState?
 				 * -flibit
 				 */
+				ApplyBlendState();
 				Gpu.SetMultiSampleMask(GLDevice, value);
 			}
 		}
@@ -326,6 +328,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				 * DepthStencilState?
 				 * -flibit
 				 */
+				ApplyDepthStencilState();
 				Gpu.SetReferenceStencil(GLDevice, value);
 			}
 		}
@@ -1069,7 +1072,7 @@ namespace Microsoft.Xna.Framework.Graphics
 				w,
 				h,
 				handle.AddrOfPinnedObject() + (startIndex * elementSizeInBytes),
-				data.Length * elementSizeInBytes
+				elementCount * elementSizeInBytes
 			);
 			handle.Free();
 		}
@@ -1222,7 +1225,9 @@ namespace Microsoft.Xna.Framework.Graphics
 					bool stillBound = false;
 					for (int j = 0; j < renderTargets.Length; j += 1)
 					{
-						if (renderTargetBindings[i].RenderTarget == renderTargets[j].RenderTarget)
+						// Another face of the same cube is another target: this one's levels are due.
+						if (	renderTargetBindings[i].RenderTarget == renderTargets[j].RenderTarget &&
+							renderTargetBindings[i].CubeMapFace == renderTargets[j].CubeMapFace	)
 						{
 							stillBound = true;
 							break;
@@ -2102,9 +2107,10 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		#region Private State Flush Methods
 
-		private void ApplyState()
+		// A state brings its own blend factor, sample mask or stencil reference; one set on the device after it counts instead,
+		// so those setters hand over a state still waiting for its draw first.
+		private void ApplyBlendState()
 		{
-			// Update Blend/DepthStencil, if applicable
 			if (currentBlend != nextBlend)
 			{
 				Gpu.SetBlendState(
@@ -2113,6 +2119,10 @@ namespace Microsoft.Xna.Framework.Graphics
 				);
 				currentBlend = nextBlend;
 			}
+		}
+
+		private void ApplyDepthStencilState()
+		{
 			if (currentDepthStencil != nextDepthStencil)
 			{
 				Gpu.SetDepthStencilState(
@@ -2121,6 +2131,13 @@ namespace Microsoft.Xna.Framework.Graphics
 				);
 				currentDepthStencil = nextDepthStencil;
 			}
+		}
+
+		private void ApplyState()
+		{
+			// Update Blend/DepthStencil, if applicable
+			ApplyBlendState();
+			ApplyDepthStencilState();
 
 			// Always update RasterizerState, as it depends on other device states
 			Gpu.ApplyRasterizerState(

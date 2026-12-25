@@ -182,6 +182,17 @@ namespace Microsoft.Xna.Framework.Graphics
 			}
 		}
 
+		/// <summary>The bytes of a region; one that ends within a compressed block has the whole block.</summary>
+		internal static int RegionSize(SurfaceFormat format, int width, int height, int depth = 1)
+		{
+			if (GetBlockSizeSquaredEXT(format) == 16)
+			{
+				width = (width + 3) / 4;
+				height = (height + 3) / 4;
+			}
+			return width * height * depth * GetFormatSizeEXT(format);
+		}
+
 		internal static int GetPixelStoreAlignment(SurfaceFormat format)
 		{
 			/*

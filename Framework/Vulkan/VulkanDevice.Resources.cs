@@ -39,6 +39,8 @@ internal sealed unsafe class GpuBuffer
     public byte* Mapped;
     /// <summary>The serial of the last commands that read this version.</summary>
     public long LastUsed;
+    /// <summary>The serial of the last commands with a compute pass that had it bound, and so may have written it.</summary>
+    public long LastDispatched;
     // Dynamic versions the GPU has finished with, reused before a new one is made.
     public readonly List<(VkBuffer Buffer, VmaAllocation Allocation, IntPtr Mapped, long LastUsed)> Spare = [];
 
@@ -434,12 +436,31 @@ internal sealed unsafe partial class VulkanDevice
                 {
                     var old = b.Mapped;
                     NewVersion(b);
+                    descriptorsDirty = true;   // a pass still applied may have it bound as storage
                     if (options == SetDataOptions.None && !whole) Buffer.MemoryCopy(old, b.Mapped, b.Size, b.Size);
                 }
                 Buffer.MemoryCopy((void*) data, b.Mapped + offset, b.Size - offset, length);
                 return;
             }
 
+            if (b.LastDispatched == recordingSerial && (offset != 0 || length < b.Size))
+            {
+                // A compute pass earlier in the frame may have written the rest: what it wrote is there only within the frame's
+                // work, not yet for the uploads, which run before. So the part is written between the passes, in its turn.
+                var part = Stage(data, length);
+                var into = new VkBufferCopy
+                {
+                    SrcOffset = (ByteSize64) (ulong) part.Offset,
+                    DstOffset = (ByteSize64) (ulong) offset,
+                    Size = (ByteSize64) (ulong) length,
+                };
+                EndRendering();
+                FullBarrier(frame.Main);
+                frame.Main.CopyBuffer(part.Buffer, b.Buffer, new ReadOnlySpan<VkBufferCopy>(&into, 1));
+                FullBarrier(frame.Main);
+                b.LastUsed = b.LastDispatched = recordingSerial;
+                return;
+            }
             if (b.LastUsed == recordingSerial)
             {
                 // Read earlier in the frame being recorded: write a copy, so those reads keep the old contents.
@@ -452,7 +473,8 @@ internal sealed unsafe partial class VulkanDevice
                     FullBarrier(frame.Upload);
                 }
                 Defer(new Garbage { Buffer = oldBuffer, Allocation = oldAllocation });
-                b.LastUsed = 0;
+                b.LastUsed = b.LastDispatched = 0;
+                descriptorsDirty = true;
             }
             var staging = Stage(data, length);
             var copy = new VkBufferCopy
@@ -551,6 +573,7 @@ internal sealed unsafe partial class VulkanDevice
                 var old = t.Rename();
                 CopyWholeImage(cmd, old.Image, old.Layouts, t);
                 t.LastUsed = 0;
+                descriptorsDirty = true;   // the next draw reads the new image, its pass applied again or not
             }
             var staging = Stage(data, length);
             t.Transition(cmd, level, 1, layer, 1, VkImageLayout.TransferDstOptimal);
