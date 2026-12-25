@@ -15,3 +15,10 @@ The FNA licence (MS-PL) and the notices of what ships are in `Notices/` and go t
 - `Xna/Input/Touch/TouchPanel.cs`: `CopyState(TouchLocation[] into)` added. It copies the touches `GetState()` would
   return into the caller's buffer and returns how many, allocating nothing (`GetState()` makes a new collection every
   call). Gum's cursor reads touches through it (`ThirdParty/Gum/ORIGIN.md`). `GetState()` is unchanged.
+- `Xna/Matrix.cs`: `Multiply` goes through `System.Numerics.Matrix4x4` (vector registers; the last bits may differ from FNA's), `Decompose`
+  handles mirrored matrices.
+- Repairs that tests found, each with a comment or a test beside it (`Tests/CodexEngine.Tests/Framework*Tests.cs`, `Gpu*Tests.cs`): the bounding
+  volumes' `Contains` and `Intersects`, `Curve` past its last key, `CurveKeyCollection` with equal positions, `Vector4.Transform` in place,
+  `NormalizedByte4` and `NormalizedShort4` below 0, `ContentReader.ReadObject` into an object that is there, `ColorConverter`,
+  `VertexDeclaration`'s finalizer, padding in WAV files, size checks of texture reads and writes, `BlendFactor` and
+  `ReferenceStencil` set after a state, mips of a cube's faces.

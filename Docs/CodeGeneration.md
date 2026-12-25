@@ -76,6 +76,9 @@ The network's bit streams, with the bits on the wire unchanged (`BenchNetSeriali
 | `WriteBits(32)`, `ReadBits(32)` | 3.1, 3.1 | 1.4, 1.4 |
 | `WriteRange(0..1023)` | 5.8 | 1.9 |
 
+The framework's matrices (`BenchMatrix`) now use vector registers through `System.Numerics`: `a * b` 19.5 before, 7.0 after;
+`Matrix.Multiply(ref, ref, out)` 13.6 before, 7.0 after. They belong to the picture; the simulation does not use them, so a changed last bit is harmless.
+
 Run them with `dotnet run --project Tests/CodexEngine.Tests -c Release -- BenchLoops` on a quiet machine. A real tick spends most of
 its time in what a system computes, so expect less than these ratios from a whole game: profile first (`pipeline.Profile`).
 
