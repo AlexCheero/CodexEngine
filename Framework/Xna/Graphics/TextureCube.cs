@@ -184,6 +184,11 @@ namespace Microsoft.Xna.Framework.Graphics
 				width = height = Size >> level;
 			}
 
+			if (elementCount * elementSizeInBytes < RegionSize(Format, width, height))
+			{
+				throw new ArgumentOutOfRangeException("elementCount", "The region you are trying to upload is larger than the amount of data you provided.");
+			}
+
 			GCHandle handle = GCHandle.Alloc(data, GCHandleType.Pinned);
 			Gpu.SetTextureDataCube(
 				GraphicsDevice.GLDevice,
@@ -315,6 +320,11 @@ namespace Microsoft.Xna.Framework.Graphics
 				subY = rect.Value.Y;
 				subW = rect.Value.Width;
 				subH = rect.Value.Height;
+			}
+
+			if (elementCount * elementSizeInBytes < RegionSize(Format, subW, subH))
+			{
+				throw new ArgumentOutOfRangeException("elementCount", "The array does not have room for the region.");
 			}
 
 			GCHandle handle = GCHandle.Alloc(data, GCHandleType.Pinned);

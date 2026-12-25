@@ -39,10 +39,16 @@ internal static class Formats
         _ => throw new NotSupportedException("SurfaceFormat " + format),
     };
 
-    /// <summary>Alpha8 keeps its value in alpha, as XNA reads it.</summary>
-    public static VkComponentMapping Swizzle(SurfaceFormat format) => format == SurfaceFormat.Alpha8
-        ? new VkComponentMapping { R = VkComponentSwizzle.Zero, G = VkComponentSwizzle.Zero, B = VkComponentSwizzle.Zero, A = VkComponentSwizzle.R }
-        : default;
+    /// <summary>
+    /// Alpha8 keeps its value in alpha, as XNA reads it. Bgra4444 has alpha in its highest bits and blue in its lowest, where the
+    /// format every device has (B4G4R4A4) keeps blue, green, red, alpha from the top.
+    /// </summary>
+    public static VkComponentMapping Swizzle(SurfaceFormat format) => format switch
+    {
+        SurfaceFormat.Alpha8 => new VkComponentMapping { R = VkComponentSwizzle.Zero, G = VkComponentSwizzle.Zero, B = VkComponentSwizzle.Zero, A = VkComponentSwizzle.R },
+        SurfaceFormat.Bgra4444 => new VkComponentMapping { R = VkComponentSwizzle.G, G = VkComponentSwizzle.R, B = VkComponentSwizzle.A, A = VkComponentSwizzle.B },
+        _ => default,
+    };
 
     public static bool IsCompressed(SurfaceFormat format) => Texture.GetBlockSizeSquaredEXT(format) == 16;
 

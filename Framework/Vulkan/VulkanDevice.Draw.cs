@@ -284,6 +284,8 @@ internal sealed unsafe partial class VulkanDevice
             colorTargets[i].Texture.Transition(frame.Main, 0, 1, colorTargets[i].Layer, 1, VkImageLayout.ColorAttachmentOptimal);
         pendingClear = 0;
         viewportDirty = true;
+        // A depth bias counts in steps of the depth format, which may be another one now.
+        rasterDirty = true;
     }
 
     public void ResolveTarget(ref Gpu.RenderTargetBinding target)
@@ -621,6 +623,7 @@ internal sealed unsafe partial class VulkanDevice
                     // Nothing bound reads zeros rather than an unwritten descriptor.
                     if (!storage.TryGetValue(r.Binding, out var sb)) sb = zeros;
                     sb.LastUsed = recordingSerial;
+                    if (!graphics) sb.LastDispatched = recordingSerial;
                     if (Holds(kept, ref pushed[i], sb.Buffer, 0, sb.Size)) continue;
                     buffers[n] = new VkDescriptorBufferInfo
                     {

@@ -153,6 +153,11 @@ namespace Microsoft.Xna.Framework.Graphics
 			)) {
 				throw new ArgumentException("The rectangle is too large or too small for this resource.", "box");
 			}
+			if (elementCount * elementSizeInBytes < RegionSize(Format, right - left, bottom - top, back - front))
+			{
+				throw new ArgumentOutOfRangeException("elementCount", "The region you are trying to upload is larger than the amount of data you provided.");
+			}
+
 			GCHandle handle = GCHandle.Alloc(data, GCHandleType.Pinned);
 			Gpu.SetTextureData3D(
 				GraphicsDevice.GLDevice,
@@ -296,6 +301,11 @@ namespace Microsoft.Xna.Framework.Graphics
 				(uint) front >= (uint) back || (uint) back > Math.Max((uint) Depth >> level, 1u)
 			)) {
 				throw new ArgumentException("The rectangle is too large or too small for this resource.", "box");
+			}
+
+			if (elementCount * elementSizeInBytes < RegionSize(Format, right - left, bottom - top, back - front))
+			{
+				throw new ArgumentOutOfRangeException("elementCount", "The array does not have room for the region.");
 			}
 
 			GCHandle handle = GCHandle.Alloc(data, GCHandleType.Pinned);

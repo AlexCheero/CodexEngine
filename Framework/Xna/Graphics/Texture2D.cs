@@ -327,6 +327,13 @@ namespace Microsoft.Xna.Framework.Graphics
 				throw new ArgumentException("The type you are using for T in this method is an invalid size for this resource.");
 			}
 
+			int subW = rect.HasValue ? rect.Value.Width : Math.Max(Width >> level, 1);
+			int subH = rect.HasValue ? rect.Value.Height : Math.Max(Height >> level, 1);
+			if (elementCount * elementSizeInBytes < RegionSize(Format, subW, subH))
+			{
+				throw new ArgumentOutOfRangeException("elementCount", "The array does not have room for the region.");
+			}
+
 			GCHandle handle = GCHandle.Alloc(data, GCHandleType.Pinned);
 			GetDataPointerEXT(
 				level,
