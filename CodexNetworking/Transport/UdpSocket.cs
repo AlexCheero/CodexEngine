@@ -45,7 +45,7 @@ namespace CodexNetworking.Transport
             DisableConnectionReset();
             _socket.Bind(ToEndPoint(bind));
             LocalAddress = ToAddress((IPEndPoint)_socket.LocalEndPoint);
-            _receiveBuffer = new byte[maxDatagramSize];
+            _receiveBuffer = new byte[maxDatagramSize + 1]; // the extra byte shows an oversized datagram, which Linux cuts to the buffer without an error
             _sendBuffer = new byte[maxDatagramSize];
             _receiveEndPoint = new IPEndPoint(_ipv6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
         }
@@ -61,7 +61,7 @@ namespace CodexNetworking.Transport
                 int length;
                 try
                 {
-                    if (_socket.Available == 0)
+                    if (!_socket.Poll(0, SelectMode.SelectRead)) // (Available is 0 for an empty datagram too, and it would stay at the head of the queue for good)
                         return false;
                     length = _socket.ReceiveFrom(_receiveBuffer, 0, _receiveBuffer.Length, SocketFlags.None, ref _receiveEndPoint);
                 }
@@ -76,8 +76,8 @@ namespace CodexNetworking.Transport
                 {
                     return false;
                 }
-                if (length <= 0)
-                    return false;
+                if (length <= 0 || length > _sendBuffer.Length)
+                    continue;
                 if (length > buffer.Length)
                     continue;
                 new ReadOnlySpan<byte>(_receiveBuffer, 0, length).CopyTo(buffer);
