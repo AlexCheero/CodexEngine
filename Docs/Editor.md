@@ -81,6 +81,8 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 - A game is opened with its own engine: the checkout it is linked to, else the one its `Directory.Build.props` names, else its `Engine` folder. A game that names none gets the
   launcher's.
 - The editors go on when the launcher is closed; a build is stopped.
+- One launcher opens games of any engine version from this one on. For that, every engine keeps: `Tools/EditProject.ps1 -Project <root> -NoOpen`, which exits with
+  0 only when all was built; the editor at `<root>/.codex/editor/CodexEditor.exe`; and its option `--project <root>`. New options may be added.
 
 Artists use `CodexHub` instead, which needs no engine and builds nothing (`Docs/Artists.md`).
 

@@ -6,6 +6,8 @@
 # With no -DotNet it takes the .NET 10 SDK on PATH, or downloads one into the engine's .tools (FindDotNet.ps1).
 # -Publish puts a self-contained editor into that folder (under the project; what is there is replaced) and opens nothing:
 # its CodexEditor.exe finds the project above it. Run it again after the game's components or the editor change.
+# A launcher of any later or earlier engine calls this one (Docs/Editor.md, "The launcher"): -Project, -NoOpen, an exit code other than 0 for a
+# failure, and <project>/.codex/editor/CodexEditor.exe with its --project have to stay as they are.
 param(
     [Parameter(Mandatory)][string]$Project,
     [string]$DotNet,

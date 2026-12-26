@@ -47,6 +47,17 @@ static class LauncherTests
         Check.That(Fails(() => list.Add(kite)) != null && File.ReadAllText(yard.At("settings/projects.json")) == "{ cut", "a list that cannot be read is not written over");
     }
 
+    /// <summary>Launchers of other versions call this engine: a failure here means that they no longer can.</summary>
+    [Test]
+    public static void ThisEngineKeepsWhatLaunchersCall()
+    {
+        string engine = Workspace.EngineAbove(AppContext.BaseDirectory), script = File.ReadAllText(Path.Combine(engine, "Tools", "EditProject.ps1"));
+        Check.That(script.Contains("[Parameter(Mandatory)][string]$Project") && script.Contains("[switch]$NoOpen") && script.Contains("if ($NoOpen) { exit 0 }"), "-Project and -NoOpen");
+        Check.That(script.Contains("\".codex/$name/\"") && script.Contains("'Editor/CodexEngine.Editor.csproj') 'editor'"), "the editor goes to .codex/editor");
+        Check.That(File.ReadAllText(Path.Combine(engine, "Editor", "CodexEngine.Editor.csproj")).Contains("<AssemblyName>CodexEditor</AssemblyName>"), "its name");
+        Check.That(File.ReadAllText(Path.Combine(engine, "Editor", "Program.cs")).Contains("new EditorProject(Arg(\"--project\")"), "its option --project");
+    }
+
     [Test]
     public static void AProjectIsOpenedWithItsOwnEngine()
     {
