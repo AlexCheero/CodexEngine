@@ -45,6 +45,22 @@ public sealed class BouncedLight : IDisposable
         shrink = effect.Techniques["Shrink"]; gather = effect.Techniques["Gather"]; even = effect.Techniques["Even"];
     }
 
+    /// <summary>
+    /// Where the zero of the views given lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own). Set
+    /// between frames, it takes the last frame's view along: the history holds.
+    /// </summary>
+    public Vector3 RenderOrigin
+    {
+        get => origin;
+        set
+        {
+            if (value == origin) return;
+            lastViewProjection = Matrix.CreateTranslation(value - origin) * lastViewProjection;
+            origin = value;
+        }
+    }
+    Vector3 origin;
+
     /// <summary>Forgets the frames so far, for a cut to another view.</summary>
     public void Reset() => hasLast = false;
 

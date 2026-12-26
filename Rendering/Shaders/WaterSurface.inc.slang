@@ -6,6 +6,7 @@
 //! sampler WaterWavesMap filter=Anisotropic address=Wrap anisotropy=8
 [[vk::binding(WATER_WAVES_SAMPLER, 0)]] Sampler2D WaterWavesMap;
 float4 WaterWavesTile;    // 1 / the tile (1/m), the waves' slope (its mean square's root; 0: no map is bound), how far the finer layer has drifted (m)
+float4 WaterWavesOrigin;  // where the places given count from, in tiles (WaterWaves.Bind's `origin`; z, w unused)
 struct WaterLean
 {
     float2 slope;         // rise over run along x and z
@@ -15,7 +16,7 @@ struct WaterLean
 WaterLean WaterAt(float2 place)
 {
     // The tile twice: as it is, and turned and shrunk for the ripples, which also hides that it repeats.
-    float4 a = WaterWavesMap.Sample(place * WaterWavesTile.x);
+    float4 a = WaterWavesMap.Sample(place * WaterWavesTile.x + WaterWavesOrigin.xy);
     float2 turned = float2(place.x * .819 - place.y * .574, place.x * .574 + place.y * .819) - WaterWavesTile.zw;
     float4 b = WaterWavesMap.Sample(turned * (WaterWavesTile.x * 7.3));
     float each = WaterWavesTile.y * .7071;

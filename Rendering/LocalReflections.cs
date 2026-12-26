@@ -42,6 +42,13 @@ public sealed class LocalReflections : IDisposable
     public Vector3 Place => places[shown ^ 1];
     /// <summary>The face being drawn.</summary>
     public Matrix ViewProjection { get; private set; }
+    /// <summary>
+    /// Where the picture's zero lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own): what
+    /// <see cref="DrawViewProjection"/> and the place <see cref="Bind"/> gives count from. The rest stays in the world.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+    /// <summary><see cref="ViewProjection"/> counted from <see cref="RenderOrigin"/>: what the face's shaders take, with the eye at <see cref="Place"/> less it.</summary>
+    public Matrix DrawViewProjection => FaceView(face, Place - RenderOrigin, Near, Far);
     public BoundingFrustum Frustum { get; } = new(Matrix.Identity);
 
     /// <param name="size">Texels along a face. 256 mirrors a facade's windows on a car's bonnet.</param>
@@ -105,7 +112,7 @@ public sealed class LocalReflections : IDisposable
         if (cube == null) return;
         bool on = Ready && share > 0;
         cube.SetValue(on ? cubes[shown] : (Texture)null);
-        p["ReflectionPlace"].SetValue(new Vector4(places[shown], on ? share : 0));
+        p["ReflectionPlace"].SetValue(new Vector4(places[shown] - RenderOrigin, on ? share : 0));
         // (a 1-texel level is one colour all round; three levels short of it a rough surface still knows up from down)
         p["ReflectionReach"].SetValue(new Vector4(FullWithin, NoneBeyond, cubes[0].LevelCount - 4, 1));
     }

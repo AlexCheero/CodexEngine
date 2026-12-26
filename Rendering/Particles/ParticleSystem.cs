@@ -39,7 +39,7 @@ public sealed class ParticleMaterial
 {
     internal readonly Effect Effect;
     internal readonly EffectTechnique Alpha, Additive, AlphaTrail, AdditiveTrail;
-    internal readonly EffectParameter ViewProjection, Right, Up, Depth, View, Pages;
+    internal readonly EffectParameter ViewProjection, Right, Up, Depth, View, Pages, Origin;
 
     /// <summary>Leaves the target's alpha as it is, for a scene that keeps something in it.</summary>
     public bool KeepsAlpha { get; init; }
@@ -49,6 +49,7 @@ public sealed class ParticleMaterial
         AlphaTrail = alphaTrail == null ? null : effect.Techniques[alphaTrail] ?? throw new ArgumentException($"no technique {alphaTrail}");
         AdditiveTrail = additiveTrail == null ? null : effect.Techniques[additiveTrail] ?? throw new ArgumentException($"no technique {additiveTrail}");
         Pages = effect.Parameters["ParticlePages"];
+        Origin = effect.Parameters["ParticleOrigin"];
         Effect = effect;
         Alpha = effect.Techniques[alpha] ?? throw new ArgumentException($"no technique {alpha}");
         Additive = effect.Techniques[additive] ?? throw new ArgumentException($"no technique {additive}");
@@ -509,6 +510,7 @@ public sealed class ParticleSystem : IDisposable
         var across = new Vector3(viewProjection.M11, viewProjection.M21, viewProjection.M31);
         var vertical = new Vector3(viewProjection.M12, viewProjection.M22, viewProjection.M32);
         with.ViewProjection?.SetValue(viewProjection);
+        with.Origin?.SetValue(RenderOrigin);
         with.Right.SetValue(new Vector4(Vector3.Normalize(across), 0));
         with.Up.SetValue(new Vector4(Vector3.Normalize(vertical), 0));
         // (without perspective w is 1 everywhere, and so is this)
@@ -528,6 +530,12 @@ public sealed class ParticleSystem : IDisposable
         }
         if (Library.HasTrails) DrawTrails(with, pixel, blend, onGpu);
     }
+
+    /// <summary>
+    /// Where the zero of the view given to <see cref="Draw"/> lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the
+    /// world's own). The particles live in the world whatever it is.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
 
     static readonly BlendState OverColour = new()
     {

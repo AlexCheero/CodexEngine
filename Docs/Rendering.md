@@ -105,6 +105,19 @@ world.SetService(new WaterField());                       // the simulation's: W
   the water; several surfaces that overlap in the picture do not show through each other; the eye is under one surface at a time; what is seen
   through glass that stands in the water is tinted by the depth behind the glass; its waves give the motion of the camera only.
 
+## Large worlds: a render origin
+
+Floats are 1 mm apart from 8 km and 2 mm from 16 km, and matrices of such numbers round worse: things shake. A game with a large world can draw round a point near the eye.
+Default zero: nothing changes.
+
+1. Pick a whole-metre origin on a coarse grid, with hysteresis. Keep World matrices, vertices, lights, particles and culling in the world.
+2. Set the effect's `RenderOrigin` (`SurfaceInterface.inc.slang`; the stock vertex stages use it, a game's own call `FromOrigin`).
+3. Set `RenderOrigin` before the frame on what you use: `DirectionalShadowMap`, `LocalShadowAtlas`, `LocalReflections`, `ClusteredLights`, `SkinnedMeshRenderer`, `ParticleSystem`,
+   `VolumetricClouds`, `WaterWaves`, `ObjectMotion`, `TemporalAntialiasing`, `BouncedLight`, `PostProcessing`. The last four take their last frame's view along.
+4. Give them views and eyes counted from the origin, and draw shadow and reflection passes with `DrawViewProjection`.
+
+`SkinnedMeshRenderer.Wear` materials and the engine's own scene renderer know no origin but zero.
+
 ## Shader functions for a game's own effects
 
 | Function | File | Does |

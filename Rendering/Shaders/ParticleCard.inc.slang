@@ -10,6 +10,7 @@ float4 ParticleDepth;   // eye depth of a place: dot(xyz, p) + w
 // are also the emitters' textures: ParticlePictured and ParticleGlowPictured in place of the two below. With PARTICLE_TRAILS defined
 // there is the vertex stage of trails, ParticleTrailVS, for two techniques more.
 float4 ParticleView;    // a pixel's size (m) at 1 m of depth, the pass (ParticleBlend), which looks (0: all, 1: puffs, 2: the rest)
+float3 ParticleOrigin;  // where the picture's zero lies in the world (ParticleSystem.RenderOrigin): what is drawn counts from it
 float4 ParticlePages[16];   // where in the texture table the library's textures are, by number; -1: nowhere
 
 // One corner (-1..1) of a card, and the particle as Particles.slang's Simulate wrote it.
@@ -28,7 +29,7 @@ struct ParticleLit
     float4 clip : SV_Position;
     float4 color : TEXCOORD0;
     float4 shape : TEXCOORD1;    // place on the card (-1..1), softness, core
-    float4 at : TEXCOORD2;       // world position, brightness
+    float4 at : TEXCOORD2;       // position in the world (from ParticleOrigin), brightness
     float4 kind : TEXCOORD3;     // ParticleLook, eye depth
     nointerpolation float4 page : TEXCOORD4;   // its texture's place in the table (-1: none), the picture, columns, rows
     float4 round : TEXCOORD5;    // from its middle, in its sizes; soft (m)
@@ -50,6 +51,7 @@ ParticleLit ParticleVS(ParticleVertex v)
     if (size <= 0 || v.color.a < .004 || abs(v.light.w - ParticleView.y) > .5) return o;
     bool puff = (v.look.x >= 8 ? v.look.x - 8 : v.look.x) < .5;
     if (ParticleView.z > .5 && puff != (ParticleView.z < 1.5)) return o;
+    v.place.xyz -= ParticleOrigin;
     float3 p = v.place.xyz;
     float phase = v.tail.w, alpha = 1;
     float least = v.light.z * ParticleView.x * max(dot(ParticleDepth.xyz, p) + ParticleDepth.w, .05);
@@ -127,6 +129,7 @@ ParticleLit ParticleTrailVS(ParticleVertex v)
         // (the end creeps along to the next place, so the trail does not shorten in jumps)
         if (back == last && slot >= 0) at[i] = lerp(at[i], ParticleWays[home + (uint)(slot + 1) % ParticleWaySlots].xyz, frac(v.tail.y));
     }
+    [unroll] for (int k = 0; k < 3; k++) at[k] -= ParticleOrigin;
     float3 p = at[1];
     float3 side = cross(at[0] - at[2], EyePosition - p);
     float across = length(side), t = (float)j / last;

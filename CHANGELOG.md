@@ -14,9 +14,11 @@ tried and what not is in `Docs/FullEngine.md`.
 - Input actions with rebinding, joints, vehicles, cloth and ropes, audio buses with effects (`Docs/InputPhysicsAudio.md`).
 - Physics that can be measured and tuned: contact forces, joint loads, motors with a torque for each direction, overlap depth, solver passes and
   tolerances, speed limits, mass and inertia by hand, solving on the calling thread, saving and restoring a world (`Docs/InputPhysicsAudio.md`, "Measuring", "Precision").
-- Rendering: motion of moving parts, decals, water, particles in the stock frame, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
+- Rendering: motion of moving parts, decals, water, particles in the stock frame, a render origin for large worlds, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
 - Play, live editing, reloading and a profiler from the editor (`Docs/PlayInEditor.md`).
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
+- `WorldStreamer`'s and `JitWarmup`'s threads run at the usual priority instead of below it: with another program on every processor one of them kept a
+  garbage collection, and the game with it, waiting for 0.3 to 5 s. A game that relied on it raises its main thread's priority.
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
 - Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; an app for

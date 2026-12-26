@@ -16,12 +16,13 @@
 float4 CloudSlab;    // x base height (m), y thickness (m; 0: no clouds), z the clear bubble round the eye (m), w how far in the slab the eye is (0..1)
 float4 CloudShape;   // x the shapes' tile (m), y the detail's tile (m), z extinction per metre, w where the march starts (m)
 float4 CloudCover;   // x, y the drift (m), z how much of the sky is covered, w how thick the sky is (0..1)
+float4 CloudOrigin;  // where the places given count from: within the shapes' tile (x, y) and within the detail's (z, w), metres
 float4 CloudShade;   // the shadow: x how dark (0: none), y the height of the slab's middle (m)
 
 float CloudDensity(float3 p, float lod)
 {
     float h = saturate((p.y - CloudSlab.x) / CloudSlab.y);
-    float4 big = CloudMap.SampleLevel((p.xz + CloudCover.xy) / CloudShape.x, lod);
+    float4 big = CloudMap.SampleLevel((p.xz + CloudOrigin.xy + CloudCover.xy) / CloudShape.x, lod);
     // The gaps close only as the cover nears full (through a slab's depth even a thin haze everywhere would read as a
     // closed deck from above).
     float column = saturate((big.r * .7 + big.g * .3 - (1 - CloudCover.z) * .62 - .18) * (2.2 + 3 * CloudCover.w));
@@ -30,7 +31,7 @@ float CloudDensity(float3 p, float lod)
     float top = column * (.5 + .5 * CloudCover.w);
     float profile = saturate(h * 10) * saturate((top - h) * 5);
     // Eroded by the fine noise, sheared with height so it does not look extruded.
-    float4 fine = CloudMap.SampleLevel((p.xz + CloudCover.xy * 1.3 + p.y * float2(.6, .35)) / CloudShape.y, lod);
+    float4 fine = CloudMap.SampleLevel((p.xz + CloudOrigin.zw + CloudCover.xy * 1.3 + p.y * float2(.6, .35)) / CloudShape.y, lod);
     return saturate(profile * 1.5 - (fine.b * .6 + fine.a * .4) * (.6 - .3 * h));
 }
 
@@ -120,8 +121,8 @@ float SunThroughClouds(float3 p, float3 toSun)
 {
     [branch] if (CloudShade.x <= 0) return 1;
     float2 at = p.xz + toSun.xz * ((CloudShade.y - p.y) / max(toSun.y, .15));
-    float4 big = CloudMap.SampleLevel((at + CloudCover.xy) / CloudShape.x, 0);
-    float4 fine = CloudMap.SampleLevel((at + CloudCover.xy * 1.3) / CloudShape.y, 1);
+    float4 big = CloudMap.SampleLevel((at + CloudOrigin.xy + CloudCover.xy) / CloudShape.x, 0);
+    float4 fine = CloudMap.SampleLevel((at + CloudOrigin.zw + CloudCover.xy * 1.3) / CloudShape.y, 1);
     float column = big.r * .5 + big.g * .2 + fine.r * .55 + fine.b * .1 - (1 - CloudCover.z) * .62 - .46;
     return lerp(1 + .4 * CloudShade.x * saturate(CloudCover.z * 2), 1 - CloudShade.x, smoothstep(-.04, .16, column));
 }
@@ -130,7 +131,7 @@ float SunThroughCloudsInAir(float3 p, float3 toSun)
 {
     [branch] if (CloudShade.x <= 0) return 1;
     float2 at = p.xz + toSun.xz * ((CloudShade.y - p.y) / max(toSun.y, .15));
-    float4 big = CloudMap.SampleLevel((at + CloudCover.xy) / CloudShape.x, 1);
+    float4 big = CloudMap.SampleLevel((at + CloudOrigin.xy + CloudCover.xy) / CloudShape.x, 1);
     // (the fine noise's share is its mean)
     float column = big.r * .5 + big.g * .2 + .325 - (1 - CloudCover.z) * .62 - .46;
     return lerp(1 + .4 * CloudShade.x * saturate(CloudCover.z * 2), 1 - CloudShade.x, smoothstep(-.1, .2, column));

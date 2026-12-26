@@ -66,6 +66,21 @@ public sealed class ObjectMotion : IDisposable
 
     /// <summary>An object that went farther than this in one frame was put there, and is taken as new (world units).</summary>
     public float Leap { get; set; } = 20;
+    /// <summary>
+    /// Where the zero of the views given to <see cref="Finish"/> lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at
+    /// the world's own). Objects are followed in the world. Set between frames, it takes the last frame's view along.
+    /// </summary>
+    public Microsoft.Xna.Framework.Vector3 RenderOrigin
+    {
+        get => origin;
+        set
+        {
+            if (value == origin) return;
+            lastViewProjection = Matrix.CreateTranslation(value - origin) * lastViewProjection;
+            origin = value;
+        }
+    }
+    Microsoft.Xna.Framework.Vector3 origin;
     /// <summary>The objects that moved this frame.</summary>
     public int Count => used;
 
@@ -233,6 +248,7 @@ public sealed class ObjectMotion : IDisposable
             float a = projection.M33 / projection.M34, b = projection.M43 - projection.M44 * a;
             var eye = Matrix.Invert(view).Translation.ToNumerics();
             var fromEye = Matrix4x4.CreateTranslation(eye);
+            var zero = origin.ToNumerics();
             var fromDepth = new Matrix4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, a, 1, 0, 0, b, 0);
             Matrix4x4.Invert(fromEye * viewProjection.ToNumerics(), out var unproject);
             var head = fromDepth * unproject;
@@ -240,7 +256,7 @@ public sealed class ObjectMotion : IDisposable
             for (int i = 1; i <= used; i++)
             {
                 var to = now[i]; var from = before[i];
-                to.Translation -= eye; from.Translation -= eye;
+                to.Translation = to.Translation - zero - eye; from.Translation = from.Translation - zero - eye;
                 // (a thing squeezed flat has no way back: taken as still)
                 var m = Matrix4x4.Invert(to, out var back) ? head * (back * from) * tail : head * tail;
                 rows[i * 3] = new(m.M11, m.M21, m.M31, m.M41);

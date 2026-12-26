@@ -29,7 +29,7 @@ public sealed class DirectionalShadowMap : IDisposable
     Matrix basis;
     readonly float[] radius;
     readonly Vector3[] origin;
-    readonly Matrix[] viewProjection;
+    readonly Matrix[] viewProjection, drawn;
     readonly BoundingFrustum widest = new(Matrix.Identity);
     readonly Vector4[] cascadeData = new Vector4[MaxCascades];
     int current;
@@ -40,6 +40,15 @@ public sealed class DirectionalShadowMap : IDisposable
     public int Cascades => radius.Length;
     /// <summary>The cascade being drawn: the first after <see cref="Begin"/>, then the one given to <see cref="BeginCascade"/>.</summary>
     public Matrix ViewProjection => viewProjection[current];
+    /// <summary>
+    /// Where the picture's zero lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own). Set it
+    /// before <see cref="Position(Vector3)"/>. What this class is given and what it tests stays in the world; the casters are drawn with
+    /// <see cref="DrawViewProjection"/> and the receivers read the map from there. The texel grid stays the world's, so a move
+    /// of the origin does not shift a shadow.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+    /// <summary><see cref="ViewProjection"/> counted from <see cref="RenderOrigin"/>: what the casters' shader takes.</summary>
+    public Matrix DrawViewProjection => drawn[current];
 
     /// <summary>A cascade's view-projection as placed by the last <see cref="Position(Vector3)"/>: its caster volume (GPU culling).</summary>
     public Matrix CascadeViewProjection(int cascade) => viewProjection[cascade];
@@ -89,6 +98,7 @@ public sealed class DirectionalShadowMap : IDisposable
         for (int i = cascades - 1; i >= 0; i--) this.radius[i] = i == cascades - 1 ? radius : this.radius[i + 1] / 3;
         origin = new Vector3[cascades];
         viewProjection = new Matrix[cascades];
+        drawn = new Matrix[cascades];
         depth = new RenderTarget2D(gpu, resolution * cascades, resolution, false, SurfaceFormat.Single, DepthFormat.Depth24);
     }
 
@@ -129,9 +139,22 @@ public sealed class DirectionalShadowMap : IDisposable
         origin[i] = o;
         viewProjection[i] = basis * Matrix.CreateTranslation(-o) *
             Matrix.CreateOrthographic(2 * radius[i], 2 * radius[i], 0, 2 * casterDepth);
+        drawn[i] = viewProjection[i];
+        if (RenderOrigin != Vector3.Zero)
+        {
+            // The same grid in doubles, taken from the origin before it is a float again.
+            double x = Along(center, basis.M11, basis.M21, basis.M31), y = Along(center, basis.M12, basis.M22, basis.M32), z = Along(center, basis.M13, basis.M23, basis.M33);
+            double step = 2.0 * radius[i] / resolution;
+            o.X = (float)(Math.Round(x / step) * step - Along(RenderOrigin, basis.M11, basis.M21, basis.M31));
+            o.Y = (float)(Math.Round(y / step) * step - Along(RenderOrigin, basis.M12, basis.M22, basis.M32));
+            o.Z = (float)(z + casterDepth - Along(RenderOrigin, basis.M13, basis.M23, basis.M33));
+            drawn[i] = basis * Matrix.CreateTranslation(-o) * Matrix.CreateOrthographic(2 * radius[i], 2 * radius[i], 0, 2 * casterDepth);
+        }
         cascadeData[i] = new Vector4(o, 1 / radius[i]);
         if (i == radius.Length - 1) widest.Matrix = viewProjection[i];
     }
+
+    static double Along(Vector3 p, float x, float y, float z) => (double)p.X * x + (double)p.Y * y + (double)p.Z * z;
 
     /// <summary>Whether the bounds reach any cascade. Safe on culling workers once the map is positioned.</summary>
     public bool Reaches(BoundingSphere bounds) => widest.Intersects(bounds);
@@ -219,7 +242,7 @@ public sealed class DirectionalShadowMap : IDisposable
         BeginCascade(0);
     }
 
-    /// <summary>Directs drawing to one cascade's tile. Draw its casters with <see cref="ViewProjection"/>.</summary>
+    /// <summary>Directs drawing to one cascade's tile. Draw its casters with <see cref="DrawViewProjection"/> (<see cref="ViewProjection"/> while <see cref="RenderOrigin"/> is zero).</summary>
     public void BeginCascade(int index)
     {
         calls.After(Drawn, "DirectionalShadowMap.BeginCascade", "Begin since the last Position");

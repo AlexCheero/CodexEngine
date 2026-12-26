@@ -25,6 +25,12 @@ public sealed class WaterWaves : IDisposable
     double shown;
     bool drawn;
 
+    /// <summary>
+    /// Where the places given to <c>WaterAt</c> count from (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: the world's own): the waves
+    /// stay where they are in the world. Set it before <see cref="Bind"/>.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+
     /// <summary>The tile's side in metres.</summary>
     public float Tile { get; }
 
@@ -78,8 +84,10 @@ public sealed class WaterWaves : IDisposable
         bool on = drawn && slope > 0;
         // The finer layer is the tile shrunk, so its waves run too slowly for their length: the rest of the way it drifts, in its own turned frame.
         double wrap = Tile / 7.3, way = shown * .55 % (wrap * 1000);
+        double ox = RenderOrigin.X, oz = RenderOrigin.Z;
         float x = downwind.X * .819f - downwind.Y * .574f, z = downwind.X * .574f + downwind.Y * .819f;
-        water.Parameters["WaterWavesTile"].SetValue(new Vector4(1 / Tile, on ? slope : 0, (float)(way * x % wrap), (float)(way * z % wrap)));
+        water.Parameters["WaterWavesTile"].SetValue(new Vector4(1 / Tile, on ? slope : 0, (float)((way * x - (ox * .819 - oz * .574)) % wrap), (float)((way * z - (ox * .574 + oz * .819)) % wrap)));
+        water.Parameters["WaterWavesOrigin"]?.SetValue(new Vector4((float)(ox / Tile % 1), (float)(oz / Tile % 1), 0, 0));
         water.Parameters["WaterWavesMap"].SetValue(on ? map : (Texture)null);
     }
 
