@@ -114,7 +114,7 @@ does not depend on wall-clock time.
 | import assets | `dotnet run --project Tools/AssetImport -c Release -- --project <game>` |
 | bake scenes | `dotnet run --project Tools/SceneBake -c Release -- --help` |
 | pack for players | `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <game> --platform windows,linux --out <folder>` (`Docs/Export.md`) |
-| the editor | `Edit.cmd`, or `Tools/EditProject.ps1 -Project <game>` |
+| the editor | `Launcher.cmd` (a window to choose the game in), or `Tools/EditProject.ps1 -Project <game>`. `Edit.cmd` is the older Godot one |
 | check pipelines without a window | `CodexEditor --check-pipelines` (`Docs/Editor.md`) |
 | the public API as Markdown | `Tools/ApiDocs.ps1` writes `artifacts/api` |
 | generated ECS loops | `dotnet run --project Tools/EcsCodeGen`, with `-- --check` to compare only |

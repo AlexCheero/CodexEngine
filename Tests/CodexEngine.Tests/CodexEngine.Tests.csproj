@@ -28,6 +28,7 @@
     <Compile Include="../../Tools/EcsCodeGen/EcsTemplates.cs" LinkBase="Tools" />
     <Compile Include="../../Tools/NetSerializerGen/NetSerializerCommand.cs" LinkBase="Tools" />
     <Compile Include="../../Tools/Codex/*.cs" Exclude="../../Tools/Codex/Program.cs" LinkBase="Tools/Codex" />
+    <Compile Include="../../Tools/Launcher/ProjectList.cs;../../Tools/Launcher/ProjectEditor.cs" LinkBase="Tools/Launcher" />
     <EmbeddedResource Include="../../Tools/EcsCodeGen/*.template" LogicalName="%(Filename).template" />
   </ItemGroup>
   <!-- The editor's documents without its window: these files need only the runtime. -->

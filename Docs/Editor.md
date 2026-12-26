@@ -69,11 +69,27 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 | `EditorAssemblies`, `BuildEditor` | assemblies with extensions of the editor, and the project that makes them ("Extensions" below) |
 | `Export` | how the game is packed for players (`Docs/Export.md`) |
 
-To set a game up:
+### The launcher
+
+`CodexLauncher.exe` opens any project from a window. `Launcher.cmd` in the engine's folder builds it into `Launcher/` and starts it; after that start
+`Launcher/CodexLauncher.exe` itself, or a shortcut to it. It has to stay in the engine's folder. Run `Launcher.cmd` again when the launcher changed.
+
+- `ADD A PROJECT` asks for a game's folder, the one with `codex.project.json`. The list is this user's (`%LOCALAPPDATA%/CodexEngine/projects.json`); the
+  games of `codex games` (`Docs/GameLayout.md`) are on it by themselves.
+- `OPEN IN THE EDITOR` does what `Tools/EditProject.ps1` does: builds the game's components and the editor, then opens it. What the build says is below.
+- `OPEN WITHOUT BUILDING` opens the editor as it was last built.
+- A game is opened with its own engine: the checkout it is linked to, else the one its `Directory.Build.props` names, else its `Engine` folder. A game that names none gets the
+  launcher's.
+- The editors go on when the launcher is closed; a build is stopped.
+
+Artists use `CodexHub` instead, which needs no engine and builds nothing (`Docs/Artists.md`).
+
+### To set a game up
+
 
 1. Write `codex.project.json` in its root, with `Assemblies` naming `.codex/game/<assembly>.dll`.
 2. Put `.codex/` into its `.gitignore`.
-3. Run `Tools/EditProject.ps1 -Project <root>` (`-DotNet <dotnet.exe>` for a particular SDK; with none on PATH it downloads one). It builds both and opens the editor.
+3. Add it in the launcher, or run `Tools/EditProject.ps1 -Project <root>` (`-DotNet <dotnet.exe>` for a particular SDK; with none on PATH it downloads one). It builds both and opens the editor.
    `-Publish Editor` makes a self-contained editor in `<root>/Editor` instead, opened by its `CodexEditor.exe`: it takes the project in the folders above it. Put that folder into `.gitignore` too.
 
 On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.

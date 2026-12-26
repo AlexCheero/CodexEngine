@@ -2,6 +2,7 @@ bin/
 obj/
 .godot/
 .tools/
+/Launcher/
 .vs/
 *.user
 artifacts/
