@@ -118,7 +118,10 @@ public sealed class WorldStreamer<T> : IDisposable
         workers = new Thread[Math.Max(1, settings.Workers)];
         for (int i = 0; i < workers.Length; i++)
         {
-            workers[i] = new Thread(Work) { IsBackground = true, Name = "World streaming " + i, Priority = ThreadPriority.BelowNormal };
+            // At the usual priority, not below it: a garbage collection stops every thread first, and one below the others that has no processor
+            // (another program with them all) keeps the whole game waiting till it gets one: 0.3 to 5 s measured. A game that wants its own
+            // thread ahead of these raises that one.
+            workers[i] = new Thread(Work) { IsBackground = true, Name = "World streaming " + i };
             workers[i].Start();
         }
     }

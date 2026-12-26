@@ -140,6 +140,22 @@ public sealed class PostProcessing : IDisposable
     public float FrameSeconds { get; set; } = 1f / 60;
 
     /// <summary>
+    /// Where the zero of the views given lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own). Set
+    /// between frames, it takes the last frame's view along: the history holds.
+    /// </summary>
+    public Vector3 RenderOrigin
+    {
+        get => origin;
+        set
+        {
+            if (value == origin) return;
+            lastViewProjection = Matrix.CreateTranslation(value - origin) * lastViewProjection;
+            origin = value;
+        }
+    }
+    Vector3 origin;
+
+    /// <summary>
     /// Tells the stack the camera of the frame it is about to render, for motion blur: the frame's own view and
     /// projection, without any jitter. A frame that does not call it is not blurred.
     /// </summary>

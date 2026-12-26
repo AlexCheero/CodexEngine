@@ -15,10 +15,11 @@ float3 RainHash(int3 cell)
     return float3(v >> 8) * (1.0 / 16777216);
 }
 
-float2 RainRing(float2 place, float size, float seconds, float rain, float pixel, int layer)
+// (`origin`: where the place counts from, so that the rings stay whole far out and where they were when it moves)
+float2 RainRing(float2 place, float2 origin, float size, float seconds, float rain, float pixel, int layer)
 {
-    float2 at = place / size, home = floor(at);
-    int2 cell = int2(home);
+    float2 from = origin / size, whole = floor(from), at = place / size + (from - whole), home = floor(at);
+    int2 cell = int2(home) + int2(whole);
     float turn = seconds * 1.5 + RainHash(int3(cell, layer)).x, age = frac(turn);
     // Another drop, elsewhere in the cell, each time round.
     float3 drop = RainHash(int3(cell, layer + 8 * (1 + (int)floor(turn))));
@@ -31,11 +32,13 @@ float2 RainRing(float2 place, float size, float seconds, float rain, float pixel
     return d / max(r, 1e-3) * (wave * (1 - age) * (1 - age) * saturate(age * 12) * saturate(2 - pixel / .008) * saturate((.35 - r) * 20));
 }
 // Rings on water lying level: `place` metres over the ground (x, z), `rain` how hard it falls (0 to 1).
-float2 RainRipples(float2 place, float seconds, float rain, float pixel)
+float2 RainRipples(float2 place, float seconds, float rain, float pixel, float2 origin)
 {
-    return (RainRing(place, .31, seconds, rain, pixel, 1)
-          + RainRing(float2(place.x * .8 - place.y * .6, place.x * .6 + place.y * .8) + .13, .23, seconds * 1.13, rain, pixel, 2)) * .8;
+    return (RainRing(place, origin, .31, seconds, rain, pixel, 1)
+          + RainRing(float2(place.x * .8 - place.y * .6, place.x * .6 + place.y * .8) + .13, float2(origin.x * .8 - origin.y * .6, origin.x * .6 + origin.y * .8),
+                .23, seconds * 1.13, rain, pixel, 2)) * .8;
 }
+float2 RainRipples(float2 place, float seconds, float rain, float pixel) { return RainRipples(place, seconds, rain, pixel, float2(0, 0)); }
 
 // Beads that sit: a round drop in some of the cells, growing and gone again after a while.
 // (`turned`: the cells' own angle, cosine and sine, or they would line up in rows with the window's frame)

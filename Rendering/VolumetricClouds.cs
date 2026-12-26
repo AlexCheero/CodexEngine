@@ -24,6 +24,12 @@ public sealed class VolumetricClouds : IDisposable
     public float BaseY, TopY, Inside;
     public bool Near;
 
+    /// <summary>
+    /// Where the places the shaders ask about count from (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: the world's own): the deck
+    /// stays where it is in the world. Set it before the binds.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+
     readonly GraphicsDevice gpu;
     readonly Effect effect;
     readonly Texture2D map;
@@ -73,7 +79,11 @@ public sealed class VolumetricClouds : IDisposable
     {
         p["CloudShape"]?.SetValue(new Vector4(Settings.ShapeTile, Settings.DetailTile, Settings.Extinction, Settings.NearStart));
         p["CloudCover"]?.SetValue(new Vector4(weather.Drift, weather.Cover, weather.Thickness));
+        p["CloudOrigin"]?.SetValue(new Vector4(Within(RenderOrigin.X, Settings.ShapeTile), Within(RenderOrigin.Z, Settings.ShapeTile),
+            Within(RenderOrigin.X, Settings.DetailTile), Within(RenderOrigin.Z, Settings.DetailTile)));
         p["CloudMap"]?.SetValue(map);
+
+        static float Within(double at, double tile) => (float)(at - tile * Math.Floor(at / tile));
     }
 
     /// <summary>Draws the clouds over the frame, after the opaque world and before what is blended over it. Leaves the opaque states set.</summary>

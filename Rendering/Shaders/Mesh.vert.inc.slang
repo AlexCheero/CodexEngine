@@ -2,7 +2,7 @@
 SurfaceVertex ProjectMesh(MeshVertex input)
 {
     SurfaceVertex output;
-    float4 world = mul(input.position, World);
+    float4 world = float4(FromOrigin(input.position.xyz, World), 1);
     output.clip = mul(world, ViewProjection);
     output.positionWS = world.xyz;
     output.normalWS = normalize(mul(input.normal, (float3x3)World));

@@ -70,6 +70,28 @@ public sealed class LocalShadowAtlas : IDisposable
     /// <summary>The tile being drawn.</summary>
     public Matrix ViewProjection => faces[current].ViewProjection;
     /// <summary>
+    /// Where the picture's zero lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own): what
+    /// <see cref="DrawViewProjection"/> counts from. The tiles are seen from their lights, so those drawn hold when it moves.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+    /// <summary><see cref="ViewProjection"/> counted from <see cref="RenderOrigin"/>: what the casters' shader takes.</summary>
+    public Matrix DrawViewProjection
+    {
+        get
+        {
+            var m = faces[current].ViewProjection;
+            if (RenderOrigin == Vector3.Zero) return m;
+            ref readonly var light = ref lights[current / 6];
+            var eye = light.Position - RenderOrigin;
+            float near = light.Far * NearShare, k = light.Far / (light.Far - near);
+            m.M41 = -(eye.X * m.M11 + eye.Y * m.M21 + eye.Z * m.M31);
+            m.M42 = -(eye.X * m.M12 + eye.Y * m.M22 + eye.Z * m.M32);
+            m.M43 = -(eye.X * m.M13 + eye.Y * m.M23 + eye.Z * m.M33) - near * k;
+            m.M44 = -(eye.X * m.M14 + eye.Y * m.M24 + eye.Z * m.M34);
+            return m;
+        }
+    }
+    /// <summary>
     /// Whether the light of the tile being drawn has a baked shadow mask. Where a level bakes its static shadows
     /// into masks, lightmapped casters can then be left out of the tile: they shadow through the mask.
     /// </summary>
@@ -257,7 +279,7 @@ public sealed class LocalShadowAtlas : IDisposable
 
     /// <summary>
     /// Moves to the next tile to draw and empties it, or returns false when the frame's tiles are done. Draw the
-    /// casters that pass <see cref="Intersects"/> from <see cref="ViewProjection"/>.
+    /// casters that pass <see cref="Intersects"/> from <see cref="DrawViewProjection"/> (<see cref="ViewProjection"/> while <see cref="RenderOrigin"/> is zero).
     /// </summary>
     public bool NextFace()
     {

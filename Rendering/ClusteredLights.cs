@@ -85,6 +85,13 @@ public sealed class ClusteredLights : IDisposable
     public float Near { get; set; } = .5f;
     public float Far { get; set; } = 250;
 
+    /// <summary>
+    /// Where the picture's zero lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the world's own). Set it
+    /// before <see cref="Build"/>, whose view then counts from there, as do the places the shaders ask about. Lights are added, and
+    /// <see cref="Describe"/>d, in the world.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
+
     /// <summary>Lights in the view the last <see cref="Build"/> sorted.</summary>
     public int Visible => seenCount;
 
@@ -191,8 +198,9 @@ public sealed class ClusteredLights : IDisposable
         for (int i = 0; i < gatheredCount; i++)
         {
             ref readonly var g = ref gathered[i];
-            if (frustum.Intersects(new BoundingSphere(g.Position, g.Range)))
-                order[candidates++] = (Vector3.Distance(g.Position, eye) - g.Range, i);
+            var at = g.Position - RenderOrigin;
+            if (frustum.Intersects(new BoundingSphere(at, g.Range)))
+                order[candidates++] = (Vector3.Distance(at, eye) - g.Range, i);
         }
         if (candidates > capacity) Array.Sort(order, 0, candidates);
         seenCount = Math.Min(candidates, capacity);
@@ -202,11 +210,12 @@ public sealed class ClusteredLights : IDisposable
             ref readonly var g = ref gathered[source];
             seenSource[i] = source;
             ref var s = ref seen[i];
-            s.At = ToView(g.Position, in view, in projection);
+            var place = g.Position - RenderOrigin;
+            s.At = ToView(place, in view, in projection);
             s.InverseRangeSquared = 1 / (g.Range * g.Range);
             s.Baked = g.Baked;
             // A spot is bounded by the sphere around its cone, which is smaller than the one around its range.
-            Vector3 centre = g.Position; float radius = g.Range;
+            Vector3 centre = place; float radius = g.Range;
             if (g.OuterCos > .7072f) { radius = g.Range / (2 * g.OuterCos * g.OuterCos); centre += g.Direction * radius; }
             else if (g.OuterCos > 0) { radius = g.Range * MathF.Sqrt(1 - g.OuterCos * g.OuterCos); centre += g.Direction * (g.Range * g.OuterCos); }
             radius *= Slack;
@@ -221,7 +230,7 @@ public sealed class ClusteredLights : IDisposable
             bounds[slot + 1] = new Vector4(s.At, s.InverseRangeSquared);
             bounds[slot + 2] = new Vector4(s.X0, s.X1, s.Y0, s.Y1);
             bounds[slot + 3] = new Vector4(s.Z0, s.Z1, s.Baked ? 1 : 0, 0);
-            table[slot] = new Vector4(g.Position, s.InverseRangeSquared);
+            table[slot] = new Vector4(place, s.InverseRangeSquared);
             // What the light needs beyond its place and colour: 1 to 4 for a shadow mask channel, 8 for a cone.
             // A real-time shadow adds 16 (SetShadowSlot). Below 8 a pixel reads two texels and is done. The size of
             // the source rides above those, in steps of 1/64, so it needs no texel of its own.

@@ -80,7 +80,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
     readonly GraphicsDevice gpu;
     readonly Effect shader;
     readonly EffectTechnique surfaceTechnique, frameTechnique, mappedTechnique;
-    readonly EffectParameter paletteParameter, worldParameter, viewProjectionParameter, mapParameter, tintParameter, cutoffParameter, eyeParameter;
+    readonly EffectParameter paletteParameter, worldParameter, viewProjectionParameter, mapParameter, tintParameter, cutoffParameter, eyeParameter, originParameter;
     // Absent from effects that shade the base texture alone.
     readonly EffectParameter surfaceMapsParameter, normalParameter, maskParameter, glowParameter, factorsParameter, emissionParameter, numbersParameter;
     readonly BlendState blended = new()
@@ -95,6 +95,11 @@ public sealed class SkinnedMeshRenderer : IDisposable
     readonly Vector4[] numbers = new Vector4[MaxPartBones / 4];
     PieceMovers followed;
     public Effect Material => shader;
+    /// <summary>
+    /// Where the zero of the views and eyes given to the draws lies in the world (<c>RenderOrigin</c> of SurfaceInterface.inc.slang; zero: at the
+    /// world's own). The meshes' own matrices stay in the world. Worn materials (<see cref="Wear"/>) know no origin but zero.
+    /// </summary>
+    public Vector3 RenderOrigin { get; set; }
     /// <summary>
     /// Gives a base texture's material maps by its name (<see cref="MaterialMaps.Bits"/>; zero: none), asked as parts are uploaded.
     /// Parts that have some are drawn with the mapped technique in the surface one's place, which reads them from the effect's
@@ -117,6 +122,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         tintParameter = shader.Parameters["Tint"];
         cutoffParameter = shader.Parameters["AlphaCutoff"];
         eyeParameter = shader.Parameters["EyePosition"];
+        originParameter = shader.Parameters["RenderOrigin"];
         normalParameter = shader.Parameters["NormalMap"];
         maskParameter = shader.Parameters["MaskMap"];
         glowParameter = shader.Parameters["GlowMap"];
@@ -319,6 +325,7 @@ public sealed class SkinnedMeshRenderer : IDisposable
         worldParameter.SetValue(world);
         viewProjectionParameter.SetValue(viewProjection);
         eyeParameter.SetValue(eye);
+        originParameter?.SetValue(RenderOrigin);
         gpu.SamplerStates[0] = gpu.SamplerStates[3] = gpu.SamplerStates[4] = gpu.SamplerStates[5] = StaticMeshRenderer.SurfaceSampler;
     }
 

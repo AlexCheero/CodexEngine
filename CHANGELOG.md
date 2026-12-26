@@ -12,9 +12,11 @@ tried and what not is in `Docs/FullEngine.md`.
 - Asset import from glTF, OBJ, FBX and `.blend` with settings beside the source, `codex-import` (`Docs/AssetImport.md`).
 - Materials as files with effects of a game's own (`Docs/Materials.md`).
 - Input actions with rebinding, joints, vehicles, cloth and ropes, audio buses with effects (`Docs/InputPhysicsAudio.md`).
-- Rendering: motion of moving parts, decals, water, particles in the stock frame, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
+- Rendering: motion of moving parts, decals, water, particles in the stock frame, a render origin for large worlds, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
 - Play, live editing, reloading and a profiler from the editor (`Docs/PlayInEditor.md`).
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
+- `WorldStreamer`'s and `JitWarmup`'s threads run at the usual priority instead of below it: with another program on every processor one of them kept a
+  garbage collection, and the game with it, waiting for 0.3 to 5 s. A game that relied on it raises its main thread's priority.
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").

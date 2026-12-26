@@ -20,4 +20,15 @@ struct SurfaceVertex
 float4x4 World;
 float4x4 ViewProjection;
 float3 EyePosition;
+// Where the picture's zero lies in the world (0: at the world's own). Far from the world's zero its floats are millimetres
+// apart, and the sums of big numbers in a matrix are worse, so a game with a large world draws round a point near the eye: World and
+// the vertices stay in the world, the vertex stages take RenderOrigin off, and everything after them (positionWS, ViewProjection,
+// EyePosition, the lights) counts from there. Whole numbers of metres, and one frame's passes all the same.
+float3 RenderOrigin;
+// A place of a mesh through its matrix, from RenderOrigin: the two big numbers meet first, and exactly.
+float3 FromOrigin(float3 local, float4x4 world)
+{
+    precise float3 shift = world[3].xyz - RenderOrigin;
+    return mul(local, (float3x3)world) + shift;
+}
 

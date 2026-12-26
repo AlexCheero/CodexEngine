@@ -16,7 +16,7 @@ SurfaceVertex CharacterVertex(SkinInput v)
     float3 normal = TransformBone(n, i.x) * v.weights.x + TransformBone(n, i.y) * v.weights.y +
         TransformBone(n, i.z) * v.weights.z + TransformBone(n, i.w) * v.weights.w;
     SurfaceVertex output;
-    float4 pos=mul(float4(position,1),World);
+    float4 pos=float4(FromOrigin(position,World),1);
     output.clip = mul(pos, ViewProjection);
     output.positionWS=pos.xyz;
     output.normalWS = normalize(mul(normal, (float3x3)World));
