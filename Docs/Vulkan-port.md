@@ -35,6 +35,10 @@ keep compiling. What sits under it is new.
   binding a program declares but nothing bound reads a zero buffer. A driver without the extension, such as the one of Android's emulator, is given
   an ordinary set for each draw that changes something, from pools of the frame; `CODEX_PUSH_DESCRIPTORS=0` does that anywhere. It costs more
   of the processor.
+- The swapchain is rebuilt inside the present that finds it out of date (resize, minimize, restore), before that frame's submit: only the frames before it
+  count as finished then (`MarkSubmittedComplete`). Acquiring an image waits a second at most; past it the frame is not shown and the swapchain is rebuilt.
+  Where the driver has `VK_EXT_full_screen_exclusive`, exclusive full screen is disallowed: full screen is a window the size of the desktop,
+  and a driver that took the display for it could take the desktop down with a hung game.
 - Layouts are tracked per image; render target switches end and begin dynamic rendering and insert the barriers.
 - Depth is reversed nowhere: XNA conventions hold (0 near, 1 far, `LessEqual`), and the clip-space Y flip and the
   0..1 depth range are handled by a negative-height viewport, so shaders keep D3D conventions.

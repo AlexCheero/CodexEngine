@@ -128,6 +128,12 @@ namespace Microsoft.Xna.Framework
 		 */
 		internal bool IsMinimized;
 
+		/* Set while Update or Draw runs. Windows may hand the window a paint in the middle of either
+		 * (the driver, or a window call, lets messages through), and a frame drawn inside another one
+		 * would submit and present the outer frame's half-recorded commands. See RedrawWindow.
+		 */
+		private bool inFrame;
+
 		private bool INTERNAL_isMouseVisible;
 		public bool IsMouseVisible
 		{
@@ -497,7 +503,7 @@ namespace Microsoft.Xna.Framework
 					stepCount += 1;
 
 					AssertNotDisposed();
-					Update(gameTime);
+					UpdateFrame();
 				}
 
 				// Every update after the first accumulates lag
@@ -541,7 +547,7 @@ namespace Microsoft.Xna.Framework
 				gameTime.TotalGameTime += gameTime.ElapsedGameTime;
 				accumulatedElapsedTime = TimeSpan.Zero;
 				AssertNotDisposed();
-				Update(gameTime);
+				UpdateFrame();
 			}
 
 			// Draw unless the update suppressed it.
@@ -559,11 +565,7 @@ namespace Microsoft.Xna.Framework
 				 * http://stackoverflow.com/questions/4054936/manual-control-over-when-to-redraw-the-screen/4057180#4057180
 				 * http://stackoverflow.com/questions/4235439/xna-3-1-to-4-0-requires-constant-redraw-or-will-display-a-purple-screen
 				 */
-				if (BeginDraw())
-				{
-					Draw(gameTime);
-					EndDraw();
-				}
+				DrawFrame(gameTime);
 			}
 		}
 
@@ -579,11 +581,42 @@ namespace Microsoft.Xna.Framework
 			 *
 			 * Additionally, if we haven't even started yet, be quiet until we have!
 			 * -flibit
+			 *
+			 * Nor inside a frame: the frame under way, or the next one, makes up for the paint.
 			 */
-			if (gameTime.TotalGameTime != TimeSpan.Zero && !IsMinimized && BeginDraw())
+			if (gameTime.TotalGameTime != TimeSpan.Zero && !IsMinimized && !inFrame)
 			{
-				Draw(new GameTime(gameTime.TotalGameTime, TimeSpan.Zero));
-				EndDraw();
+				DrawFrame(new GameTime(gameTime.TotalGameTime, TimeSpan.Zero));
+			}
+		}
+
+		private void UpdateFrame()
+		{
+			inFrame = true;
+			try
+			{
+				Update(gameTime);
+			}
+			finally
+			{
+				inFrame = false;
+			}
+		}
+
+		private void DrawFrame(GameTime time)
+		{
+			inFrame = true;
+			try
+			{
+				if (BeginDraw())
+				{
+					Draw(time);
+					EndDraw();
+				}
+			}
+			finally
+			{
+				inFrame = false;
 			}
 		}
 

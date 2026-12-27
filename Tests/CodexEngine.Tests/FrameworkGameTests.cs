@@ -14,6 +14,32 @@ static class FrameworkGameTests
         catch (Exception e) { return e; }
     }
 
+    sealed class PaintedInside : Game
+    {
+        static readonly MethodInfo Paint = typeof(Game).GetMethod("RedrawWindow", BindingFlags.Instance | BindingFlags.NonPublic);
+        public int Draws, Deepest;
+        int depth;
+        public void PaintNow() => Paint.Invoke(this, null);
+        protected override void Update(GameTime time) => PaintNow();
+        protected override void Draw(GameTime time)
+        {
+            Draws++; Deepest = Math.Max(Deepest, ++depth);
+            if (depth < 3) PaintNow();
+            depth--;
+        }
+    }
+
+    [Test(Gpu = true)]
+    public static void APaintInsideAFrameDrawsNoFrameOfItsOwn()
+    {
+        _ = GpuLab.Device;   // (the display driver of the tests)
+        using var game = new PaintedInside { IsFixedTimeStep = false };
+        game.RunOneFrame(); game.RunOneFrame();
+        Check.That(game.Draws == 2 && game.Deepest == 1, $"one draw a tick, none inside another: {game.Draws}, {game.Deepest} deep");
+        game.PaintNow();
+        Check.That(game.Draws == 3, "between frames a paint draws");
+    }
+
     [Test]
     public static void ServicesByTheirType()
     {
