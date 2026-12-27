@@ -827,6 +827,19 @@ public sealed class ChunkedLayeredNav : IPathfinder
 
         int Col(float w, float origin) => (int)MathF.Floor((w - origin) / nav.Step);
 
+        void Column(ulong key, out int x, out int z)
+        {
+            Position(key, out float px, out float pz);
+            x = Col(px, nav.Origin.X); z = Col(pz, nav.Origin.Y);
+        }
+
+        /// <summary>Widens a box of columns to take in a span.</summary>
+        void Cover(ulong key, ref int x0, ref int x1, ref int z0, ref int z1)
+        {
+            Column(key, out int x, out int z);
+            x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); z0 = Math.Min(z0, z); z1 = Math.Max(z1, z);
+        }
+
         bool Fits(ulong a, ulong b)
         {
             Position(a, out float ax, out float az); Position(b, out float bx, out float bz);
@@ -859,6 +872,7 @@ public sealed class ChunkedLayeredNav : IPathfinder
         int legNext, legTo, legSpent, legBefore;
         // a fine search in progress: its best node so far and heuristic, spans expanded, budget, whether it reached its goal
         int fBest, fBestH, fExpanded, fBudget;
+        float goalFloor;
         bool fReached;
 
         /// <summary>Starts a query: the ends located, the first phase set up (nothing expanded yet).</summary>
@@ -954,9 +968,23 @@ public sealed class ChunkedLayeredNav : IPathfinder
                         if (legNext >= waypointCount) { reachedGoal = true; phase = Done; break; }
                         if (steps <= 0) return false;
                         int j = legNext;
-                        while (j + 1 < waypointCount && Fits(legCurrent, waypoints[j + 1])) j++;
+                        // (waypoints skipped in one leg stay inside its window: a way round to a near goal, such as a far
+                        //  door of the building beside, leaves the box of the leg's two ends)
+                        Column(legCurrent, out int wx0, out int wz0);
+                        int wx1 = wx0, wz1 = wz0;
+                        Cover(waypoints[j], ref wx0, ref wx1, ref wz0, ref wz1);
+                        int span = Math.Max(16, nav.MaxWindow) - 2 * nav.Margin;
+                        while (j + 1 < waypointCount)
+                        {
+                            int x0 = wx0, x1 = wx1, z0 = wz0, z1 = wz1;
+                            Cover(waypoints[j + 1], ref x0, ref x1, ref z0, ref z1);
+                            if (x1 - x0 >= span || z1 - z0 >= span) break;
+                            wx0 = x0; wx1 = x1; wz0 = z0; wz1 = z1;
+                            j++;
+                        }
                         legTarget = waypoints[j]; legTo = j;
-                        Box(legCurrent, legTarget);
+                        if (j == legNext) Box(legCurrent, legTarget);
+                        else { boxX0 = wx0 - nav.Margin; boxX1 = wx1 + nav.Margin; boxZ0 = wz0 - nav.Margin; boxZ1 = wz1 + nav.Margin; }
                         Position(legTarget, out float tx, out float tz);
                         legBefore = Expanded;
                         FineBegin(legCurrent, legTarget, tx, tz, Leg());
@@ -1149,8 +1177,10 @@ public sealed class ChunkedLayeredNav : IPathfinder
             int root = set.Get(start, out _);
             set.G[root] = 0; set.Parent[root] = -1; set.Link[root] = -1; set.Via[root] = 0;
             Position(start, out float sx, out float sz);
-            fBestH = NavCosts.Estimate(gx - sx, gz - sz, nav.Step); fBest = root;
-            set.Push(root, fBestH);
+            goalFloor = goal == NavKey.None ? float.NaN : FloorOf(goal);
+            int h = NavCosts.Estimate(gx - sx, gz - sz, nav.Step);
+            fBestH = h + OffFloor(start); fBest = root;
+            set.Push(root, h);
             fReached = false; fExpanded = 0; fBudget = budget;
         }
 
@@ -1171,9 +1201,21 @@ public sealed class ChunkedLayeredNav : IPathfinder
                 steps--;
                 Position(key, out float x, out float z);
                 int h = NavCosts.Estimate(goalX - x, goalZ - z, nav.Step);
-                if (h < fBestH || h == fBestH && set.G[slot] < set.G[fBest]) { fBestH = h; fBest = slot; }
+                if (h <= fBestH)
+                {
+                    h += OffFloor(key);
+                    if (h < fBestH || h == fBestH && set.G[slot] < set.G[fBest]) { fBestH = h; fBest = slot; }
+                }
                 Expand(slot, key);
             }
+        }
+
+        /// <summary>What a span on another floor than the goal's counts as farther from it (the height between, as if walked):
+        /// a route that cannot get to a spot in a room ends beside it in the room, not on the roof over it.</summary>
+        int OffFloor(ulong key)
+        {
+            float d = MathF.Abs(FloorOf(key) - goalFloor);
+            return d > 1.5f ? NavCosts.Estimate(d, 0, nav.Step) : 0;
         }
 
         /// <summary>Appends the fine search's route (a leg after the first starts where the last ended).</summary>

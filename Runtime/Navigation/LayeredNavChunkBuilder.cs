@@ -78,7 +78,7 @@ internal static class NavCosts
 /// <see cref="RangeWorkers"/>; each item writes only its own result, so the chunk is the same on any number of threads.
 /// Queries only read the world: nothing may change it while a bake runs.
 /// </summary>
-public sealed class LayeredNavChunkBuilder : IDisposable
+public sealed partial class LayeredNavChunkBuilder : IDisposable
 {
     readonly LayeredNavigationBuilder core;
     readonly LayeredNavChunkSettings settings;
@@ -100,7 +100,7 @@ public sealed class LayeredNavChunkBuilder : IDisposable
     }
 
     public LayeredNavChunkSettings Settings => settings;
-    public void Dispose() => core.Dispose();
+    public void Dispose() => core?.Dispose();
 
     static void Run(RangeWorkers workers, int count, Action<int, int> body)
     {
@@ -380,31 +380,19 @@ public sealed class LayeredNavChunkBuilder : IDisposable
         }
         // A Dijkstra over the chunk from each node.
         var rows = new List<(int To, int Cost)>[n];
-        var column = new int[chunk.SpanCount];
+        // (each span's steps as the spans they lead to and their costs, end to end: target << 6 | cost)
+        int spanCount = chunk.SpanCount;
+        if (wayStart == null || wayStart.Length < spanCount + 1) { wayStart = new int[spanCount + 1]; ways = new int[spanCount * 8]; coarseOf = new int[spanCount]; }
+        int[] starts = wayStart, steps = ways, coarseAt = coarseOf;
+        int count = 0;
         for (int z = 0; z < C; z++)
             for (int x = 0; x < C; x++)
-                for (int sp = chunk.First(x, z), e = chunk.End(x, z); sp < e; sp++) column[sp] = z << 16 | x;
-        var coarseAt = new int[chunk.SpanCount];
-        Array.Fill(coarseAt, -1);
-        foreach (var (sp, first) in firstAt) coarseAt[sp] = first;
-        Run(workers, n, (a, b) =>
-        {
-            var dist = new int[chunk.SpanCount];
-            var heap = new PriorityQueue<int, long>();
-            for (int s = a; s < b; s++)
-            {
-                Array.Fill(dist, int.MaxValue);
-                var row = new List<(int, int)>();
-                int source = found[s].Span;
-                dist[source] = 0; heap.Clear(); heap.Enqueue(source, source);
-                while (heap.TryDequeue(out int span, out long pri))
+                for (int sp = chunk.First(x, z), e = chunk.End(x, z); sp < e; sp++)
                 {
-                    int g = (int)(pri >> 32);
-                    if (g != dist[span]) continue;
-                    for (int ci = coarseAt[span]; ci >= 0; ci = nextAt[ci]) if (ci != s) row.Add((ci, g));
-                    int x = column[span] & 0xFFFF, z = column[span] >> 16;
-                    ushort stepBits = chunk.Steps[span];
-                    uint targets = chunk.Targets[span];
+                    starts[sp] = count;
+                    ushort stepBits = chunk.Steps[sp];
+                    if (stepBits == 0) continue;
+                    uint targets = chunk.Targets[sp];
                     for (int d = 0; d < 8; d++)
                     {
                         var kind = (NavStep)((stepBits >> (d * 2)) & 3);
@@ -413,8 +401,32 @@ public sealed class LayeredNavChunkBuilder : IDisposable
                         if (t == NavSpanGrid.NoTarget) continue;
                         int nx = x + NavSpanGrid.Dx[d], nz = z + NavSpanGrid.Dz[d];
                         if ((uint)nx >= (uint)C || (uint)nz >= (uint)C) continue;
-                        int to = chunk.First(nx, nz) + t, ng = g + NavCosts.StepCost(d, kind);
-                        if (ng < dist[to]) { dist[to] = ng; heap.Enqueue(to, ((long)ng << 32) | (uint)to); }
+                        steps[count++] = chunk.First(nx, nz) + t << 6 | NavCosts.StepCost(d, kind);
+                    }
+                }
+        starts[spanCount] = count;
+        Array.Fill(coarseAt, -1, 0, spanCount);
+        foreach (var (sp, first) in firstAt) coarseAt[sp] = first;
+        Run(workers, n, (a, b) =>
+        {
+            var dist = distances;
+            if (dist == null || dist.Length < chunk.SpanCount) distances = dist = new int[chunk.SpanCount];
+            var queue = waves ??= new Waves();
+            for (int s = a; s < b; s++)
+            {
+                Array.Fill(dist, int.MaxValue, 0, chunk.SpanCount);
+                var row = new List<(int, int)>();
+                int source = found[s].Span, left = n - 1;
+                dist[source] = 0; queue.Clear(); queue.Add(source, 0);
+                // (done once every other node is reached: what lies past the last of them is nobody's cost)
+                while (left > 0 && queue.Next(out int span, out int g))
+                {
+                    if (g != dist[span]) continue;
+                    for (int ci = coarseAt[span]; ci >= 0; ci = nextAt[ci]) if (ci != s) { row.Add((ci, g)); left--; }
+                    for (int w = starts[span], last = starts[span + 1]; w < last; w++)
+                    {
+                        int to = steps[w] >> 6, ng = g + (steps[w] & 63);
+                        if (ng < dist[to]) { dist[to] = ng; queue.Add(to, ng); }
                     }
                 }
                 rows[s] = row;
@@ -444,6 +456,30 @@ public sealed class LayeredNavChunkBuilder : IDisposable
             chunk.CoarseEdgeStart[i + 1] = to.Count;
         }
         chunk.CoarseTo = to.ToArray(); chunk.CoarseCost = costs.ToArray();
+    }
+
+    [ThreadStatic] static int[] distances, wayStart, ways, coarseOf;
+    [ThreadStatic] static Waves waves;
+
+    /// <summary>The Dijkstra's open list: every step costs under <see cref="Size"/>, so the open spans lie in a ring of as many costs (Dial's buckets).
+    /// A span whose cost was improved since is met again under its old cost: skipped there.</summary>
+    sealed class Waves
+    {
+        const int Size = 64; // (over the dearest step: a diagonal vault, NavCosts.StepCost)
+        readonly List<int>[] rings = new List<int>[Size];
+        int at, open;
+        public Waves() { for (int i = 0; i < Size; i++) rings[i] = new(); }
+        public void Clear() { foreach (var r in rings) r.Clear(); at = open = 0; }
+        public void Add(int span, int cost) { rings[cost % Size].Add(span); open++; }
+        public bool Next(out int span, out int cost)
+        {
+            span = cost = 0;
+            if (open == 0) return false;
+            while (rings[at % Size].Count == 0) at++;
+            var ring = rings[at % Size];
+            span = ring[^1]; ring.RemoveAt(ring.Count - 1); open--; cost = at;
+            return true;
+        }
     }
 
     static int ColumnOf(Ext ext, int span)

@@ -370,6 +370,96 @@ static class LayeredNavTests
     }
 
     [Test]
+    public static void ANearGoalTheLongWayRound()
+    {
+        // two by four chunks: a wall between the start and a goal nine metres off, open only 56 m away
+        using var world = new R.CollisionWorld();
+        Box(world, 0, -1, 0, 38.4f, 0, 76.8f);
+        Box(world, 19, 0, -1, 19.5f, 5, 66);
+        Box(world, 28, 0, 20, 34, 6, 20.4f);                   // a room with no door, a roof and a ladder up to it
+        Box(world, 28, 0, 25.6f, 34, 6, 26);
+        Box(world, 28, 0, 20, 28.4f, 6, 26);
+        Box(world, 33.6f, 0, 20, 34, 6, 26);
+        Box(world, 28, 5.7f, 20, 34, 6, 26);
+        world.OptimizeBroadPhase();
+        var settings = Small();
+        var ladder = new NavLink(NavLinkKind.Ladder, new(27.1f, 0, 23.1f), new(29.1f, 6, 23.1f), 7, 1);
+        using var builder = new LayeredNavChunkBuilder(world, settings);
+        using var workers = new R.RangeWorkers(Environment.ProcessorCount);
+        var nav = new ChunkedLayeredNav(settings) { MaxWindow = 160, Margin = 12 };
+        for (int z = 0; z < 4; z++)
+            for (int x = 0; x < 2; x++) nav.Add(builder.Build(x, z, (x, z) == (1, 1) ? [ladder] : [], workers));
+        var (status, corners, _) = Route(nav, new(15, 0, 10), new(24, 0, 10));
+        Check.That(status == PathStatus.Complete, $"round the wall's far end: {status}");
+        Check.That(corners.Any(c => c.Z > 66), "by the wall's far end");
+        // the shut room: beside it on the ground, not on the roof over the goal
+        (status, corners, _) = Route(nav, new(24, 0, 10), new(31, 6, 23.1f));
+        Check.That(status == PathStatus.Complete, $"up the ladder: {status}");
+        (status, corners, _) = Route(nav, new(24, 0, 10), new(31, 0, 23.1f));
+        Check.That(status == PathStatus.Partial && corners[^1].Y < 1, $"the shut room: {status}, ends at {corners[^1]}");
+    }
+
+    static void Slab(List<float> at, List<int> tri, float x0, float y0, float z0, float x1, float y1, float z1)
+    {
+        int first = at.Count / 3;
+        for (int k = 0; k < 8; k++) { at.Add((k & 1) == 0 ? x0 : x1); at.Add((k & 2) == 0 ? y0 : y1); at.Add((k & 4) == 0 ? z0 : z1); }
+        foreach (int i in new[] { 0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3 }) tri.Add(first + i);
+    }
+
+    [Test]
+    public static void ChunksFromTriangles()
+    {
+        // two chunks side by side of ground at y 1: a thin wall across the first with a 1.8 m gap, a platform 0.7 m up with a ramp onto it, a house with a flat roof on
+        // the border between them, ground under the water's surface at the far end
+        var at = new List<float>(); var tri = new List<int>();
+        Slab(at, tri, -5, 0, -5, 50, 1, 25);
+        Slab(at, tri, 8, 1, -5, 8.2f, 4, 12); Slab(at, tri, 8, 1, 13.8f, 8.2f, 4, 25);
+        Slab(at, tri, 12, 1, 2, 15, 1.7f, 10);
+        int ramp = at.Count / 3;                                  // (from (13.5, 1.7, 10) down to z 17)
+        foreach (var v in new Vector3[] { new(12, 1.7f, 10), new(15, 1.7f, 10), new(12, 1, 17), new(15, 1, 17) }) { at.Add(v.X); at.Add(v.Y); at.Add(v.Z); }
+        foreach (int i in new[] { 0, 1, 2, 1, 3, 2 }) tri.Add(ramp + i);
+        Slab(at, tri, 17, 1, 4, 23, 5, 10);
+        Slab(at, tri, 50, -4, -5, 60, -3, 25);
+        var settings = Small(); settings.Flags = null; settings.Bottom = .1f;
+        using var builder = LayeredNavChunkBuilder.ForTriangles(settings);
+        var positions = at.ToArray(); var indices = tri.ToArray();
+        LayeredNavChunk a = builder.FromTriangles(0, 0, positions, indices), b = builder.FromTriangles(1, 0, positions, indices);
+        var nav = new ChunkedLayeredNav(settings);
+        nav.Add(a); nav.Add(b);
+        var (status, corners, _) = Route(nav, new(4, 1, 4), new(11, 1, 4));
+        Check.That(status == PathStatus.Complete && corners.Any(c => c.Z > 11.5f && c.Z < 14.3f), $"through the gap in the wall: {status}");
+        (status, corners, _) = Route(nav, new(13.5f, 1, 18), new(13.5f, 1.7f, 4));
+        Check.That(status == PathStatus.Complete && MathF.Abs(corners[^1].Y - 1.7f) < .05f, $"up the ramp onto the platform: {status}");
+        (status, corners, _) = Route(nav, new(16, 1, 7), new(24.5f, 1, 7));
+        Check.That(status == PathStatus.Complete && corners.Any(c => c.Z < 4 || c.Z > 10), $"round the house over the border: {status}");
+        bool roof = false, inside = false, wet = false;
+        for (int z = 0; z < 32; z++)
+            for (int x = 0; x < 32; x++)
+                for (int s = a.First(x, z); s < a.End(x, z); s++)
+                {
+                    float px = (x + .5f) * .6f, pz = (z + .5f) * .6f;
+                    if (px > 17.5f && pz > 4.5f && pz < 9.5f) { roof |= a.Flags(s) == NavSpanFlags.Roof && MathF.Abs(a.Floor(s) - 5) < .01f; inside |= a.Floor(s) < 4 && a.Flags(s) != NavSpanFlags.Indoor; }
+                    wet |= a.Floor(s) < 0;
+                }
+        Check.That(roof && !inside && !wet, $"a roof {roof}, open ground in the house {inside}, floors under water {wet}");
+        // into a chunk used before: the same
+        var again = builder.FromTriangles(0, 0, positions, indices, b);
+        Check.That(again == b && again.SameAs(a), "made again into another's arrays: the same");
+        // a city cell's size
+        var large = Small(320); large.Flags = null;
+        using var full = LayeredNavChunkBuilder.ForTriangles(large);
+        at.Clear(); tri.Clear();
+        for (int z = -1; z < 81; z++) for (int x = -1; x < 81; x++) { int f = at.Count / 3; foreach (var (i, j) in new[] { (0, 0), (1, 0), (0, 1), (1, 1) }) { at.Add((x + i) * 2.4f); at.Add(MathF.Sin((x + i) * .2f) * MathF.Cos((z + j) * .15f)); at.Add((z + j) * 2.4f); } foreach (int i in new[] { 0, 1, 2, 1, 3, 2 }) tri.Add(f + i); }
+        for (int z = 0; z < 6; z++) for (int x = 0; x < 6; x++) Slab(at, tri, x * 32 + 6, -2, z * 32 + 6, x * 32 + 22, 12, z * 32 + 24);
+        positions = at.ToArray(); indices = tri.ToArray();
+        LayeredNavChunk cell = null;
+        for (int i = 0; i < 3; i++) cell = full.FromTriangles(0, 0, positions, indices, cell);
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < 10; i++) cell = full.FromTriangles(0, 0, positions, indices, cell);
+        Console.WriteLine($"  a 192 m cell from triangles: {watch.Elapsed.TotalMilliseconds / 10:F0} ms, {cell.SpanCount} spans, {cell.CoarseNodeCount} crossings");
+    }
+
+    [Test]
     public static void SameChunkOnAnyNumberOfThreads()
     {
         var t = Shared;

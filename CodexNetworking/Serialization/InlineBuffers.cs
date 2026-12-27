@@ -50,6 +50,9 @@ namespace CodexNetworking.Serialization
 /// <summary>Up to 96 items in place and how many are used.</summary>
 [StructLayout(LayoutKind.Sequential)] public struct Buffer96<T> where T : unmanaged { public const int Capacity = 96; [NetCount(nameof(Count))] public Inline96<T> Items; [NetRange(0, Capacity)] public int Count; public int Pad; }
 
+/// <summary>192 items in place, no count (a table indexed by a content list's place).</summary>
+[InlineArray(192)] public struct Inline192<T> where T : unmanaged { T _item; }
+
 public static class Buffers
 {
     /// <summary>All 2 slots, used or not.</summary>
