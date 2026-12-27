@@ -5,6 +5,7 @@ using Brutal;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Brutal.VulkanApi.Vma;
+using Brutal.VulkanApi.Win32;
 using CodexEngine.Framework.Platform;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -51,6 +52,10 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     VkExtent2D swapExtent;
     VkFormat swapFormat;
     bool swapchainStale, surfaceLost;
+    /// <summary>The driver can be told to leave the display to the desktop (<see cref="CreateSwapchain"/>).</summary>
+    readonly bool fullScreenControl;
+    /// <summary>The longest a present waits for a window image (nanoseconds). Past it the frame goes unshown and the swapchain is rebuilt.</summary>
+    const nint AcquireTimeout = 1_000_000_000;
     PresentInterval presentInterval;
 
     // The backbuffer the game draws into.
@@ -92,7 +97,11 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         VulkanHelpers.AddPlatformRequiredExtensions(instanceExtensions);
         // Brutal asks for it on every Mac. The Vulkan loader has it, MoltenVK loaded by itself (as in an exported game) does not,
         // and shows its one GPU without.
-        if (!InstanceExtensions().Contains(Portability)) instanceExtensions.Remove(Portability);
+        var knownInstance = InstanceExtensions();
+        if (!knownInstance.Contains(Portability)) instanceExtensions.Remove(Portability);
+        // (what VK_EXT_full_screen_exclusive builds on)
+        bool surfaceCapabilities2 = knownInstance.Contains(SurfaceCapabilities2);
+        if (surfaceCapabilities2) instanceExtensions.Add(SurfaceCapabilities2);
         var layers = new HashSet<string>();
         if (validation)
         {
@@ -142,6 +151,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         var known = DeviceExtensions(physical);
         pushDescriptors = known.Contains(PushDescriptor) && Environment.GetEnvironmentVariable("CODEX_PUSH_DESCRIPTORS") != "0";
         if (pushDescriptors) deviceExtensions.Add(PushDescriptor);
+        fullScreenControl = surfaceCapabilities2 && known.Contains(FullScreenExclusive);
+        if (fullScreenControl) deviceExtensions.Add(FullScreenExclusive);
         void* optional = null;
         if (known.Contains("VK_KHR_maintenance5"))
         {
@@ -253,7 +264,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         EnabledLayers = layers,
     });
 
-    const string Portability = "VK_KHR_portability_enumeration", PushDescriptor = "VK_KHR_push_descriptor";
+    const string Portability = "VK_KHR_portability_enumeration", PushDescriptor = "VK_KHR_push_descriptor",
+        SurfaceCapabilities2 = "VK_KHR_get_surface_capabilities2", FullScreenExclusive = "VK_EXT_full_screen_exclusive";
 
     static HashSet<string> InstanceExtensions()
     {
@@ -340,8 +352,12 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
 
         var composite = (capabilities.SupportedCompositeAlpha & VkCompositeAlphaFlagsKHR.OpaqueBitKHR) != 0
             ? VkCompositeAlphaFlagsKHR.OpaqueBitKHR : VkCompositeAlphaFlagsKHR.InheritBitKHR;
+        // Full screen is a window the size of the desktop. Left to itself a Windows driver may take the whole display for such a window,
+        // and give it back and take it again at each minimize and restore: a game that hangs in there takes the desktop with it.
+        var shared = new VkSurfaceFullScreenExclusiveInfoEXT { FullScreenExclusive = VkFullScreenExclusiveEXT.DisallowedEXT };
         swapchain = device.CreateSwapchainKHR(new VkSwapchainCreateInfoKHR
         {
+            Next = fullScreenControl ? &shared : null,
             Surface = surface,
             MinImageCount = count,
             ImageFormat = chosen.Format,
@@ -410,7 +426,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     bool RenewSurface()
     {
         device.WaitIdle();
-        MarkAllComplete();
+        MarkSubmittedComplete();
         foreach (var s in presentReady) device.DestroySemaphore(s, null);
         presentReady = [];
         swapImages = [];
@@ -443,7 +459,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             return;
         }
         device.WaitIdle();
-        MarkAllComplete();
+        MarkSubmittedComplete();
         CreateSwapchain();
     }
 
@@ -579,15 +595,20 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
         device.ResetFences(new ReadOnlySpan<VkFence>(ref f.Fence));
         f.Pending = false;
-        MarkAllComplete();
+        MarkSubmittedComplete();
+        completedSerial = recordingSerial;   // (this frame's too: it was submitted and waited for just now)
         recordingSerial++;
         BeginFrame();
         ResumeQueries();
     }
 
-    void MarkAllComplete()
+    /// <summary>
+    /// The GPU is idle: every frame handed to it is finished. The one being recorded is not: a swapchain is rebuilt inside a present,
+    /// before that frame's submit, and counting it as finished let the next frame write over buffers the GPU was still reading.
+    /// </summary>
+    void MarkSubmittedComplete()
     {
-        completedSerial = recordingSerial;
+        completedSerial = recordingSerial - 1;
         foreach (var other in frames)
         {
             if (other.Pending && other != frame)
@@ -644,7 +665,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
                     Rebuild(acquired);
                 }
             }
-            if (acquired == VkResult.SuboptimalKHR) swapchainStale = true;
+            // No image came in time (seen as a dead game when this waited without end): not shown, and a new swapchain the next frame.
+            if (acquired is VkResult.SuboptimalKHR or VkResult.Timeout) swapchainStale = true;
         }
 
         if (imageIndex >= 0) BlitToSwapchain(f.Main, swapImages[imageIndex], source, destination);
@@ -684,27 +706,27 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     bool Rebuild(VkResult result)
     {
         if (result == VkResult.ErrorSurfaceLostKHR) surfaceLost = true;
-        else if (result != VkResult.ErrorOutOfDateKHR) return false;
+        else if (result is not (VkResult.ErrorOutOfDateKHR or VkResult.ErrorFullScreenExclusiveModeLostEXT)) return false;
         return swapchainStale = true;
     }
 
     /// <summary>
     /// Acquires the next swapchain image, signalling <paramref name="signal"/>. Returns Success or SuboptimalKHR with an index,
-    /// or ErrorOutOfDateKHR, ErrorSurfaceLostKHR (and every other non-error result) with -1, in which case nothing is signalled.
+    /// or ErrorOutOfDateKHR, ErrorSurfaceLostKHR, Timeout (and every other non-error result) with -1, in which case nothing is signalled.
     /// Other errors throw.
     /// </summary>
     VkResult AcquireImage(VkSemaphore signal, out int imageIndex)
     {
         // Through the function table: Brutal's AcquireNextImageKHR throws on VK_ERROR_OUT_OF_DATE_KHR.
         int index = -1;
-        var result = device.PInvoke.vkAcquireNextImageKHR.Invoke(device.Handle, swapchain, -1, signal, VkFence.NullHandle, &index);
+        var result = device.PInvoke.vkAcquireNextImageKHR.Invoke(device.Handle, swapchain, AcquireTimeout, signal, VkFence.NullHandle, &index);
         if (result is VkResult.Success or VkResult.SuboptimalKHR)
         {
             imageIndex = index;
             return result;
         }
         imageIndex = -1;
-        if (result is VkResult.ErrorOutOfDateKHR or VkResult.ErrorSurfaceLostKHR or VkResult.Timeout or VkResult.NotReady) return result;
+        if (result is VkResult.ErrorOutOfDateKHR or VkResult.ErrorSurfaceLostKHR or VkResult.ErrorFullScreenExclusiveModeLostEXT or VkResult.Timeout or VkResult.NotReady) return result;
         ThrowVk(result, "vkAcquireNextImageKHR");
         return result;
     }
@@ -798,7 +820,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     {
         if (current != this) return;
         device.WaitIdle();
-        MarkAllComplete();
+        MarkSubmittedComplete();
         foreach (var f in frames)
         {
             Recycle(f);

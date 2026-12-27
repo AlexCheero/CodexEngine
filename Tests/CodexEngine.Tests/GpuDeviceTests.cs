@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -85,6 +86,31 @@ static class GpuDeviceTests
         finally { gpu.Reset(before); gpu.DeviceReset -= count; }
         gpu.Clear(Color.Green);
         Check.That(Backbuffer(gpu).Length == 64 * 48 && Backbuffer(gpu)[^1] == Color.Green, "back to the size before");
+    }
+
+    /// <summary>
+    /// A restored or resized window rebuilds its swapchain inside a present, before that present's own work is submitted: the device must
+    /// not take that work for finished, or the next writes go into buffers the GPU still reads. Asked of the device's own count, as a
+    /// software driver waits for the GPU in every present and so shows no harm.
+    /// </summary>
+    [Test(Gpu = true)]
+    public static void APresentThatRebuildsTheSwapchainDoesNotTakeItsOwnWorkForFinished()
+    {
+        var gpu = GpuLab.Device;
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = typeof(GraphicsDevice).Assembly.GetType("CodexEngine.Framework.Vulkan.VulkanDevice", true);
+        var device = type.GetProperty("Current", Any).GetValue(null);
+        T Of<T>(string field) => (T) type.GetField(field, Any).GetValue(device);
+        foreach (bool rebuild in new[] { false, true })
+        {
+            if (rebuild) gpu.Reset(gpu.PresentationParameters.Clone());
+            Check.That(!rebuild || Of<bool>("swapchainStale"), "a reset leaves the swapchain to the next present");
+            GpuLab.DrawQuad(Color.Red);
+            long presented = Of<long>("recordingSerial");
+            gpu.Present();
+            Check.That(!rebuild || !Of<bool>("swapchainStale"), "the present rebuilt it");
+            Check.That(Of<long>("completedSerial") < presented, (rebuild ? "with" : "without") + " a rebuild: what was just handed to the GPU is not finished");
+        }
     }
 
     [Test(Gpu = true)]

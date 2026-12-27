@@ -25,6 +25,9 @@ tried and what not is in `Docs/FullEngine.md`.
 - An export takes the content that is there after the publish: a bake in the game's build that replaced files, or made the first ones of a fresh checkout, made it fail.
 - Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, the whole screen, compressed textures unpacked on a GPU without
   them, no `VK_KHR_portability_enumeration` where it is not known, and drivers without `VK_KHR_push_descriptor`, such as the emulator's (`Docs/Vulkan-port.md`).
+- Framework, minimize and restore: a rebuilt swapchain no longer counts the frame under way as finished (the next one could write over buffers the GPU
+  was reading), a present waits a second at most for a window image, a Windows driver is told not to take the display for itself, and a paint
+  that arrives inside a frame draws none of its own (`Docs/Vulkan-port.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
 - A template for new games with `Tools/NewGame.ps1` and `.sh`, the sample `Samples/Pond`, content made with a game's build
   (`Tools/GameContent.targets`), `codex-bake` (`Docs/GettingStarted.md`).
