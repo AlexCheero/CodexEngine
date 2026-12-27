@@ -7,7 +7,7 @@ Needs Windows with git; a missing .NET 10 SDK is downloaded into the engine's `.
    `Templates/CodexGame`, a git repository, and the engine as its submodule `Engine`. Nothing is installed.
    `-Engine <folder>` uses a checkout that is there already instead, for trying things out.
 3. In the game's folder, `./Run.ps1`: builds, imports `Art/`, bakes the scenes, starts it.
-4. `./Edit.ps1` opens the editor (`Docs/Editor.md`). PLAY there runs the game (`Docs/PlayInEditor.md`).
+4. `./Edit.ps1` opens the editor (`Docs/Editor.md`); so does `Launcher.cmd` of the engine, for any game, from a window. PLAY there runs the game (`Docs/PlayInEditor.md`).
 5. `git add -A; git commit`.
 6. `./Export.ps1 -Version 0.1.0` makes a folder and a zip for players (`Docs/Export.md`).
 

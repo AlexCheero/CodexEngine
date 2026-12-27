@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CodexLauncher.exe: a developer's window on the games of this PC: choose one, and it is built and opened in the editor (Docs/Editor.md,
+       "The launcher"). Launcher.cmd puts it into <engine>/Launcher. It is drawn with the editor's panels. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AssemblyName>CodexLauncher</AssemblyName>
+    <RootNamespace>CodexEngine.Launcher</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Framework/CodexEngine.Framework.csproj" />
+    <Compile Include="../Codex/*.cs" Exclude="../Codex/Program.cs" LinkBase="Codex" />
+    <Compile Include="../../Editor/Shell/EditorFont.cs;../../Editor/Shell/EditorUi.cs;../../Editor/Shell/EditorUi.Canvas.cs;../../Editor/ProjectCommand.cs" LinkBase="Shell" />
+    <Content Include="../../Editor/Fonts/*" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

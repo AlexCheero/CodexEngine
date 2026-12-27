@@ -28,6 +28,8 @@ tried and what not is in `Docs/FullEngine.md`.
 - Framework, for phones and MoltenVK: no drawing in the background, a new surface when the old one is lost, the whole screen, compressed textures unpacked on a GPU without
   them, no `VK_KHR_portability_enumeration` where it is not known, and drivers without `VK_KHR_push_descriptor`, such as the emulator's (`Docs/Vulkan-port.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
+- `CodexLauncher.exe` (`Launcher.cmd`): a window with the games of a PC, to add one by its folder and open it in the editor (`Docs/Editor.md`, "The launcher").
+  `FolderDialog`: the system's dialog for a folder.
 - A template for new games with `Tools/NewGame.ps1` and `.sh`, the sample `Samples/Pond`, content made with a game's build
   (`Tools/GameContent.targets`), `codex-bake` (`Docs/GettingStarted.md`).
 - One version, NuGet packages, XML documentation, API docs as Markdown (`Docs/Packages.md`), a build on GitHub.

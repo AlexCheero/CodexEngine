@@ -69,14 +69,7 @@ public static class CodexCommand
         }
 
         /// <summary>The checkout this program was built in, or null.</summary>
-        static string Own
-        {
-            get
-            {
-                for (var at = new DirectoryInfo(AppContext.BaseDirectory); at != null; at = at.Parent) if (IsEngine(at.FullName)) return at.FullName;
-                return null;
-            }
-        }
+        static string Own => Workspace.EngineAbove(AppContext.BaseDirectory);
 
         static bool IsEngine(string folder) => File.Exists(Path.Combine(folder, "CodexEngine.sln"));
 

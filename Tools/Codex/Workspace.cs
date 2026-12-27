@@ -81,7 +81,15 @@ public sealed class Workspace
             ?? Games.FirstOrDefault(g => File.Exists(Path.Combine(g, GameFolder.FileName)) && GameFolder.Load(g).Name.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
-    static bool Same(string a, string b) => a.Equals(b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    /// <summary>The engine checkout a folder lies in, or null.</summary>
+    public static string EngineAbove(string folder)
+    {
+        for (var at = new DirectoryInfo(folder); at != null; at = at.Parent) if (File.Exists(Path.Combine(at.FullName, "CodexEngine.sln"))) return at.FullName;
+        return null;
+    }
+
+    /// <summary>Both paths name one folder.</summary>
+    public static bool Same(string a, string b) => a.Equals(b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     void Save() => Shell.Write(path, JsonSerializer.Serialize(file, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }) + "\n");
 }

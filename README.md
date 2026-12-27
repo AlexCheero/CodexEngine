@@ -14,6 +14,7 @@ Agents and new contributors start with `Docs/AgentGuide.md`: where things are, h
 | `Export` | Packs a game for players on Windows, Linux and macOS, and writes its app for Android and iOS: `codex-export`, or EXPORT in the editor (`Docs/Export.md`) |
 | `EditorApi` | What a game's own editor extensions are written against (`Docs/Editor.md`, "Extensions") |
 | `Samples`, `Templates` | A small complete game, and what `Tools/NewGame` makes a new one from (`Docs/GettingStarted.md`) |
+| `Tools/Launcher` | `CodexLauncher.exe`, the window that lists a PC's games and opens one in the editor: `Launcher.cmd` makes and starts it (`Docs/Editor.md`, "The launcher") |
 | `Tools/Codex`, `Tools/Hub` | `codex`: one engine checkout for all games of a PC, taking a new engine, bundles for artists (`Docs/GameLayout.md`); `CodexHub`, the artists' window (`Docs/Artists.md`) |
 | `Import` | Importers that turn glTF, OBJ, FBX and `.blend` files (the last two through Blender), textures and sounds into the engine's own formats (`Docs/AssetImport.md`) |
 | `Devices` | The keyboard, mouse and gamepads that feed `Runtime`'s input actions, and the system that plays sound components (`Docs/InputPhysicsAudio.md`) |
@@ -190,7 +191,7 @@ Making and removing moving bodies allocates nothing once warm: the collision wor
 
 ## Prefabs and the native editor
 
-Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), whether the children came with a prefab or were attached in play. Prefabs are JSON files of such trees, edited with `Tools/EditProject.ps1 -Project <game>`. `Transforms.Set` moves an entity and `TransformSystem`, listed in the pipeline, brings the `WorldTransform`s below it up to date; nothing moved, nothing runs. See `Docs/Editor.md`.
+Entities form trees with one API (`SetParent`, `ChildrenOf`, `DescendantsOf`), whether the children came with a prefab or were attached in play. Prefabs are JSON files of such trees, edited in the editor (`Launcher.cmd`, or `Tools/EditProject.ps1 -Project <game>`). `Transforms.Set` moves an entity and `TransformSystem`, listed in the pipeline, brings the `WorldTransform`s below it up to date; nothing moved, nothing runs. See `Docs/Editor.md`.
 
 ## Scenes
 
