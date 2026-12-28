@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Stand-in animation clips for a skeleton, made by the procedural figure: codex-placeholders <skeleton.cxanim>
+       (Docs/ProceduralAnimation.md). It is the code behind the editor's PLACEHOLDERS. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>codex-placeholders</AssemblyName>
+    <RootNamespace>CodexEngine.Placeholders</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Rendering/CodexEngine.Rendering.csproj" />
+  </ItemGroup>
+</Project>

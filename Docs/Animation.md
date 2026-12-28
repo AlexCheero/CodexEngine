@@ -17,13 +17,14 @@ Skeletons, clips, state machines, IK, retargeting and limp bodies, for a simulat
 | Clips baked to rows of an animation atlas | `KeyedPoses.cs` |
 | Clips of a few bones layered by weight; followers | `LayeredPose.cs` |
 | Skinning matrices, palettes, a body's bones of the frame before | `Rendering/SkinnedPose.cs` |
+| A person posed by rules, and stand-in clips made with it | `Rendering/Procedural` (`Docs/ProceduralAnimation.md`) |
 | The editor's mode | `Editor/AnimationView.cs`, `AnimationMachine.cs`, `AnimationDocument.cs` (`Docs/Editor.md`, "The animation") |
 
 Matrices are for row vectors: a bone's model matrix is `local * parent`. Turns compose the other way: `world = parent * local`.
 
 ## Playing a machine on an entity
 
-1. Get a `.cxanim`: import a model with clips, or make one with `AnimationClipBuilder` and `AnimationSet.Save`.
+1. Get a `.cxanim`: import a model with clips, make one with `AnimationClipBuilder` and `AnimationSet.Save`, or, while there are no clips, make stand-ins (`Docs/ProceduralAnimation.md`).
 2. Make a machine over it in the editor (`ANIMATION`, `NEW MACHINE`), or write the file by hand.
 3. Give the world its services and the pipeline the system:
 
@@ -164,8 +165,8 @@ limp.Drive(pose.Model, strength);                     // the joints pull toward 
 | Baked clips: keys, clock, atlas frames | moved: `KeyedPoses`, `SkinnedPose.AtlasFrame` | The same expressions; the game keeps its file and its place in the atlas |
 | Motion clips layered by weight, eased turns | moved: `LayeredPose`, `SparseClip`, `TurnEase` | The same expressions; part visibility and tread scrolling stay |
 | Pose blend of an aim over a move | moved: `BoneTransform.Blend` | The same expressions |
-| Moving a body so that both arms reach | copied, the game keeps its own | Its normalising differs from System.Numerics in the last bit, and the result feeds poses that are checked by number |
-| Turning segments, capsules between limbs, body limits | stayed | They answer for one kind of body and its clothes |
+| A person posed by rules: gait, planted feet, limbs, joints' ranges, body limits, seats, holds | moved: `Rendering/Procedural` (`Docs/ProceduralAnimation.md`) | The same expressions in the same order: every pose is the same to the bit. In the framework's matrices, as the game had it |
+| Moving a body so that both arms reach | copied; the procedural figure keeps its own | Its normalising differs from System.Numerics in the last bit, and the result feeds poses that are checked by number |
 | Ragdoll parts, muscles, balance, getting up | stayed | Tuned to eleven parts and to that game's falls |
-| Gaits, strikes, seats, authored moves and loops | stayed | Content |
+| Strikes, dives, flinches, authored moves and loops | stayed | Content: a figure derived from the engine's adds them |
 | Machine and building wrecks: hull parts, steering, ground patches | stayed | Convex hulls cut from the model and rules for how that kind of thing falls; its bodies are not joined as a person's are |

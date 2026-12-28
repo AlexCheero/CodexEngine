@@ -32,6 +32,7 @@ Soccer, Griefborn, CyberFPS) for their versions of the same things.
 | Ground carried by cells: triangles, skirts, collision under the neighbours | GTA-Like `CityView`, `CityWorld.Load` | `Runtime/Streaming/CellGround.cs`, `Rendering/CellGroundView.cs` | Radii, skirt depths and the collision's slope are the game's; so is the effect |
 | Coarse cells drawn only where no finer one is in | GTA-Like `CityView`, `CityRenderer` | `Rendering/CellBounds.cs` | What a coarse cell holds and the margins of its box stay |
 | Window hidden for a run nobody watches | GTA-Like `FrameGate.Hide` | `Framework/Platform/WindowVisibility.cs` | |
+| Bodies posed by rules: gait, limbs, joints' ranges, body limits, seats, holds | GTA-Like `ProceduralBody`, `CharacterIkRig` and others of its `Client/Animation` | `Rendering/Procedural` ([ProceduralAnimation.md](ProceduralAnimation.md)) | The poses are the same to the bit. Strikes, dives, flinches and clips over them stay, in a class derived from it; so do the files' places. New: any skeleton, placeholder clips |
 
 Animation (skeletons, clips, IK, ragdolls), asset import, input bindings and the audio mixer are packages of their own
 ([FullEngine.md](FullEngine.md)) and are not judged here.

@@ -322,7 +322,7 @@ A set of clips:
 
 A state machine:
 
-1. `NEW MACHINE` makes one by the name in the box, over the set shown.
+1. `NEW MACHINE` makes one by the name in the box, over the set shown. `PLACEHOLDERS` makes a set of stand-in clips for the skeleton of the set shown, written at once, and a machine over them (`Docs/ProceduralAnimation.md`).
 2. The states are under the picture: `ADD STATE`; drag a state to move it, drag the ground to slide all. The amber frame is where the layer starts, the green bar how far the state is that is playing.
 3. A transition: right click a state (or `ANY STATE`), then click the one it goes to. It starts with an exit time of 1; click the head at the line's middle for its conditions, blend time and what may cut it short.
 4. A state's `WHAT IT PLAYS`: a clip, or a blend of children by one parameter, by two, or each by its own. Drag in a blend's picture to set its parameters, drag a child's dot to move it.

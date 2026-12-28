@@ -112,6 +112,7 @@ does not depend on wall-clock time.
 | a new game | `Tools/NewGame.sh Kite ~/Kite` (Windows: `Tools/NewGame.ps1 -Name Kite -Path C:\Games\Kite`) |
 | the games of a PC: link, check, update | `Tools/Codex.sh --help` (Windows: `Codex.cmd`); `Docs/GameLayout.md` |
 | import assets | `dotnet run --project Tools/AssetImport -c Release -- --project <game>` |
+| stand-in clips for a skeleton | `dotnet run --project Tools/Placeholders -c Release -- --help` (`Docs/ProceduralAnimation.md`) |
 | bake scenes | `dotnet run --project Tools/SceneBake -c Release -- --help` |
 | pack for players | `dotnet run --project Tools/Export/CodexEngine.ExportTool.csproj -c Release -- --project <game> --platform windows,linux --out <folder>` (`Docs/Export.md`) |
 | the editor | `Launcher.cmd` (a window to choose the game in), or `Tools/EditProject.ps1 -Project <game>`. `Edit.cmd` is the older Godot one |
@@ -284,6 +285,7 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | `Docs/Rendering.md`, `Docs/Materials.md`, `Docs/ShaderGraph.md`, `Docs/Particles.md`, `Docs/Impostors.md` | the picture |
 | `Docs/Vulkan-port.md` | the graphics backend and shader compiler |
 | `Docs/Animation.md` | clips, state machines, IK, ragdolls |
+| `Docs/ProceduralAnimation.md` | bodies posed by rules, placeholder clips |
 | `Docs/InputPhysicsAudio.md` | input actions, bodies, joints, vehicles, water, sound |
 | `Docs/AssetImport.md` | importers and their settings |
 | `Docs/Scenes-and-level-editor.md`, `Docs/Streaming-and-flowfields.md` | scenes, cells, streaming |
