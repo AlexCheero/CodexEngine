@@ -124,7 +124,7 @@ public sealed class AnimationSet
         for (int n = 0; n < channels.Length; n++)
         {
             ref var c = ref channels[n];
-            c.Bone = Within(r.ReadUInt16(), 0, bones - 1, "a channel's bone"); c.Offset = Within(r.ReadInt32(), -1, stride - 3, "a channel's place");
+            c.Bone = Within(r.ReadUInt16(), 0, bones - 1, "a channel's bone"); c.Offset = Within(r.ReadInt32(), -1, Math.Max(-1, stride - 3), "a channel's place");
             for (int i = 0; i < parts; i++) c.Base[i] = r.ReadSingle();
             if (spans && c.Offset >= 0) for (int i = 0; i < 3; i++) c.Extent[i] = r.ReadSingle();
         }

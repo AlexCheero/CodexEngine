@@ -1,4 +1,5 @@
 using CodexEngine.Rendering;
+using CodexEngine.Rendering.Procedural;
 using CodexEngine.Runtime.Animation;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -404,6 +405,27 @@ public sealed partial class AnimationView : IDisposable
         });
     }
 
+    /// <summary>
+    /// Clips nobody has drawn yet for the skeleton of the set shown, in a set of their own, written at once, and a machine over them.
+    /// </summary>
+    void Placeholders()
+    {
+        if (Clips == null || TypedKey(Clips.Key[..^AnimationSet.Extension.Length] + "_placeholder", "PLACEHOLDERS") is not { } key) return;
+        Try(() =>
+        {
+            string its = key[..^AnimatorFile.Extension.Length], path = Path.Combine(project.Content, its + AnimationSet.Extension);
+            if (File.Exists(path)) { say($"{its}{AnimationSet.Extension} is there already", true); return; }
+            var rig = new FigureRig(Clips.Set.Skeleton);
+            var made = PlaceholderClips.Make(rig, PlaceholderClips.All);
+            made.Save(path);
+            project.ForgetAssets();
+            Forget();
+            open[key] = new MachineDocument(project.Content, key, fresh: PlaceholderClips.Machine(made, its, rig.Scale));
+            Show(open[key]);
+            say($"{its}{AnimationSet.Extension}: {made.Clips.Count} clips to replace one by one; the machine over them is written with SAVE", false);
+        });
+    }
+
     void Copy()
     {
         if (TypedKey(document.Key[..^AnimatorFile.Extension.Length] + "_copy", "COPY") is not { } key) return;
@@ -486,7 +508,7 @@ public sealed partial class AnimationView : IDisposable
 
     public void Draw(Rectangle left, Rectangle low, Rectangle right)
     {
-        int head = ui.Row * 4 + 10, list = left.Height * 2 / 5;
+        int head = ui.Row * 5 + 10, list = left.Height * 2 / 5;
         ui.BeginPanel("animation search", new Rectangle(left.X, left.Y, left.Width, head));
         ui.Label("ANIMATION SETS AND MACHINES", EditorUi.Ink);
         ui.Text("animation search", ref search, "search, * unsaved");
@@ -495,6 +517,8 @@ public sealed partial class AnimationView : IDisposable
         if (ui.Button("NEW MACHINE", help: "Makes a state machine by the name above over the set shown")) New();
         if (ui.Button("COPY", help: "A copy of the machine by the name above", enabled: Machine != null)) Copy();
         if (ui.Button("DELETE", asked != null, "Deletes the machine's file", enabled: Machine != null)) Delete();
+        ui.Columns(1);
+        if (ui.Button("PLACEHOLDERS", help: "Makes stand-in clips for the skeleton of the set shown, and a machine over them, by the name above", enabled: Clips != null)) Placeholders();
         ui.EndPanel();
         ui.BeginPanel("animation files", new Rectangle(left.X, left.Y + head, left.Width, list - head));
         var chosen = EntityEditor.List(ui, Files().Concat(open.Keys), search.Trim(), document?.Key, k => open.TryGetValue(k, out var d) && d.Dirty);

@@ -12,6 +12,9 @@ tried and what not is in `Docs/FullEngine.md`.
   for each form of a command. **Breaks**: a game's own `help` is no longer needed (its extra lines go in `Notes`); `ConsoleView.Update` takes the
   mouse's state, and the game shows its pointer while the console is open and reads the mouse through `ForGame` (`Docs/DeveloperTools.md`).
 - Animation: layered state machines, root motion, IK, ragdolls (`Docs/Animation.md`).
+- Bodies posed by rules (`CodexEngine.Rendering.Procedural`): gait, planted feet, limbs within the joints' ranges, seats, holds. With it stand-in clips for
+  any two-legged skeleton and a state machine over them: `codex-placeholders`, PLACEHOLDERS in the editor (`Docs/ProceduralAnimation.md`).
+- A clips' file with a clip in which nothing moves can be read again; it was refused.
 - Asset import from glTF, OBJ, FBX and `.blend` with settings beside the source, `codex-import` (`Docs/AssetImport.md`).
 - Materials as files with effects of a game's own (`Docs/Materials.md`).
 - Input actions with rebinding, joints, vehicles, cloth and ropes, audio buses with effects (`Docs/InputPhysicsAudio.md`).

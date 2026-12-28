@@ -76,6 +76,7 @@ jobs:
         run: |
           dotnet build Tools/Export/CodexEngine.ExportTool.csproj -c Release -p:NuGetAudit=false --nologo -v minimal
           dotnet build Tools/SceneBake/CodexEngine.SceneBakeTool.csproj -c Release -p:NuGetAudit=false --nologo -v minimal
+          dotnet build Tools/Placeholders/CodexEngine.PlaceholdersTool.csproj -c Release -p:NuGetAudit=false --nologo -v minimal
       - name: A new game out of the template
         run: |
           Tools/NewGame.sh Kite "$RUNNER_TEMP/Kite" --engine "$GITHUB_WORKSPACE"
