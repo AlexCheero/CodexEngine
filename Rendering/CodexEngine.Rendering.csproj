@@ -17,7 +17,7 @@
   <ItemGroup>
     <ShaderSource Include="Shaders/*.slang" Exclude="Shaders/*.inc.slang" />
     <ShaderInclude Include="Shaders/*.inc.slang;../Framework/Shaders/*.inc.slang" />
-    <Content Include="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')" Exclude="$(ShaderOutputDir)/BouncedLight.cfx;$(ShaderOutputDir)/ScatteredSky.cfx;$(ShaderOutputDir)/WaterWaves.cfx;$(ShaderOutputDir)/Video.cfx;$(ShaderOutputDir)/LightCulling.cfx;$(ShaderOutputDir)/InstanceCulling.cfx;$(ShaderOutputDir)/DepthPyramid.cfx;$(ShaderOutputDir)/Particles.cfx"
+    <Content Include="@(ShaderSource->'$(ShaderOutputDir)/%(Filename).cfx')" Exclude="$(ShaderOutputDir)/BouncedLight.cfx;$(ShaderOutputDir)/ScatteredSky.cfx;$(ShaderOutputDir)/WaterWaves.cfx;$(ShaderOutputDir)/Video.cfx;$(ShaderOutputDir)/LightCulling.cfx;$(ShaderOutputDir)/InstanceCulling.cfx;$(ShaderOutputDir)/DepthPyramid.cfx;$(ShaderOutputDir)/Particles.cfx;$(ShaderOutputDir)/ImpostorCapture.cfx"
              Link="Content/%(Filename).cfx" CopyToOutputDirectory="PreserveNewest" />
     <!-- The engine's own compute passes (ClusteredLights, GpuInstanceCulling, DepthPyramid, ParticleSystem) and BouncedLight travel inside the assembly. -->
     <EmbeddedResource Include="$(ShaderOutputDir)/LightCulling.cfx" LogicalName="CodexEngine.Rendering.LightCulling.cfx" />
@@ -29,6 +29,7 @@
     <EmbeddedResource Include="$(ShaderOutputDir)/BouncedLight.cfx" LogicalName="CodexEngine.Rendering.BouncedLight.cfx" />
     <EmbeddedResource Include="Fonts/grid.png" LogicalName="CodexEngine.Rendering.GridFont.png" />
     <EmbeddedResource Include="$(ShaderOutputDir)/Particles.cfx" LogicalName="CodexEngine.Rendering.Particles.cfx" />
+    <EmbeddedResource Include="$(ShaderOutputDir)/ImpostorCapture.cfx" LogicalName="CodexEngine.Rendering.ImpostorCapture.cfx" />
   </ItemGroup>
   <Import Project="../Tools/ShaderCompiler/CompileShaders.targets" />
   <PropertyGroup>

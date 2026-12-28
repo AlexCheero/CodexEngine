@@ -219,6 +219,7 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | Physics | set a `CollisionWorld` service; add `PhysicsStepRequest`; list `PhysicsBodySystem`, `PhysicsStepSystem`, `BodyPlaceSystem` as Pond does | `Docs/InputPhysicsAudio.md` |
 | Draw a frame | `FrameContext` and `CameraTarget` services, `StockFrame.Default()`, then `StockFrame.Check(host)` | `README.md`, `Docs/Rendering.md` |
 | Add a pass | a system deriving from `FramePass`, inserted into the stock asset | `README.md` |
+| Draw a far crowd cheaply | `ImpostorCapture.Take` while loading, `ImpostorRenderer` with an effect that includes `Impostors.inc.slang` | `Docs/Impostors.md` |
 | Add a shader | `Name.slang` in `Rendering/Shaders` (`.inc.slang` for what is only included); the build makes `Name.cfx` | `Docs/Rendering.md`, `Docs/Materials.md` |
 | Change a file format | keep reading old files or raise the format's number; an entry under **Breaks** in `CHANGELOG.md` | `Docs/Packages.md` |
 | Random numbers | `SeedRandom` or `FixRandom` seeded from the world's seed; never `System.Random` in a simulation | `Docs/EcsFirstPlaybook.md`, 8 |
@@ -280,7 +281,7 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | `Docs/GameLayout.md` | the layout all games have, one engine checkout for all of them, taking a new engine |
 | `Docs/Artists.md` | what an artist gets and sends: bundles, `CodexHub`, locks |
 | `Docs/FullEngine.md` | what state each part is in, known limits, the games on the engine |
-| `Docs/Rendering.md`, `Docs/Materials.md`, `Docs/ShaderGraph.md`, `Docs/Particles.md` | the picture |
+| `Docs/Rendering.md`, `Docs/Materials.md`, `Docs/ShaderGraph.md`, `Docs/Particles.md`, `Docs/Impostors.md` | the picture |
 | `Docs/Vulkan-port.md` | the graphics backend and shader compiler |
 | `Docs/Animation.md` | clips, state machines, IK, ragdolls |
 | `Docs/InputPhysicsAudio.md` | input actions, bodies, joints, vehicles, water, sound |

@@ -94,6 +94,24 @@ namespace Microsoft.Xna.Framework.Graphics
 
 		#endregion
 
+		/// <summary>
+		/// Takes the value of a parameter of the same shape, another effect's: what a frame bound to one effect goes on to a second that is
+		/// lit alike. Numbers of another size are refused. Allocates nothing.
+		/// </summary>
+		public unsafe void CopyFrom(EffectParameter from)
+		{
+			if (TextureSlot >= 0 && from.TextureSlot >= 0)
+			{
+				texture = from.texture;
+				return;
+			}
+			if (TextureSlot >= 0 || from.TextureSlot >= 0 || valuesSizeBytes != from.valuesSizeBytes)
+			{
+				throw new ArgumentException("The parameter " + from.Name + " has another shape than " + Name + ".", nameof(from));
+			}
+			Buffer.MemoryCopy((void*) from.values, (void*) values, valuesSizeBytes, valuesSizeBytes);
+		}
+
 		#region Internal Variables
 
 		internal Texture texture;
