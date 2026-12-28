@@ -84,9 +84,9 @@ static class RuntimeTextTests
         Check.That(c.Run("fly").Single().Contains("unknown command 'fly'") && c.Run("god").Single() == "god failed: not now", "a wrong one answers");
         Check.That(c.Complete("g").SequenceEqual(["give", "god"]) && c.Complete("give ham").SequenceEqual(["give Hammerhead RPG", "give hammer"]) && c.Complete("give hammerhead_r").Single() == "give Hammerhead RPG" && c.Complete("fly x").Count == 0, "completions");
         var all = new List<string>(); c.List(all);
-        Check.That(all.Count == 3 && all[0].Contains("give <thing>") && all[0].Contains("gives") && c.Find("spawn").Name == "spawn" && c.Find("x") == null, "the list");
+        Check.That(all.Count == 5 && all[0].Contains("help [word]") && all[2].Contains("give <thing>") && all[2].Contains("gives") && c.Find("spawn").Name == "spawn" && c.Find("x") == null, "the list");
         var plain = new ConsoleCommands(); plain.Collect(all);
-        Check.That(plain.Pending == 0 && plain.Complete("").Count == 0, "one with none");
+        Check.That(plain.Pending == 0 && plain.Complete("").SequenceEqual(["help", "clear"]), "one with none of its own");
     }
 
     [Test]
@@ -104,7 +104,7 @@ static class RuntimeTextTests
         s.Recall(-1); Check.That(s.Line == "give a", "the same twice is one");
         s.Recall(-5); Check.That(s.Line == "give a", "no further back");
         s.Recall(1); s.Recall(1); Check.That(s.Line == "", "past the newest an empty one");
-        Type("g"); s.Complete(); Check.That(s.Line == "give" && s.Output[^1] == "give  god", "the first of several, which are listed");
+        Type("g"); s.Complete(); Check.That(s.Line == "give" && s.Output.TakeLast(2).SequenceEqual(["  give", "  god"]), "the first of several, which are listed");
         int said = s.Output.Count;
         s.Complete(); Check.That(s.Line == "god" && s.Output.Count == said, "then the next");
         s.Complete(); Check.That(s.Line == "give", "and round");
@@ -121,6 +121,53 @@ static class RuntimeTextTests
         var echo = new List<string>();
         s.RunScripted([" give b ", "", "spawn"], echo.Add); s.RunScripted(["give c"], echo.Add); s.AfterTick();
         Check.That(echo.SequenceEqual(["console> give b", "  given b", "console> spawn", "  spawned"]), "a script's lines, once: " + string.Join("|", echo));
+    }
+
+    [Test]
+    public static void HelpListsEveryFormOnALineToPick()
+    {
+        var ran = new List<string>();
+        var c = new ConsoleCommands();
+        void Has(string name, string syntax, string help) => c.Add(name, syntax, help, (words, _) => ran.Add(name + "(" + string.Join(' ', words) + ")"));
+        Has("door", "door | door on|off | door go [club | bar] | knock <n>", "the doors");
+        Has("ammo", "ammo [magazines]", "rounds");
+        Has("long", "long <" + new string('x', 60) + ">", "much to say");
+        static string Forms(string syntax) => string.Join(";", new ConsoleCommand("kit", syntax, "", [], null).Forms());
+        Check.That(Forms("kit [go | list [slot] | off <slot>]") == "kit;kit go;kit list [slot];kit off <slot>" && Forms("kit [a | b] [n]") == "kit [a | b] [n]" && Forms("kit [n]") == "kit [n]" && Forms("kit") == "kit",
+            Forms("kit [go | list [slot] | off <slot>]"));
+        c.Notes.Add("keys: none");
+        var s = new ConsoleSession(c, greeting: null);
+        s.Run("help");
+        var lines = s.Output;
+        string Line(string form) => lines.Single(l => (l + "  ").StartsWith("  " + form + "  ", StringComparison.Ordinal));
+        Check.That(lines.Select(l => l.Trim().Split("  ")[0]).SequenceEqual(["> help", "help [word]", "clear", "door", "door on|off", "door go [club | bar]", "door knock <n>", "ammo [magazines]",
+            "long <" + new string('x', 60) + ">", "much to say", "keys: none", lines[^1]]), string.Join("\n", lines));
+        Check.That(Line("door").EndsWith("the doors") && !Line("door on|off").Contains("the doors"), "what it does, once");
+        s.Line = "half";
+        Check.That(s.Pick(Line("door")) && s.Pick(Line("door go [club | bar]")) && s.Pick(Line("ammo [magazines]")) && ran.SequenceEqual(["door()", "door(go)", "ammo()"]) && s.Line == "half", "run: " + string.Join(", ", ran));
+        Check.That(s.Pick(Line("door on|off")) && s.Line == "door " && s.Pick(Line("door knock <n>")) && s.Line == "door knock " && ran.Count == 3, "begun");
+        Check.That(!s.Pick("keys: none") && !s.Pick(new string(Line("door"))) && !s.Pick(null), "other lines offer nothing");
+        s.Recall(-1); Check.That(s.Line == "ammo", "what was picked is in the history");
+        Check.That(c.Run("help oo").Count == 4 && c.Run("help m").Single().Contains("ammo"), "a part of a name");
+        Check.That(c.Run("help DOOR").Count == 4 && c.Run("? zz").Single().Contains("zz"), "one, and none");
+        c.Add("help", "help", "mine", (_, o) => o.Add("own"));
+        Check.That(c.Run("help").SequenceEqual(["own"]) && c.Commands.Count(x => x.Name == "help") == 1, "a game's own in its place");
+    }
+
+    [Test]
+    public static void LinesWrapUnderTheirColumn()
+    {
+        static string Rows(string line, int width) { var rows = new List<string>(); ConsoleText.Wrap(line, width, rows); return string.Join("|", rows); }
+        Check.That(Rows("", 10) == "" && Rows("short", 5) == "short" && Rows("one two three", 8) == "one two|three", Rows("one two three", 8));
+        Check.That(Rows("abcdefghij", 4) == "abcd|efgh|ij", "a word wider than a row");
+        Check.That(Rows("  give  one two three four", 16) == "  give  one two|        three|        four", Rows("  give  one two three four", 16));
+        Check.That(Rows("a\nb c", 10) == "a|b c" && Rows("            far off", 10) == "far off", "its own breaks, and a margin with no room");
+        foreach (int width in new[] { 1, 2, 7, 20, 33 })
+        {
+            var rows = new List<string>(); string line = "  tp <x> <z>   teleport to world x, z, or tothewaypointwhichisalongword  there";
+            ConsoleText.Wrap(line, width, rows);
+            Check.That(rows.All(r => r.Length <= width) && string.Concat(rows).Replace(" ", "") == line.Replace(" ", ""), $"nothing is lost at {width}: {string.Join("|", rows)}");
+        }
     }
 
     // ---------------------------------------------------------------- controls
@@ -152,7 +199,7 @@ static class RuntimeTextTests
             var heard = new List<string>(); session.Listener = heard.Add;
             session.RunScripted(["csay hello", " "], _ => { });
             Check.That(heard.SequenceEqual(["> csay hello", "said hello"]), string.Join("; ", heard));
-            Check.That(session.Commands.Complete("c").SequenceEqual(["csay"]), "a word that begins with half a letter");
+            Check.That(session.Commands.Complete("c").SequenceEqual(["clear", "csay"]), "a word that begins with half a letter");
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = before; }
     }

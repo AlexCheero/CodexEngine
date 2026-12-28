@@ -155,13 +155,16 @@ sealed class PondClient : Game
         if (play.Quit) { Exit(); return; }
 
         var pressed = Keyboard.GetState();
-        bool typing = IsActive && consoleView.Update(pressed, lastKeys);
+        var mouse = Mouse.GetState();
+        bool typing = IsActive && consoleView.Update(pressed, lastKeys, mouse);
         lastKeys = pressed;
-        devices.Read(controls);
+        devices.Read(controls, consoleView.ForGame(mouse));
         // (while a new key is waited for, the player's own input holds nothing: the press must not work here too)
         if (typing || !IsActive || menu.Takes(controls)) input.Clear();
         else input.Update(controls, seconds);
-        Mouse.IsRelativeMouseModeEXT = IsActive && !consoleView.Open && !menu.Open && !play.Paused;
+        bool pointer = consoleView.Open || menu.Open || play.Paused;
+        Mouse.IsRelativeMouseModeEXT = IsActive && !pointer;
+        IsMouseVisible = pointer;
 
         if (input.Pressed(keys)) menu.Show(input);
         else if (menu.Open) menu.Update(input);

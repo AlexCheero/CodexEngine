@@ -10,16 +10,28 @@ the same lines. `ConsoleSession` holds the output, the line, the history and the
 ```csharp
 var commands = new ConsoleCommands();
 commands.Add("tp", "tp <x> <z>", "teleport", (words, lines) => lines.Add(Teleport(words)), "goto");
-commands.Add("help", "help", "this list", (_, lines) => commands.List(lines), "?");
+commands.Add("race", "race | race start [laps] | race bet <n>", "the race", Race);   // forms, a bar between them
+commands.Notes.Add("keys: F1 a car ahead");                                          // under help's list
 console = new ConsoleView(GraphicsDevice, new ConsoleSession(commands));
 console.Readouts.Add(new(() => showPlace, () => Place(), Color.Khaki));        // a line at the top while its switch is on
 
-bool typing = console.Update(keys, lastKeys);      // true: the keys are the console's
+var mouse = Mouse.GetState();
+bool typing = console.Update(keys, lastKeys, mouse); // true: the keys and the mouse are the console's
+mouse = console.ForGame(mouse);                    // what the game may see of the mouse
+Mouse.IsRelativeMouseModeEXT = !console.Open;      // the pointer, while it is open
+IsMouseVisible = console.Open;
 console.Session.AfterTick();                       // after every tick
 console.Draw((float)seconds);                      // over the HUD
 ```
 
-` or F10 opens it; Enter, Up/Down, Tab, PgUp/PgDn, Esc. A command whose work a tick does (it makes a request entity) is counted by an
+` or F10 opens it; Enter, Up/Down, Tab, PgUp/PgDn or the wheel, Esc. Every game has `help [word]`, which lists the commands there are (a line
+for each form, or only those with the word in their names), and `clear`; adding a command of the same name replaces it. A double click on a line
+of help or of Tab's list runs its command as far as its words are given: `[laps]` may be left out, but a form with `<n>` or `on|off` in it is only
+begun in the line being typed. A command's answer can hold such lines too: `lines.Add(commands.Offer("  the blue car", "spawn blue"))`.
+An interface that reads the keys itself (`UiHost`) must not have them while `Update` returns true: set its `InputEnabled` to false, or Enter also
+presses the focused button.
+
+A command whose work a tick does (it makes a request entity) is counted by an
 overridden `Pending` and answered by `Collect`; the session asks after each tick, and says so when the game is paused.
 Override `Options` for what Tab offers after a command's word. `RunScripted` runs lines for a run nobody types in and echoes them.
 Text is ASCII: the built-in `GridFont` (DejaVu Sans Mono) or one of the game's.

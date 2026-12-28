@@ -139,6 +139,28 @@ static class GpuToolsTests
         view.Update(Key(Keys.PageDown), none); view.Update(Key(Keys.Up), none); view.Update(Key(Keys.Down), none); view.Update(Key(Keys.Tab), none);
         Check.That(session.Scroll == 0, "and back");
         Check.That(view.Update(Key(Keys.Escape), none) && !view.Open, "shut again");
+        // The mouse: the wheel, the line pointed at, a double click.
+        int ran = 0;
+        session.Commands.Add("go", "go", "goes", (_, o) => o.Add("went " + ++ran));
+        static MouseState At(int y, int wheel = 0, bool left = false) => new(20, y, wheel, left ? ButtonState.Pressed : ButtonState.Released, default, default, default, default);
+        view.Update(none, none, At(30, 600));
+        Check.That(view.ForGame(At(30, 600, true)).ScrollWheelValue == 600 && view.ForGame(At(30, 600, true)).LeftButton == ButtonState.Pressed, "shut, the mouse is the game's");
+        view.Update(Key(Keys.F10), none, At(30, 600));
+        view.Update(none, none, At(30, 720)); Check.That(session.Scroll == 3 && view.ForGame(At(30, 720, true)) is { ScrollWheelValue: 600, LeftButton: ButtonState.Released }, "a notch up, not for the game");
+        view.Update(none, none, At(30, 680)); Check.That(session.Scroll == 2, "a finer wheel");
+        view.Update(none, none, At(30, 600)); Check.That(session.Scroll == 0, "and down");
+        view.Update(none, none, At(30, 600000)); Draw();
+        int oldest = session.Scroll; view.Update(none, none, At(30, 700000)); Check.That(session.Scroll == oldest && oldest > session.Output.Count, "to the oldest row, however the lines wrap");
+        session.Run("clear"); session.Run("help go"); view.Update(none, none, At(30, 0)); Draw();
+        // (the newest line is right over the one typed)
+        int y = Enumerable.Range(0, 50).Last(v => { view.Update(none, none, At(v)); return Draw()[v * 160 + 159].R > 40; });
+        void Press() { view.Update(none, none, At(y, 0, true)); view.Update(none, none, At(y)); }
+        Press(); Check.That(ran == 0, "one click is none");
+        Press(); Check.That(ran == 1 && session.Output[^1] == "went 1", "two run it");
+        session.Run("clear"); session.Run("help go"); Draw(); view.DoubleClick = -1; Press(); Press(); Check.That(ran == 1, "not two far apart");
+        view.Update(none, none, At(y, 0, true)); view.Update(Key(Keys.Escape), none, At(y, 0, true));
+        view.Update(none, none, At(y, 0, true)); Check.That(!view.Open && view.ForGame(At(y, 0, true)).LeftButton == ButtonState.Released, "a button pressed there is its own till it is let go");
+        view.Update(none, none, At(y)); Check.That(view.ForGame(At(y, 0, true)).LeftButton == ButtonState.Pressed, "then the game's");
         bool on = false; int asked = 0;
         view.Readouts.Add(new(() => on, () => { asked++; return "FPS"; }, Color.Yellow, Mark: true));
         Check.That(Draw().All(c => c == Color.Blue) && asked == 0, "a readout that is off");

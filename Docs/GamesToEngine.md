@@ -18,7 +18,7 @@ Soccer, Griefborn, CyberFPS) for their versions of the same things.
 | Neighbour grid | GTA-Like `SpatialGrid.Layer` | `Runtime/Spatial/EntityGrid.cs` | The game keeps its snapshots |
 | Pool growth count | GTA-Like `PoolGrowth` | `Runtime/Diagnostics` | |
 | Frame, section, update and GPU clocks, pacing probe | GTA-Like | `Runtime/Diagnostics`, `Rendering/GpuClock.cs` ([DeveloperTools.md](DeveloperTools.md)) | Section names come from the game |
-| Console | GTA-Like `DevConsole`, `DevCommands` | `Runtime/Commands`, `Rendering/ConsoleView.cs` | The commands stay |
+| Console | GTA-Like `DevCommands` | `Runtime/Commands`, `Rendering/ConsoleView.cs` | The commands stay |
 | Fixed-width face | GTA-Like `type.png` and four copies of its drawing | `Rendering/GridFont.cs` | |
 | Debug drawing | neither had one | `Runtime/Diagnostics/DebugShapes.cs`, `Rendering/DebugDraw.cs` | New |
 | Inertial sight | GTA-Like | `Runtime/Cameras/InertialSight.cs` | Rate and radius are the game's |

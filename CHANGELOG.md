@@ -8,6 +8,9 @@ The first version with a number. Before it, games pinned a commit; this entry is
 tried and what not is in `Docs/FullEngine.md`.
 
 - Moved out of the games: saves, console, debug drawing, free camera and others (`Docs/GamesToEngine.md`, `Docs/Saves.md`, `Docs/DeveloperTools.md`).
+- The console takes the mouse: the wheel scrolls, a double click runs a command from `help`. `help` and `clear` are in every `ConsoleCommands`, a line
+  for each form of a command. **Breaks**: a game's own `help` is no longer needed (its extra lines go in `Notes`); `ConsoleView.Update` takes the
+  mouse's state, and the game shows its pointer while the console is open and reads the mouse through `ForGame` (`Docs/DeveloperTools.md`).
 - Animation: layered state machines, root motion, IK, ragdolls (`Docs/Animation.md`).
 - Asset import from glTF, OBJ, FBX and `.blend` with settings beside the source, `codex-import` (`Docs/AssetImport.md`).
 - Materials as files with effects of a game's own (`Docs/Materials.md`).

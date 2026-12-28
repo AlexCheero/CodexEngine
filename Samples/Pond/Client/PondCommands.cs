@@ -19,7 +19,6 @@ sealed class PondCommands : ConsoleCommands
     {
         this.session = session; this.mixer = mixer;
         doors = session.World.Filter().With<Door>().With<HingeJoint>().Build(gateSystem: false);
-        Add("help", "help", "this list", (_, lines) => List(lines));
         Add("where", "where", "the walker's place", (_, lines) =>
         {
             var at = session.World.Get<LocalTransform>(session.Walker).Position;

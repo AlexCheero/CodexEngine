@@ -15,7 +15,7 @@ public sealed class ConsoleSession
     bool scripted;
 
     /// <summary>The most lines kept.</summary>
-    public int Most = 400;
+    public int Most = 2000;
     /// <summary>The line being typed.</summary>
     public string Line = "";
     /// <summary>How many lines back from the newest the view stands.</summary>
@@ -81,10 +81,24 @@ public sealed class ConsoleSession
     {
         var text = Line.Trim();
         Line = ""; completions = null; Scroll = 0;
-        if (text.Length == 0) return;
+        if (text.Length > 0) Enter(text);
+    }
+
+    void Enter(string text)
+    {
+        Scroll = 0;
         if (history.Count == 0 || history[^1] != text) history.Add(text);
         historyAt = history.Count;
         Run(text);
+    }
+
+    /// <summary>A said line picked (a double click): what it offers is run, or begun in the line being typed. False: it offers nothing.</summary>
+    public bool Pick(string said)
+    {
+        if (Commands.Offered(said) is not { } offer) return false;
+        if (offer.Whole) Enter(offer.Line);
+        else { Line = offer.Line + " "; completions = null; }
+        return true;
     }
 
     /// <summary>Runs a line that was not typed here (the editor's): said and answered as the others; the one being typed and the history stay.</summary>
@@ -110,9 +124,11 @@ public sealed class ConsoleSession
         completions = null;
     }
 
-    public void ScrollBy(int lines) => Scroll = lines > 0 ? Math.Min(Math.Max(0, output.Count - 1), Scroll + lines) : Math.Max(0, Scroll + lines);
+    /// <summary>Back (+) or on (-) by lines.</summary>
+    /// <param name="most">The farthest back a view that wraps the lines can stand, in its rows; without one, the oldest line.</param>
+    public void ScrollBy(int lines, int most = -1) => Scroll = Math.Clamp(Scroll + lines, 0, most >= 0 ? most : Math.Max(0, output.Count - 1));
 
-    /// <summary>Tab: the only way the line can go on, or the next of several (listed the first time).</summary>
+    /// <summary>Tab: the only way the line can go on, or the next of several (listed the first time, a line each).</summary>
     public void Complete()
     {
         if (completions == null) { completedFrom = Line; completions = Commands.Complete(Line); completionAt = -1; }
@@ -121,7 +137,8 @@ public sealed class ConsoleSession
         {
             if (completionAt < 0)
             {
-                Put(string.Join("  ", completions.Take(40).Select(c => c.Split(' ')[^1])) + (completions.Count > 40 ? $"  ... ({completions.Count})" : ""));
+                foreach (string whole in completions.Take(40)) Put(Commands.Offer("  " + whole, Commands.Find(whole)?.Forms().FirstOrDefault() ?? whole));
+                if (completions.Count > 40) Put($"  ... ({completions.Count})");
                 Said();
             }
             completionAt = (completionAt + 1) % completions.Count;

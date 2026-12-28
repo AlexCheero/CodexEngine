@@ -58,7 +58,6 @@ sealed class GameClient : Game
         MakePicture(session.World);
 
         var commands = new ConsoleCommands();
-        commands.Add("help", "help", "this list", (_, lines) => commands.List(lines));
         commands.Add("restart", "restart", "the player back to the start", (_, _) => session.PutPlayer());
         console = new ConsoleSession(commands);
         consoleView = new ConsoleView(GraphicsDevice, console);
@@ -113,11 +112,14 @@ sealed class GameClient : Game
         float seconds = Math.Min(.25f, (float)time.ElapsedGameTime.TotalSeconds);
         link?.Pump();
         var keys = Keyboard.GetState();
-        bool typing = IsActive && consoleView.Update(keys, lastKeys);
+        var mouse = Mouse.GetState();
+        bool typing = IsActive && consoleView.Update(keys, lastKeys, mouse);
         lastKeys = keys;
-        devices.Read(controls);
+        devices.Read(controls, consoleView.ForGame(mouse));
         if (typing || !IsActive) input.Clear(); else input.Update(controls, seconds);
-        Mouse.IsRelativeMouseModeEXT = IsActive && !consoleView.Open && !play.Paused;
+        bool pointer = consoleView.Open || play.Paused;
+        Mouse.IsRelativeMouseModeEXT = IsActive && !pointer;
+        IsMouseVisible = pointer;
         if (play.Quit || input.Pressed(quit)) { Exit(); return; }
 
         var world = session.World;
