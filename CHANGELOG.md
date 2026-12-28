@@ -18,6 +18,7 @@ tried and what not is in `Docs/FullEngine.md`.
 - Physics that can be measured and tuned: contact forces, joint loads, motors with a torque for each direction, overlap depth, solver passes and
   tolerances, speed limits, mass and inertia by hand, solving on the calling thread, saving and restoring a world (`Docs/InputPhysicsAudio.md`, "Measuring", "Precision").
 - Rendering: motion of moving parts, decals, water, particles in the stock frame, a render origin for large worlds, shader functions for a game's own effects (`Docs/Rendering.md`, `Docs/Particles.md`).
+- Distant bodies as cards, one for each rigid piece, in any pose, with pictures taken while loading or baked (`Docs/Impostors.md`); `EffectParameter.CopyFrom`. Nothing changes for a game that does not use them.
 - Play, live editing, reloading and a profiler from the editor (`Docs/PlayInEditor.md`).
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
 - `WorldStreamer`'s and `JitWarmup`'s threads run at the usual priority instead of below it: with another program on every processor one of them kept a

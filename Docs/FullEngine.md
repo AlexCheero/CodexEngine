@@ -48,7 +48,7 @@ Out of scope by the order: other platforms, visual AI tools, 2D, VR, lobbies and
 
 ## Leftovers of the built packages
 
-- **1, moved code**: stay in the games on purpose: camera shake, the RTS camera, crowd impostors.
+- **1, moved code**: stay in the games on purpose: camera shake, the RTS camera. The cards of far crowds are the engine's now (`Docs/Impostors.md`); the games that had their own have not moved yet.
 - **2, animation**: the editor's preview shows no IK or look; ragdoll profiles have no editor; one transition for a layer in a tick; no blend shapes.
 - **3, import**: no morph targets, Draco, meshopt, KTX2, WebP or BC4; no dragging into the view; terrain, maps and skinned models are not reloaded while a program runs. FBX, `.blend` and `.dae` need Blender (`CODEX_BLENDER`).
 - **4, materials**: need the device's texture table; see-through ones cast no shadow and take no decals; the stock frame has no gather system for skinned meshes (the game's pass calls `Wear`); baked scenery uses the mesh's own materials only; no thumbnails in the asset view; no layering, tessellation or refraction.
