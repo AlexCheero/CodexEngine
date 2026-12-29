@@ -25,6 +25,19 @@ static class EditorDocumentTests
         public void Dispose() => Directory.Delete(Root, true);
     }
 
+    /// <summary>An editor older than the game's build is told by the types it lacks, one of the same version by none.</summary>
+    [Test]
+    public static void AnEditorOfAnotherEngineIsTold()
+    {
+        string dll = typeof(EditorDocumentTests).Assembly.Location;
+        List<(string Type, string Assembly)> Missing(Func<string, System.Reflection.Assembly> provided) { using var file = File.OpenRead(dll); return EngineCheck.Missing(file, provided); }
+        var none = Missing(EngineCheck.Own);
+        Check.That(none.Count == 0, "the same version: " + string.Join(", ", none));
+        // (an engine with none of the types)
+        var all = Missing(name => name == "CodexEngine.Runtime" ? typeof(string).Assembly : null);
+        Check.That(all.Contains((typeof(PrefabFile).FullName, "CodexEngine.Runtime")) && all.All(m => m.Assembly == "CodexEngine.Runtime"), "what is missing is named, and from where");
+    }
+
     const string Box = """{"Id": 1, "Components": {"Name": {"Value": "box"}, "LocalTransform": {}}}, {"Id": 2, "Parent": "1", "Components": {"Name": {"Value": "lid"}, "LocalTransform": {"Position": [0, 1, 0]}}}""";
 
     static string Picture(EntityDocument d) => string.Join("\n", d.All().Select(id => $"{d.NodeOf(id).Path} < {(id == d.Root ? "" : d.NodeOf(d.World.ParentOf(id)).Path)} {d.Title(id)} {d.World.Get<WorldTransform>(id).Position} {d.World.Get<WorldTransform>(id).Scale}").Order(StringComparer.Ordinal));

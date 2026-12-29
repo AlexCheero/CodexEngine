@@ -27,7 +27,7 @@ for (int i = 0; i < args.Length; i++)
 
 EditorProject project;
 try { project = new EditorProject(named); }
-catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException or BadImageFormatException) { Console.Error.WriteLine("codex-bake: " + e.Message); return 2; }
+catch (Exception e) when (e is EngineMismatchException or IOException or System.Text.Json.JsonException or UnauthorizedAccessException or BadImageFormatException) { Console.Error.WriteLine("codex-bake: " + e.Message); return 2; }
 if (scenes.Count == 0) return BakeTools.Bake(project, null, cell: cell, far: far);
 int worst = 0;
 foreach (string scene in scenes) worst = Math.Max(worst, BakeTools.Bake(project, scene, cell: cell, far: far));

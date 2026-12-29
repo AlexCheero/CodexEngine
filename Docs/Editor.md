@@ -93,6 +93,10 @@ Artists use `CodexHub` instead, which needs no engine and builds nothing (`Docs/
 2. Put `.codex/` into its `.gitignore`.
 3. Add it in the launcher, or run `Tools/EditProject.ps1 -Project <root>` (`-DotNet <dotnet.exe>` for a particular SDK; with none on PATH it downloads one). It builds both and opens the editor.
    `-Publish Editor` makes a self-contained editor in `<root>/Editor` instead, opened by its `CodexEditor.exe`: it takes the project in the folders above it. Put that folder into `.gitignore` too.
+   It does not follow later changes: publish it again when the engine or the game's components changed.
+
+The editor runs the game's assembly on its own copy of the engine. When that copy lacks types the assembly uses, because one of the two is of another version,
+the editor does not open: it says which type is missing and the command that builds both again (`Editor/EngineCheck.cs`), in a message box when it was started by a double click.
 
 On the left are the prefabs, and under them the open one's entities; in the middle the 3D view; on the right every component of the selected entity.
 

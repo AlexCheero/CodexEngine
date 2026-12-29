@@ -11,7 +11,7 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Editor/EditorProject.cs;../../Editor/BakeTools.cs" LinkBase="Editor" />
+    <Compile Include="../../Editor/EditorProject.cs;../../Editor/EngineCheck.cs;../../Editor/BakeTools.cs" LinkBase="Editor" />
     <ProjectReference Include="../../Runtime/CodexEngine.Runtime.csproj" />
   </ItemGroup>
 </Project>

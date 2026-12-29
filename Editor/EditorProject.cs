@@ -96,9 +96,13 @@ public sealed class EditorProject
         Assemblies = file.Assemblies.Select(a =>
         {
             var dll = Path.Combine(Root, a);
-            return File.Exists(dll) ? Load(dll) : throw new FileNotFoundException($"No {dll}: build the game first");
+            if (!File.Exists(dll)) throw new FileNotFoundException($"No {dll}: build the game first");
+            EngineCheck.Require(dll, Root);
+            return Load(dll);
         }).ToArray();
-        Components = new ComponentCatalog(Assemblies);
+        // (what the check does not see: a member that is gone, or a library of the game's that does not fit)
+        try { Components = new ComponentCatalog(Assemblies); }
+        catch (Exception e) when (e is TypeLoadException or MissingMemberException) { throw EngineCheck.Mismatch(Root, e.Message, e); }
         Prefabs = new PrefabLibrary(Path.Combine(Root, file.Prefabs), Components);
     }
 

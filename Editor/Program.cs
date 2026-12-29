@@ -52,6 +52,13 @@ public static class Program
         if (args.Contains("--compile-effect")) return CodexEngine.Tools.GraphBuilder.Compile(Value("--compile-effect"), Value("--out"), ShaderFolders);
         EditorProject project;
         try { project = new EditorProject(Arg("--project") ?? Above(Directory.GetCurrentDirectory()) ?? Above(AppContext.BaseDirectory) ?? Directory.GetCurrentDirectory()); }
+        catch (EngineMismatchException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            // (never where a script waits for the exit code)
+            if (!Windowless.Any(args.Contains)) EngineCheck.ShowIfUnseen(e.Message);
+            return 1;
+        }
         catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
         {
             Console.Error.WriteLine(e.Message);
@@ -73,6 +80,9 @@ public static class Program
         app.Run();
         return 0;
     }
+
+    /// <summary>The options that open no window to work in.</summary>
+    static readonly string[] Windowless = ["--capture", "--check-particles", "--check-pipelines", "--build-graphs", "--hand", "--bake"];
 
     /// <summary>The engine's shaders a material's effect includes, beside the program.</summary>
     static List<string> ShaderFolders => [Path.Combine(AppContext.BaseDirectory, "Shaders", "Rendering"), Path.Combine(AppContext.BaseDirectory, "Shaders", "Framework")];
