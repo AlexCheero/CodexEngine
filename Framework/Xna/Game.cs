@@ -582,9 +582,10 @@ namespace Microsoft.Xna.Framework
 			 * Additionally, if we haven't even started yet, be quiet until we have!
 			 * -flibit
 			 *
-			 * Nor inside a frame: the frame under way, or the next one, makes up for the paint.
+			 * Nor inside a frame, or a wait for the GPU: the frame under way, or the next one, makes up for the paint.
 			 */
-			if (gameTime.TotalGameTime != TimeSpan.Zero && !IsMinimized && !inFrame)
+			if (	gameTime.TotalGameTime != TimeSpan.Zero && !IsMinimized && !inFrame &&
+				!CodexEngine.Framework.Vulkan.Gpu.AnsweringWindow	)
 			{
 				DrawFrame(new GameTime(gameTime.TotalGameTime, TimeSpan.Zero));
 			}

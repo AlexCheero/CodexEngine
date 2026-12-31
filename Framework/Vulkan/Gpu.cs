@@ -415,6 +415,9 @@ internal static unsafe class Gpu
     /// <summary>The window's surface is another one now, as when a phone gives a game back from the background.</summary>
     public static void LoseSurface() => VulkanDevice.Current?.LoseSurface();
 
+    /// <summary>A wait for the GPU is letting the window's messages through: nothing may be drawn from them.</summary>
+    public static bool AnsweringWindow => VulkanDevice.AnsweringWindow;
+
     public static byte SupportsDXT1(IntPtr device) => 1;
     public static byte SupportsS3TC(IntPtr device) => 1;
     public static byte SupportsBC7(IntPtr device) => 1;

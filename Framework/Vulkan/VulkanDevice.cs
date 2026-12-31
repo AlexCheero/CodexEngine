@@ -54,8 +54,8 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     bool swapchainStale, surfaceLost;
     /// <summary>The driver can be told to leave the display to the desktop (<see cref="CreateSwapchain"/>).</summary>
     readonly bool fullScreenControl;
-    /// <summary>The longest a present waits for a window image (nanoseconds). Past it the frame goes unshown and the swapchain is rebuilt.</summary>
-    const nint AcquireTimeout = 1_000_000_000;
+    /// <summary>The longest a present waits for a window image (milliseconds). Past it the frame goes unshown and the swapchain is rebuilt.</summary>
+    const int AcquireLimit = 1000;
     PresentInterval presentInterval;
 
     // The backbuffer the game draws into.
@@ -425,7 +425,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     /// <summary>A new surface for the window. False while the window cannot have one, as in the background: nothing is presented then.</summary>
     bool RenewSurface()
     {
-        device.WaitIdle();
+        WaitIdle();
         MarkSubmittedComplete();
         foreach (var s in presentReady) device.DestroySemaphore(s, null);
         presentReady = [];
@@ -458,7 +458,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
             swapchainStale = true;
             return;
         }
-        device.WaitIdle();
+        WaitIdle();
         MarkSubmittedComplete();
         CreateSwapchain();
     }
@@ -531,7 +531,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         var f = frame;
         if (f.Pending)
         {
-            device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
+            WaitFence(f.Fence);
             device.ResetFences(new ReadOnlySpan<VkFence>(ref f.Fence));
             f.Pending = false;
             completedSerial = Math.Max(completedSerial, f.Serial);
@@ -592,7 +592,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         CloseUploads(f.Upload);
         f.Main.End();
         Submit(f, waitAcquire: false, imageIndex: -1);
-        device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
+        WaitFence(f.Fence);
         device.ResetFences(new ReadOnlySpan<VkFence>(ref f.Fence));
         f.Pending = false;
         MarkSubmittedComplete();
@@ -613,7 +613,7 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
         {
             if (other.Pending && other != frame)
             {
-                device.WaitForFences(new ReadOnlySpan<VkFence>(ref other.Fence), true, -1);
+                WaitFence(other.Fence);
                 device.ResetFences(new ReadOnlySpan<VkFence>(ref other.Fence));
                 other.Pending = false;
                 Recycle(other);
@@ -718,8 +718,15 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     VkResult AcquireImage(VkSemaphore signal, out int imageIndex)
     {
         // Through the function table: Brutal's AcquireNextImageKHR throws on VK_ERROR_OUT_OF_DATE_KHR.
+        // In slices, as every wait (VulkanDevice.Waits): one that times out has signalled nothing and can be asked again.
         int index = -1;
-        var result = device.PInvoke.vkAcquireNextImageKHR.Invoke(device.Handle, swapchain, AcquireTimeout, signal, VkFence.NullHandle, &index);
+        VkResult result;
+        for (int waited = 0; ; )
+        {
+            result = device.PInvoke.vkAcquireNextImageKHR.Invoke(device.Handle, swapchain, (nint) WaitSlice * 1_000_000, signal, VkFence.NullHandle, &index);
+            if (result != VkResult.Timeout || (waited += WaitSlice) >= AcquireLimit) break;
+            AnswerWindow();
+        }
         if (result is VkResult.Success or VkResult.SuboptimalKHR)
         {
             imageIndex = index;
@@ -819,7 +826,17 @@ internal sealed unsafe partial class VulkanDevice : IDisposable
     public void Dispose()
     {
         if (current != this) return;
-        device.WaitIdle();
+        try
+        {
+            WaitIdle();
+        }
+        catch (TimeoutException)
+        {
+            // The GPU still holds everything, and destroying what it holds could hang in the driver again: the end of the process frees it.
+            self.Free();
+            current = null;
+            return;
+        }
         MarkSubmittedComplete();
         foreach (var f in frames)
         {

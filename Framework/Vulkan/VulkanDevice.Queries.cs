@@ -167,7 +167,7 @@ internal sealed unsafe partial class VulkanDevice
             if (f.Pending && f.Serial >= serial)
             {
                 // Left pending: BeginFrame waits on the signalled fence again (at once) and resets it.
-                device.WaitForFences(new ReadOnlySpan<VkFence>(ref f.Fence), true, -1);
+                WaitFence(f.Fence);
                 completedSerial = Math.Max(completedSerial, f.Serial);
                 return;
             }

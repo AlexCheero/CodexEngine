@@ -39,6 +39,10 @@ keep compiling. What sits under it is new.
   count as finished then (`MarkSubmittedComplete`). Acquiring an image waits a second at most; past it the frame is not shown and the swapchain is rebuilt.
   Where the driver has `VK_EXT_full_screen_exclusive`, exclusive full screen is disallowed: full screen is a window the size of the desktop,
   and a driver that took the display for it could take the desktop down with a hung game.
+- Every wait for the GPU goes through `VulkanDevice.Waits.cs` (`WaitFence`, `WaitIdle`), never straight to Vulkan: in slices of 100 ms, with the
+  window's messages let through between them (the waiting thread is the window's, and a driver may need its answer), and a `TimeoutException`
+  after 30 s. After that the device is given up: nothing waits for it again, and `Dispose` leaves its objects to the end of the process.
+  Vulkan calls with no limit of their own that block inside the driver (`vkQueuePresentKHR`, `vkCreateSwapchainKHR`) are not covered.
 - Layouts are tracked per image; render target switches end and begin dynamic rendering and insert the barriers.
 - Depth is reversed nowhere: XNA conventions hold (0 near, 1 far, `LessEqual`), and the clip-space Y flip and the
   0..1 depth range are handled by a negative-height viewport, so shaders keep D3D conventions.

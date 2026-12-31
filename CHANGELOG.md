@@ -37,6 +37,9 @@ tried and what not is in `Docs/FullEngine.md`.
 - Framework, minimize and restore: a rebuilt swapchain no longer counts the frame under way as finished (the next one could write over buffers the GPU
   was reading), a present waits a second at most for a window image, a Windows driver is told not to take the display for itself, and a paint
   that arrives inside a frame draws none of its own (`Docs/Vulkan-port.md`).
+- Framework, waiting for the GPU: no wait is without end. Each lets the window's messages through while it waits, as a driver that restores a window
+  may need an answer from the very thread that waits for it, and after 30 s without progress the game ends with a `TimeoutException` instead
+  of hanging (`Docs/Vulkan-port.md`).
 - Extensions of the editor by a game's own assemblies (`Docs/Editor.md`, "Extensions").
 - `CodexLauncher.exe` (`Launcher.cmd`): a window with the games of a PC, to add one by its folder and open it in the editor (`Docs/Editor.md`, "The launcher").
   `FolderDialog`: the system's dialog for a folder.

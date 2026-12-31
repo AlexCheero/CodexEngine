@@ -1,4 +1,6 @@
 using System.Reflection;
+using Brutal.VulkanApi;
+using Brutal.VulkanApi.Abstractions;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -111,6 +113,28 @@ static class GpuDeviceTests
             Check.That(!rebuild || !Of<bool>("swapchainStale"), "the present rebuilt it");
             Check.That(Of<long>("completedSerial") < presented, (rebuild ? "with" : "without") + " a rebuild: what was just handed to the GPU is not finished");
         }
+    }
+
+    /// <summary>A fence nothing will ever signal stands for a driver that hangs: the wait must come back, and the device go on.</summary>
+    [Test(Gpu = true)]
+    public static void AWaitForTheGpuEnds()
+    {
+        var gpu = GpuLab.Device;
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = typeof(GraphicsDevice).Assembly.GetType("CodexEngine.Framework.Vulkan.VulkanDevice", true);
+        var owner = type.GetProperty("Current", Any).GetValue(null);
+        var device = (Device) type.GetField("device", Any).GetValue(owner);
+        var fence = device.CreateFence(new VkFenceCreateInfo(), null);
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool signalled = (bool) type.GetMethod("Signalled", Any).Invoke(owner, [fence, 200]);
+            Check.That(!signalled && clock.ElapsedMilliseconds is >= 150 and < 5000, $"it gave up in time: {signalled}, {clock.ElapsedMilliseconds} ms");
+        }
+        finally { device.DestroyFence(fence, null); }
+        type.GetMethod("WaitIdle", Any).Invoke(owner, null);
+        gpu.Clear(Color.Green);
+        Check.That(Backbuffer(gpu)[0] == Color.Green, "the device still draws");
     }
 
     [Test(Gpu = true)]
