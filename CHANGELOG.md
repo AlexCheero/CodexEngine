@@ -26,6 +26,9 @@ tried and what not is in `Docs/FullEngine.md`.
 - Systems of a pipeline side by side (`Docs/Handoff-2-parallel-systems.md`).
 - `WorldStreamer`'s and `JitWarmup`'s threads run at the usual priority instead of below it: with another program on every processor one of them kept a
   garbage collection, and the game with it, waiting for 0.3 to 5 s. A game that relied on it raises its main thread's priority.
+- Random numbers for endless generated worlds without a seed or coordinates, `LatticeState` (`Docs/EndlessGrids.md`).
+- Sticks, drag zones and buttons on a touch screen, `TouchControls` (`Docs/InputPhysicsAudio.md`, "Touch").
+- `codex-bake` without scenes says so and succeeds; it failed, and with it the build of a game that makes its world while it is played.
 - Timelines, behaviour trees, films, text of any language, subtitles (`Docs/GameServices.md`).
 - `codex-export` and EXPORT in the editor pack a game for players (`Docs/Export.md`).
 - Export for Linux, macOS, Android and iOS: `--platform`, several at once. Linux runs; macOS is made and not tried on a Mac; an app for

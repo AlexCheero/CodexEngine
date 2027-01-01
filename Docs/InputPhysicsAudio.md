@@ -175,6 +175,21 @@ var way = player.Stick(move);
 - `InputTrack` is a script or a recording, saved in a file.
 - Holding the pointer (`Mouse.IsRelativeMouseModeEXT`) empties its motion at each read: a game that also reads the mouse hands its state to `Read(frame, mouse)`.
 
+### Touch
+
+`Devices/TouchControls` makes sticks, drag zones and buttons of a touch screen. Several fingers work at once, and each belongs to what it came down on until
+it is lifted. Places and sizes are shares of the screen's height from a corner or edge, so they suit every shape of screen.
+
+```csharp
+int walk = touch.AddStick(0, 0, .45f, 1), look = touch.AddDrag(.45f, 0, 1, 1);
+int fire = touch.AddButton(new(1, 1), new(-.2f, -.25f), .09f, drags: look);   // the finger that fires aims as well
+touch.Update(width, height);                                                   // once a frame
+Vector2 move = touch.Stick(walk), turn = touch.Drag(look); bool firing = touch.Held(fire);
+```
+
+It draws nothing: a game's picture of it reads `Parts`. `Switch` turns a part off, `MouseIsFinger` lets the mouse stand for a finger on a desktop, `Used` says
+whether a finger has been on the screen. Its values go beside those of the input actions; it is no binding of theirs.
+
 ## Audio
 
 ### Mixer

@@ -286,7 +286,8 @@ network, `[Saved]` for save files, `[NotAuthored]` hides it in the editor.
 | `Docs/Vulkan-port.md` | the graphics backend and shader compiler |
 | `Docs/Animation.md` | clips, state machines, IK, ragdolls |
 | `Docs/ProceduralAnimation.md` | bodies posed by rules, placeholder clips |
-| `Docs/InputPhysicsAudio.md` | input actions, bodies, joints, vehicles, water, sound |
+| `Docs/InputPhysicsAudio.md` | input actions, touch controls, bodies, joints, vehicles, water, sound |
+| `Docs/EndlessGrids.md` | random numbers of endless generated worlds |
 | `Docs/AssetImport.md` | importers and their settings |
 | `Docs/Scenes-and-level-editor.md`, `Docs/Streaming-and-flowfields.md` | scenes, cells, streaming |
 | `Docs/Raster-navigation.md`, `Docs/Layered-navigation-chunks.md`, `Docs/Pathfinding-and-utility-ai.md` | finding ways, utility AI |

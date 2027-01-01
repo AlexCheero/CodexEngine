@@ -12,7 +12,8 @@ public static class BakeTools
     public static int Bake(EditorProject project, string scene, string to = null, float? cell = null, float[] far = null)
     {
         var keys = scene != null ? [scene] : SceneSource.Keys(project.Scenes);
-        if (keys.Length == 0) { Console.Error.WriteLine($"no scenes under {project.Scenes}"); return 1; }
+        // (a game that makes its world while it is played has none, and its build is no failure)
+        if (keys.Length == 0) { Console.WriteLine($"no scenes under {project.Scenes}: nothing to bake"); return 0; }
         if (to != null && keys.Length > 1) { Console.Error.WriteLine("--out is for one scene: name it"); return 1; }
         far ??= project.Far;
         int bad = 0;
