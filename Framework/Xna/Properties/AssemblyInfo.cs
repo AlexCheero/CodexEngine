@@ -22,6 +22,7 @@ using System.Resources;
 
 // Mark the assembly as CLS compliant so it can be safely used in other .NET languages
 [assembly: CLSCompliant(false)]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CodexEngine.Tests")]
 
 // Setting ComVisible to false makes the types in this assembly not visible
 // to COM components.  If you need to access a type in this assembly from

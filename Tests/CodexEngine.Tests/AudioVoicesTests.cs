@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using CodexEngine.Audio;
+using CodexEngine.Framework.Audio;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Audio;
 using Vector3 = System.Numerics.Vector3;
@@ -358,5 +359,31 @@ static class AudioVoicesTests
             using var music = AudioFile.Open(new MemoryStream(file));
             Check.That(length == 0 || music.LoopStart == start && music.LoopEnd == start + length, $"{start} to {last} as music: {music.LoopStart} to {music.LoopEnd}");
         }
+    }
+}
+
+/// <summary>The sound moves to another output while it plays (the null output stands for both).</summary>
+static class AudioFollowerTests
+{
+    [Test]
+    public static void WhatPlaysGoesOnAtAnotherOutput()
+    {
+        if (!Quiet.Ready()) return;
+        using var folder = new Quiet.Folder();
+        using var file = File.OpenRead(folder["long.wav"]);
+        using var effect = SoundEffect.FromStream(file);
+        using var playing = effect.CreateInstance();
+        using var paused = effect.CreateInstance();
+        playing.Play(); paused.Play(); paused.Pause();
+        int moves = AudioFollower.Moves;
+        // (the system tells of one change several times)
+        for (int i = 0; i < 3; i++) AudioFollower.Changed();
+        Check.That(Quiet.Until(() => AudioFollower.Moves == moves + 1), "it moved");
+        Check.That(playing.State == SoundState.Playing && paused.State == SoundState.Paused, "sounds are as they were");
+        Check.That(AudioDevice.Connected && !Quiet.Until(() => AudioFollower.Moves > moves + 1, 1500), "once for one change");
+
+        AudioOutput.Paused = true;
+        Check.That(AudioDevice.Reopen() && AudioOutput.Paused && playing.State == SoundState.Playing, "moved while all is held");
+        AudioOutput.Paused = false;
     }
 }

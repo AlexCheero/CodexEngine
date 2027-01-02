@@ -17,6 +17,9 @@ internal static unsafe class AudioDevice
     static bool failed;
     static float masterVolume = 1f;
 
+    /// <summary>AL_STOP_SOURCES_ON_DISCONNECT_SOFT, which the bindings do not name.</summary>
+    const int StopSourcesOnDisconnect = 0x19AB;
+
     public const int MonoMsAdpcm = 0x1302, StereoMsAdpcm = 0x1303, UnpackBlockAlignment = 0x200C;
 
     public static bool HasEfx { get; private set; }
@@ -51,6 +54,9 @@ internal static unsafe class AudioDevice
             HasStereoAngles = IsPresent("AL_EXT_STEREO_ANGLES");
             HasLoopPoints = IsPresent("AL_SOFT_loop_points");
             Al.PInvoke.Listenerf(AL_GAIN, masterVolume);
+            // (what plays when its output is taken away goes on at the next one, rather than being stopped)
+            if (IsPresent("AL_SOFTX_hold_on_disconnect")) Al.PInvoke.Disable(StopSourcesOnDisconnect);
+            AudioFollower.Start(device);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown();
         }
     }
@@ -216,8 +222,26 @@ internal static unsafe class AudioDevice
     /// <summary>A device is open and can hold its whole mix (ALC_SOFT_pause_device).</summary>
     public static bool CanPause => context != null && device.IsExtensionPresent("ALC_SOFT_pause_device");
 
+    static volatile bool held;
+
+    /// <summary>The output is still there.</summary>
+    public static bool Connected { get { lock (sync) return context == null || device.Connected; } }
+
+    /// <summary>Moves the device, with all that is on it, to the output the system plays to now. False: it cannot be opened, or not yet.</summary>
+    public static bool Reopen()
+    {
+        lock (sync)
+        {
+            if (context == null || !Alc.PInvoke.ReopenDeviceSOFT(device.Handle, null, null)) return false;
+            // (a lost device does not go on when it is told to)
+            if (!held && device.IsExtensionPresent("ALC_SOFT_pause_device")) Alc.PInvoke.DeviceResumeSOFT(device.Handle);
+            return true;
+        }
+    }
+
     public static void Pause(bool hold)
     {
+        held = hold;
         var open = Alc.PInvoke.GetContextsDevice(Alc.PInvoke.GetCurrentContext());
         if (hold) Alc.PInvoke.DevicePauseSOFT(open); else Alc.PInvoke.DeviceResumeSOFT(open);
     }
@@ -233,6 +257,7 @@ internal static unsafe class AudioDevice
     static void Shutdown()
     {
         Closing?.Invoke();
+        AudioFollower.Stop();
         lock (sync)
         {
             if (context == null) return;

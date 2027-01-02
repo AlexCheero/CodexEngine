@@ -215,6 +215,10 @@ whether a finger has been on the screen. Its values go beside those of the input
 
 `AudioOutput.Paused` holds the whole device, every sound where it is.
 
+The sound follows the system's default output while the game runs: headphones connected or taken off, or another output chosen in the settings
+(`Framework/Audio/AudioFollower.cs`). What plays goes on there. A game has nothing to do for it. A PC that has no output at all when the first sound is
+made stays silent until the game is started again.
+
 ### Sound components
 
 Make a `SoundLibrary(folder, mixer)` a service and list `SoundSystem` after the transforms in the frame's pipeline. `SoundSource`

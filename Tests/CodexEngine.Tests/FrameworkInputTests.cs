@@ -52,7 +52,7 @@ static class FrameworkInputTests
             var some = all.Where(_ => random.Next(4) == 0).ToArray();
             Check.That(new KeyboardState(some).GetPressedKeys().SequenceEqual(some.Order()), "all that are down, in order");
         }
-        Check.That(new KeyboardState(all).GetPressedKeys().Length == all.Length && new KeyboardState().GetPressedKeys().Length == 0 && new KeyboardState(null).GetPressedKeys().Length == 0, "all and none");
+        Check.That(new KeyboardState(all).GetPressedKeys().Length == all.Length && new KeyboardState().GetPressedKeys().Length == 0 && new KeyboardState((Keys[]) null).GetPressedKeys().Length == 0, "all and none");
         Check.That(!new KeyboardState(all).IsKeyDown((Keys)300) && !new KeyboardState((Keys)300).GetPressedKeys().Any(), "there is no key 300");
         Compares(new KeyboardState(Keys.A, Keys.F1), new KeyboardState(Keys.F1, Keys.A, Keys.A), new KeyboardState(Keys.A), new KeyboardState(), new KeyboardState(Keys.A, Keys.F1, Keys.OemClear));
     }
