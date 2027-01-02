@@ -76,7 +76,7 @@ It references the engine only. What it knows of a game is the game's `codex.proj
 
 - `ADD A PROJECT` asks for a game's folder, the one with `codex.project.json`. The list is this user's (`%LOCALAPPDATA%/CodexEngine/projects.json`); the
   games of `codex games` (`Docs/GameLayout.md`) are on it by themselves.
-- `OPEN IN THE EDITOR` does what `Tools/EditProject.ps1` does: builds the game's components and the editor, then opens it. What the build says is below.
+- `OPEN IN THE EDITOR` gets the game's engine when it was cloned without its submodule, and then does what `Tools/EditProject.ps1` does: builds the game's components and the editor, then opens it. What the build says is below.
 - `OPEN WITHOUT BUILDING` opens the editor as it was last built.
 - A game is opened with its own engine: the checkout it is linked to, else the one its `Directory.Build.props` names, else its `Engine` folder. A game that names none gets the
   launcher's.
@@ -85,6 +85,19 @@ It references the engine only. What it knows of a game is the game's `codex.proj
   0 only when all was built; the editor at `<root>/.codex/editor/CodexEditor.exe`; and its option `--project <root>`. New options may be added.
 
 Artists use `CodexHub` instead, which needs no engine and builds nothing (`Docs/Artists.md`).
+
+### What is got by itself
+
+Nothing has to be installed beforehand. What is missing is got when it is first needed, once for a PC; Windows asks for permission for the two that are installed.
+
+| | When | Where |
+| --- | --- | --- |
+| .NET 10 SDK, a pinned version | the scripts, `PLAY`, `BUILD`, `WATCH`, a `Bake` with `dotnet`, `EXPORT` | `%LOCALAPPDATA%/CodexEngine/tools`, for all engines and games of this user; delete the folder to be rid of it |
+| Microsoft's Visual C++ runtime | the scripts, `CodexHub` | installed |
+| Git with Git LFS | `CodexHub`, the launcher when it gets an engine | installed |
+
+An SDK that is there is used instead: the one `DOTNET_ROOT` names, on PATH, in Program Files, or in an engine's `.tools`. `Tools/FindDotNet.ps1` does it for scripts,
+`CodexEngine.Export.DotNetSdk` for programs. On Linux nothing is downloaded.
 
 ### To set a game up
 

@@ -42,8 +42,8 @@ public sealed class PlayTools : IDisposable
         catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException) { say(e.Message, true); return false; }
     }
 
-    /// <summary>Starts a command line that is ready, as PLAY HERE has it after its bake.</summary>
-    public void Start(string line) => Try(() => Session.Start(line));
+    /// <summary>Starts a command line that is ready, as PLAY HERE has it after its bake. The first time the game is built before.</summary>
+    public void Start(string line) => Try(() => Session.Play(line, project.Rebuild));
     public void Watch() { if (Line(project.Watch, "Watch") is { } line) Try(() => Session.Start(line, watch: true)); }
 
     void Play()
@@ -71,18 +71,20 @@ public sealed class PlayTools : IDisposable
         return input.Pressed(Keys.F7) ? 'l' : input.Pressed(Keys.F8) ? 'p' : '\0';
     }
 
-    public int Width => ui.Letter * 54;
+    public int Width => ui.Letter * 63;
 
     /// <summary>The buttons at the right of the status bar. Returns as <see cref="Shortcuts"/> does.</summary>
     public char Buttons(Rectangle at, bool live, bool profiler)
     {
         char to = '\0';
         ui.BeginPanel("play", at, EditorUi.Edge);
-        ui.Columns(6);
+        ui.Columns(7);
         bool on = Session.Running, building = Session.Phase == PlayPhase.Building;
         string word = building ? "BUILDS" : !on ? "PLAY" : Session.Phase == PlayPhase.Closing ? "ENDS" : !Session.Linked ? "STARTS" : Session.Silent > 0 ? "SILENT" : Session.Paused ? "GO ON" : "PLAYS";
-        if (ui.Button(word, on, on ? Session.Paused ? "Goes on (F5, F6)" : "The game runs" : project.Play == null ? $"The project's {EditorProject.FileName} has no Play" : "Starts the game, in the scene that is open (F5)",
+        if (ui.Button(word, on, on ? Session.Paused ? "Goes on (F5, F6)" : "The game runs" : project.Play == null ? $"The project's {EditorProject.FileName} has no Play" : project.Rebuild != null ? "Starts the game, in the scene that is open (F5). The first time it is built before" : "Starts the game, in the scene that is open (F5)",
             Session.Silent > 0 ? EditorUi.Red : null, enabled: !on && !building || Session.Linked && Session.Paused)) Play();
+        if (ui.Button("BUILD", building, project.IsBundle ? "This copy comes built: GET THE LATEST in CodexHub brings a newer game" : project.Rebuild == null ? $"The project's {EditorProject.FileName} has no Rebuild, the command that builds the game" : on ? "STOP the game first, or RELOAD in LIVE" : "Builds the game with the code as it is now",
+            enabled: project.Rebuild != null && !on && !building)) Try(() => Session.Build(project.Rebuild));
         if (ui.Button("PAUSE", Session.Paused, "Holds the game's time (F6)", enabled: Session.Linked)) { if (Session.Paused) Session.Play(); else Session.Pause(); }
         if (ui.Button("STEP", help: "One tick, then paused (F10; Shift: ten)", enabled: Session.Linked)) Session.Step();
         if (ui.Button("STOP", help: "Ends the game (Shift+F5); again: at once", enabled: on || building)) Session.Stop();

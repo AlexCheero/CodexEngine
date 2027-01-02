@@ -22,6 +22,16 @@ public static class ProjectEditor
         return named ?? own ?? throw new InvalidDataException($"{game.Name} does not say which engine it uses, and this program lies in none");
     }
 
+    /// <summary>The command that gets the engine of a game that was cloned without its submodule, or null: nothing is missing, or it cannot be got this way.</summary>
+    /// <param name="own">The launcher's engine, whose script does it, or null.</param>
+    public static string FetchLine(GameFolder game, string own)
+    {
+        string modules = Path.Combine(game.Root, ".gitmodules");
+        if (own == null || game.Linked != null || File.Exists(Script(game.OwnEngine)) || (Named(game.Root) ?? game.OwnEngine) != game.OwnEngine || !File.Exists(modules)) return null;
+        if (!File.ReadLines(modules).Any(l => l.Replace(" ", "").Trim() == "path=" + GameFolder.EngineName)) return null;
+        return $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(own, "Tools", "GetEngine.ps1")}\" -Project \"{game.Root}\"";
+    }
+
     /// <summary>The engine's place in the standard layout's Directory.Build.props, or null: no such file, or one that works it out in another way.</summary>
     static string Named(string root)
     {

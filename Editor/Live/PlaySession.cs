@@ -30,6 +30,10 @@ public sealed class PlaySession : IDisposable
     /// <summary>The run's pipe and token: a game that <c>dotnet watch</c> starts again listens on the same.</summary>
     (string Pipe, string Token) secret;
     bool stateKept, warned, watching;
+    /// <summary>This editor has built the game; until then nobody knows whether its program is as the code is.</summary>
+    bool built;
+    /// <summary>The build under way starts nothing when it is done.</summary>
+    bool only;
 
     /// <summary>The command the game was started with last, or null.</summary>
     public string Started => lastLine;
@@ -67,7 +71,7 @@ public sealed class PlaySession : IDisposable
         build?.Dispose(); build = null;
         // (128 bits for the name nobody can guess, 256 for the token: handed over in the environment, which only this user's programs can read)
         string pipe = "codex-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        game = ProjectCommand.Start(line, root, read: true, new Dictionary<string, string>
+        game = DotNetCommand.Start(line, root, read: true, new Dictionary<string, string>
         {
             [DevLinkWire.PipeVariable] = pipe, [DevLinkWire.TokenVariable] = token, [DevLinkWire.StateVariable] = statePath, [DevLinkWire.RestoreVariable] = restore ? "1" : "0",
         });
@@ -129,6 +133,29 @@ public sealed class PlaySession : IDisposable
         Phase = PlayPhase.Closing;
     }
 
+    /// <summary>Starts the game, the first time since the editor was opened after building it: the code may be another since (git pull), and on a new PC there is no game yet.</summary>
+    /// <param name="build">The command that builds it, or null: it is only started.</param>
+    public void Play(string line, string build)
+    {
+        // (asked for while it is built: it starts there when that is done)
+        if (Phase == PlayPhase.Building) { next = (line, false, false); nextWatches = only = false; return; }
+        if (build == null || built || Running) { Start(line); return; }
+        (rebuild, lastLine) = (build, line);
+        (next, watching, nextWatches) = (null, false, false);
+        After(line, false, true);
+    }
+
+    /// <summary>Builds the game and starts nothing.</summary>
+    public void Build(string build)
+    {
+        if (Phase == PlayPhase.Building) return;
+        if (Running) { say("the game runs: STOP it first, or RELOAD in LIVE, which goes on where it was", true); return; }
+        rebuild = build;
+        next = null;
+        After(lastLine, stateKept, true);
+        only = true;
+    }
+
     /// <summary>
     /// The dependable way to new code: the game's state is kept, the game ended, <paramref name="rebuild"/> run, and the game started
     /// again with the state. Without the command it is only started again. After a build that failed, this goes on from there.
@@ -159,9 +186,10 @@ public sealed class PlaySession : IDisposable
         if (!building) { Start(line, restore, nextWatches || watching && line == lastLine); return; }
         build?.Dispose();
         stateKept = restore;
-        build = ProjectCommand.Start(rebuild, root, read: true);
+        only = false;
+        build = DotNetCommand.Start(rebuild, root, read: true);
         Phase = PlayPhase.Building;
-        say("building: " + rebuild, false);
+        say(build.Preparing ? "there is no .NET SDK on this PC yet: getting it, then building. Once, some minutes; LIVE shows it" : "building: " + rebuild, false);
     }
 
     // ---------------------------------------------------------------- once a frame
@@ -171,6 +199,7 @@ public sealed class PlaySession : IDisposable
         if (made is { } fresh) { made = null; TakeUp(fresh); }
         if (refused is { } why) { refused = null; say("no link to the game: " + why, true); warned = true; }
         if (channel != null) Hear(now);
+        if (Phase == PlayPhase.Starting && game.Preparing) startedAt = now;
         if (Phase == PlayPhase.Starting && !warned && now - startedAt > 20000)
         {
             warned = true;
@@ -182,7 +211,9 @@ public sealed class PlaySession : IDisposable
         {
             if (build.Running) return;
             Phase = PlayPhase.Stopped;
-            if (!build.Succeeded) { next = null; say($"the build ended with {build.ExitCode}: its output is in LIVE. Mend it and RELOAD again{(stateKept ? ", the state is kept" : "")}", true); return; }
+            if (!build.Succeeded) { next = null; say($"the build ended with {build.ExitCode}: its output is in LIVE. Mend it and try again{(stateKept ? ", the state is kept" : "")}", true); return; }
+            built = true;
+            if (only) { only = false; say("the game is built", false); return; }
             if (next is { } instead) { next = null; Start(instead.Line, instead.Restore, nextWatches); } else Start(lastLine, stateKept, watching);
             return;
         }

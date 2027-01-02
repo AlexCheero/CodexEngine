@@ -54,6 +54,8 @@ public sealed class EditorProject
     readonly string ImportTextures;
     /// <summary>The project's commands, or null (<see cref="ProjectCommand"/>).</summary>
     public readonly string Bake, Play, Rebuild, Watch;
+    /// <summary>An artist's copy: its programs came built (Docs/Artists.md), and there is no engine here to build them with. <see cref="Rebuild"/> and <see cref="Watch"/> are null.</summary>
+    public readonly bool IsBundle;
     /// <summary>The stock bake's far levels, or null: none (<see cref="Runtime.Scenes.SceneFar.Smallest"/>).</summary>
     public readonly float[] Far;
     public readonly ComponentCatalog Components;
@@ -77,7 +79,8 @@ public sealed class EditorProject
         Scenes = Path.Combine(Root, file.Scenes);
         ImportTextures = Path.Combine(Content, file.ImportTextures);
         Far = file.Far is { Length: > 0 } ? file.Far : null;
-        Bake = file.Bake; Play = file.Play; Rebuild = file.Rebuild; Watch = file.Watch;
+        IsBundle = File.Exists(Path.Combine(Root, ".codex", "bundle.installed.json"));
+        Bake = file.Bake; Play = file.Play; Rebuild = IsBundle ? null : file.Rebuild; Watch = IsBundle ? null : file.Watch;
         Layouts = file.Ui != null ? Path.Combine(Root, file.Ui) : Assets(".gumx").FirstOrDefault() is { } gum ? Path.Combine(Content, gum) : null;
         Textures = file.Textures.Select(t => Path.Combine(Root, t)).ToArray();
 

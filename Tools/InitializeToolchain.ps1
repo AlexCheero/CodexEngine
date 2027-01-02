@@ -10,14 +10,21 @@ $sdk = Join-Path $toolDir 'sdk/dotnet.exe'
 $godotDir = Join-Path $toolDir 'godot/Godot_v4.7.2-stable_mono_win64'
 $godot = Join-Path $godotDir 'Godot_v4.7.2-stable_mono_win64_console.exe'
 function Get-Portable([string]$url, [string]$algorithm, [string]$digest, [string]$destination) {
-    Write-Host "Downloading $url..."
-    $archive = Join-Path $toolDir ([IO.Path]::GetRandomFileName()+'.zip')
+    Write-Host "Downloading $url. This is done once and takes some minutes..."
+    # (what one that was stopped left behind)
+    Get-ChildItem -LiteralPath $toolDir -Filter '*.part' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force
+    $mark = [IO.Path]::GetRandomFileName().Substring(0, 4)
+    $archive = Join-Path $toolDir "$mark.zip.part"
+    $unpacked = Join-Path $toolDir "$mark.part"
     try {
         Invoke-WebRequest -UseBasicParsing $url -OutFile $archive
         if ((Get-FileHash -LiteralPath $archive -Algorithm $algorithm).Hash -ne $digest) { throw "Checksum mismatch for $url" }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($archive,$destination)
-    } finally { if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive } }
+        Write-Host 'Unpacking...'
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive,$unpacked)
+        # (moved in whole, so that one that was stopped is never taken for the real one)
+        if (!(Test-Path -LiteralPath $destination)) { [IO.Directory]::Move($unpacked, $destination) }
+    } finally { foreach ($left in $archive, $unpacked) { if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force } } }
 }
 New-Item -Force -ItemType Directory -Path $toolDir | Out-Null
 if (!(Test-Path $sdk)) {

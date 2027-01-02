@@ -20,7 +20,7 @@ The editor starts the game as a process of its own and talks to it over a local 
    "Watch": "dotnet watch --non-interactive --project Game.csproj run -c Debug"
    ```
 
-   `Play` must stay for as long as the game runs: the game itself, or a program that waits for it. `Rebuild` builds what `Play` starts. Both `Rebuild` and `Watch` may be left out.
+   `Play` must stay for as long as the game runs: the game itself, or a program that waits for it. `Rebuild` builds what `Play` starts; one that begins with `dotnet` gets the SDK it needs by itself (`Docs/Editor.md`, "What is got by itself"). Both `Rebuild` and `Watch` may be left out.
 2. Build the game with the link in it: `-p:CodexDevLink=true`, or `-c Debug`, where it is on by itself.
 3. As the game starts, before it starts other programs:
 
@@ -60,7 +60,8 @@ A loop with a clock of its own asks `play.Time(seconds)` for the frame's length 
 
 | | |
 | --- | --- |
-| `PLAY` (F5) | runs `Play`; goes on when paused. `PLAY HERE` among the scenes saves and bakes first |
+| `PLAY` (F5) | runs `Play`; goes on when paused. The first time since the editor was opened it runs `Rebuild` before; after a change to code use `BUILD` or `RELOAD`. `PLAY HERE` among the scenes saves and bakes first |
+| `BUILD` | runs `Rebuild` and starts nothing; what it says is in `LIVE` |
 | `PAUSE` (F6), `STEP` (F10, with Shift ten) | whole ticks: a stepped run gives what a free one does |
 | `STOP` (Shift+F5) | asks the game to end; after 5 s, or at a second click, ends its process |
 | `LIVE` (F7) | entities on the left, output and console in the middle, the selected entity on the right |

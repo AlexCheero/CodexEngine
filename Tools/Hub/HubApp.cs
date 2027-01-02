@@ -138,18 +138,24 @@ sealed class HubApp : Game
         if (!string.IsNullOrWhiteSpace(game.Bundle.Note)) ui.Paragraph(game.Bundle.Note);
         ui.Space();
         if (doing != null) ui.Label(doing + " ...", EditorUi.Amber);
-        else if (!game.There) ui.Label("This game is not on this PC yet: get it with the first button", EditorUi.Amber);
+        else if (!game.There) ui.Label("This game is not on this PC yet: the first button gets all it needs and opens it", EditorUi.Amber);
         else if (!game.Newest) ui.Label("There is a new version", EditorUi.Amber);
         else ui.Label("You have the newest version");
         ui.Space();
+        if (!game.There)
+        {
+            if (ui.Button("SET UP AND OPEN THE EDITOR", on: free, help: "Gets the game and the editor, and git if this PC has none, then opens the editor", enabled: free)) Do("Setting up", () => { game.Game.Latest(); game.Game.OpenEditor(); });
+            ui.Label("The first time takes some minutes");
+            return;
+        }
         if (ui.Button("GET THE LATEST", on: free && !game.Newest, help: "The team's newest art, the editor and the game. Your own changes stay", enabled: free)) Do("Getting the latest", game.Game.Latest);
         ui.Columns(2);
-        if (ui.Button("OPEN THE EDITOR", enabled: free && game.There)) Do("Opening the editor", game.Game.OpenEditor);
-        if (ui.Button("PLAY", enabled: free && game.There)) Do("Starting the game", game.Game.PlayGame);
+        if (ui.Button("OPEN THE EDITOR", enabled: free)) Do("Opening the editor", game.Game.OpenEditor);
+        if (ui.Button("PLAY", enabled: free)) Do("Starting the game", game.Game.PlayGame);
         ui.Columns(2);
-        if (ui.Button("SHOW THE ART FOLDER", enabled: game.There)) Show(ArtOf(game.Game.Root));
-        if (ui.Button("SHOW THE GAME'S FOLDER", enabled: game.There)) Show(game.Game.Root);
-        if (!game.There || status == null) return;
+        if (ui.Button("SHOW THE ART FOLDER")) Show(ArtOf(game.Game.Root));
+        if (ui.Button("SHOW THE GAME'S FOLDER")) Show(game.Game.Root);
+        if (status == null) return;
 
         ui.Space(12);
         ui.Label("SEND YOUR WORK", EditorUi.Amber);

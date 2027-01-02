@@ -51,7 +51,7 @@ public sealed class ArtistGame(BundleInfo bundle, string shared, string home, Ac
     /// <summary>Gets the team's newest work and the newest bundle. The first time it makes the copy.</summary>
     public void Latest()
     {
-        if (!Shell.TryGit(Environment.CurrentDirectory, "--version").Good) throw new InvalidDataException("git is not installed: get it from https://git-scm.com/download/win");
+        Shell.NeedGit(log);
         Directory.CreateDirectory(home);
         if (!IsThere) Clone();
         else Free();

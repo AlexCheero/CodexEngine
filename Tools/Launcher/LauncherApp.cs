@@ -71,7 +71,8 @@ sealed class LauncherApp : Game
         {
             var game = GameFolder.Load(project.Root);
             name = game.Name;
-            its = ProjectEditor.EngineOf(game, engine);
+            // (one that was cloned without its engine gets it when it is opened)
+            its = ProjectEditor.FetchLine(game, engine) != null ? game.OwnEngine : ProjectEditor.EngineOf(game, engine);
             return new(project, name, its, ProjectEditor.IsBuilt(project.Root), null);
         }
         catch (Exception e) when (Expected(e)) { return new(project, name, its, false, e.Message); }
@@ -109,7 +110,9 @@ sealed class LauncherApp : Game
     void Build(Shown project) => Try(() =>
     {
         if (ProjectEditor.IsOpen(project.Project.Root)) throw new InvalidDataException($"the editor of {project.Name} is open: close it first, so that it can be built anew");
-        build = ProjectCommand.Start(ProjectEditor.BuildLine(GameFolder.Load(project.Project.Root), project.Engine), project.Project.Root, read: true);
+        var game = GameFolder.Load(project.Project.Root);
+        string fetch = ProjectEditor.FetchLine(game, engine);
+        build = ProjectCommand.Start(ProjectEditor.BuildLine(game, project.Engine), game.Root, read: true, first: fetch == null ? null : (fetch, null));
         building = project;
         began = Stopwatch.GetTimestamp();
         Say($"building {project.Name} and the editor with {project.Engine}");
@@ -181,7 +184,7 @@ sealed class LauncherApp : Game
         if (project.Trouble != null) ui.Paragraph(project.Trouble, EditorUi.Red);
         bool free = build == null && project.Trouble == null;
         if (ui.Button("OPEN IN THE EDITOR", on: free, enabled: free)) Build(project);
-        ui.Paragraph("Builds what changed in the game and the engine first");
+        ui.Paragraph("Gets what is missing (the engine, .NET), builds what changed in the game and the engine, and opens it");
         ui.Space();
         if (ui.Button("OPEN WITHOUT BUILDING", enabled: free && project.Built)) Open(project);
         ui.Label(project.Built ? "At once, with the code as it was last built" : "Once it has been built here");

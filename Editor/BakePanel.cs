@@ -45,7 +45,7 @@ public sealed class BakePanel
         bake = null;
         baking = document; playAt = play ? at : null;
         ended = false; shown = true; lines = 0;
-        bake = ProjectCommand.Start(ProjectCommand.Fill(project.Bake ?? StockBake, document.Key, at), project.Root, read: true);
+        bake = DotNetCommand.Start(ProjectCommand.Fill(project.Bake ?? StockBake, document.Key, at), project.Root, read: true);
         say(document.Dirty ? $"baking {document.Key} as it is in its files: what is not saved is not in it" : "baking " + document.Key, document.Dirty);
     }
 

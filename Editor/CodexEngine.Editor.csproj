@@ -22,6 +22,8 @@
     <ProjectReference Include="../EditorApi/CodexEngine.EditorApi.csproj" />
     <ProjectReference Include="../Ui/CodexEngine.Ui.csproj" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- What gets the .NET SDK on a PC without one (CodexEngine.Export.DotNetSdk). -->
+    <Content Include="../Tools/FindDotNet.ps1;../Tools/InitializeToolchain.ps1;../Tools/EnsureVcRuntime.ps1" Link="Toolchain/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shader graphs are compiled here, by the editor started once more with other words (Docs/ShaderGraph.md): the compiler, and the engine's shaders it reads. -->
     <Compile Include="../Tools/ShaderCompiler/EffectCompiler.cs" Link="Tools/EffectCompiler.cs" />
     <Compile Include="../Tools/ShaderGraph/GraphBuilder.cs" Link="Tools/GraphBuilder.cs" />

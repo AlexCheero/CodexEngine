@@ -78,6 +78,19 @@ static class LauncherTests
         GameFolder.Load(kite).Link(own);
         Check.That(Of() == own, "the one it is linked to, before all");
 
+        GameFolder.Load(kite).Unlink();
+        Directory.Delete(yard.At("Kite/Engine"), true); File.Delete(yard.At("Kite/Directory.Build.props"));
+        string Fetch() => ProjectEditor.FetchLine(GameFolder.Load(kite), own);
+        Check.That(Fetch() == null, "no submodule, nothing to get");
+        yard.Write("Kite/.gitmodules", "[submodule \"Engine\"]\n\tpath = Engine\n\turl = https://example.org/engine.git\n");
+        Check.That(Fetch().Contains($"GetEngine.ps1\" -Project \"{kite}\"") && ProjectEditor.FetchLine(GameFolder.Load(kite), null) == null, "a clone without its engine gets it");
+        yard.Write("Kite/Directory.Build.props", Props("$(MSBuildThisFileDirectory)Engine/"));
+        Check.That(Fetch() != null, "also when its props name that place");
+        yard.Write("Kite/Directory.Build.props", Props("$(MSBuildThisFileDirectory)../Shared %231/"));
+        Check.That(Fetch() == null, "not when it is built with another");
+        yard.Engine("Kite/Engine"); File.Delete(yard.At("Kite/Directory.Build.props"));
+        Check.That(Fetch() == null, "nor when it is there");
+
         string line = ProjectEditor.BuildLine(GameFolder.Load(kite), shared);
         Check.That(line.Contains($"-File \"{Path.Combine(shared, "Tools", "EditProject.ps1")}\" -Project \"{kite}\" -NoOpen"), "that engine's script builds it");
         Check.That(!ProjectEditor.IsBuilt(kite) && !ProjectEditor.IsOpen(kite), "not built yet");

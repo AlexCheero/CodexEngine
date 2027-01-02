@@ -8,6 +8,10 @@ The first version with a number. Before it, games pinned a commit; this entry is
 tried and what not is in `Docs/FullEngine.md`.
 
 - Moved out of the games: saves, console, debug drawing, free camera and others (`Docs/GamesToEngine.md`, `Docs/Saves.md`, `Docs/DeveloperTools.md`).
+- The sound follows the system's default output while the game runs, such as Bluetooth headphones connected or taken off (`Docs/InputPhysicsAudio.md`); it stayed where it began.
+- The editor builds the game: `BUILD`, and `PLAY` the first time it is pressed (`Docs/PlayInEditor.md`). What is missing on a PC is got by itself: the .NET SDK, now once for a
+  user in `%LOCALAPPDATA%/CodexEngine/tools`, the engine of a game cloned without it, and Git for `CodexHub`, whose first button sets all up (`Docs/Editor.md`, `Docs/Artists.md`).
+  A game made earlier gets the double click by copying `Edit.cmd` and `Engine.ps1` from `Templates/CodexGame`, with the engine's folder in place of `@ENGINE@`.
 - The console takes the mouse: the wheel scrolls, a double click runs a command from `help`. `help` and `clear` are in every `ConsoleCommands`, a line
   for each form of a command. **Breaks**: a game's own `help` is no longer needed (its extra lines go in `Notes`); `ConsoleView.Update` takes the
   mouse's state, and the game shows its pointer while the console is open and reads the mouse through `ForGame` (`Docs/DeveloperTools.md`).

@@ -17,6 +17,6 @@
     <Compile Include="../Codex/*.cs" Exclude="../Codex/Program.cs" LinkBase="Codex" />
     <Compile Include="../../Editor/Shell/EditorFont.cs;../../Editor/Shell/EditorUi.cs;../../Editor/Shell/EditorUi.Canvas.cs" LinkBase="Shell" />
     <Content Include="../../Editor/Fonts/*" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../EnsureVcRuntime.ps1" Link="EnsureVcRuntime.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../EnsureVcRuntime.ps1;../EnsureGit.ps1" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

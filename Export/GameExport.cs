@@ -42,36 +42,13 @@ public sealed partial class GameExport
     /// <summary>The program's file name.</summary>
     string FileOf(string executable) => Platform == ExportPlatform.Windows ? executable + ".exe" : executable;
 
-    /// <param name="dotnet">The dotnet with a .NET 10 SDK, or null for the one found (<see cref="FindDotNet"/>).</param>
+    /// <param name="dotnet">The dotnet with a .NET 10 SDK, or null for the one found or fetched (<see cref="DotNetSdk"/>).</param>
     public GameExport(ImportProject project, ExportSettings settings, string dotnet, Action<string> log)
     {
-        this.project = project; this.settings = settings; this.dotnet = dotnet ?? FindDotNet(); this.log = log;
+        this.project = project; this.settings = settings; this.log = log; this.dotnet = dotnet ?? DotNetSdk.Need(log);
     }
 
     void Warn(string line) { warnings.Add(line); log("warning: " + line); }
-
-    /// <summary>The dotnet that runs this, one named by DOTNET_ROOT, the one on PATH, or the engine's own (.tools).</summary>
-    public static string FindDotNet()
-    {
-        string name = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
-        if (Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host)) return host;
-        IEnumerable<string> folders = [Environment.GetEnvironmentVariable("DOTNET_ROOT"), .. (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)];
-        foreach (string folder in folders)
-        {
-            if (string.IsNullOrEmpty(folder)) continue;
-            string file = Path.Combine(folder, name);
-            if (!File.Exists(file)) continue;
-            // (a link on PATH points to where the SDKs are; a runtime alone cannot build)
-            string real = File.ResolveLinkTarget(file, returnFinalTarget: true)?.FullName ?? file;
-            if (Directory.Exists(Path.Combine(Path.GetDirectoryName(real), "sdk"))) return real;
-        }
-        for (var at = new DirectoryInfo(AppContext.BaseDirectory); at != null; at = at.Parent)
-        {
-            var tools = new DirectoryInfo(Path.Combine(at.FullName, ".tools"));
-            if (tools.Exists && tools.EnumerateFiles(name, SearchOption.AllDirectories).FirstOrDefault() is { } found) return found.FullName;
-        }
-        throw new InvalidDataException("no dotnet with an SDK found: name one with --dotnet");
-    }
 
     public ExportResult Run()
     {

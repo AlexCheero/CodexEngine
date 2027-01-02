@@ -58,6 +58,28 @@ public static class Shell
     /// <summary>Runs git and gives what came of it, good or bad.</summary>
     public static ShellResult TryGit(string folder, params IEnumerable<string> arguments) => Run("git", ["-c", "core.quotepath=off", .. arguments], folder, null, quiet);
 
+    /// <summary>Makes sure there is a git. On Windows one that is missing, or has no Git LFS, is installed, for which Windows asks for permission.</summary>
+    public static void NeedGit(Action<string> log)
+    {
+        if (Has("--version") && (!OperatingSystem.IsWindows() || Has("lfs", "version"))) return;
+        const string none = "git is not installed: get it from https://git-scm.com/download/win";
+        if (!OperatingSystem.IsWindows()) throw new InvalidDataException("git is not installed");
+        // (beside the program in CodexHub, else in the engine it lies in)
+        string beside = Path.Combine(AppContext.BaseDirectory, "EnsureGit.ps1"), script = File.Exists(beside) ? beside : Workspace.EngineAbove(AppContext.BaseDirectory) is { } engine ? Path.Combine(engine, "Tools", "EnsureGit.ps1") : null;
+        if (script == null) throw new InvalidDataException(none);
+        var made = Run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], AppContext.BaseDirectory, log);
+        // (this program's PATH is from before)
+        foreach (string folder in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "cmd") })
+            if (File.Exists(Path.Combine(folder, "git.exe"))) { Environment.SetEnvironmentVariable("PATH", folder + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH")); break; }
+        if (!Has("--version")) throw new InvalidDataException(made.Good ? none : $"{none}\n{made.Said}");
+
+        static bool Has(params string[] words)
+        {
+            try { return TryGit(Environment.CurrentDirectory, words).Good; }
+            catch (InvalidDataException) { return false; }
+        }
+    }
+
     /// <summary>The output of git, without the end of its line; it must go well.</summary>
     public static string Git(string folder, params IEnumerable<string> arguments) => Asked(folder, arguments).Output.TrimEnd('\r', '\n');
 

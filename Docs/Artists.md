@@ -6,9 +6,9 @@ An artist gets one program, `CodexHub`: GET THE LATEST, OPEN THE EDITOR, PLAY, S
 
 Once:
 
-1. Install [Git](https://git-scm.com/download/win), with the settings it proposes (Git LFS is in it), and Blender if you import `.fbx` or `.blend`.
-2. Open the shared folder, then `CodexHub`, and start `CodexHub.exe`. Windows may ask once for permission to install Microsoft's runtime.
-3. Choose the game, `GET THE LATEST`. The first time a browser opens to sign in to GitHub.
+1. Open the shared folder, then `CodexHub`, and start `CodexHub.exe`.
+2. Choose the game, `SET UP AND OPEN THE EDITOR`. It gets all that is missing. Windows asks for permission to install Git and Microsoft's runtime, and a browser opens to sign in to GitHub.
+3. Only if you import `.fbx` or `.blend`: install Blender.
 
 Every day:
 
@@ -45,6 +45,9 @@ Changes of art alone need no new bundle: artists get them from the repository.
 
 When an artist sent something: it is a branch `art/<name>`. Look at it, merge its pull request, any way you like (squash too). Their next
 GET THE LATEST brings it back to them.
+
+An artist who works in the repository itself, with the engine and without bundles, double-clicks `Edit.cmd` in the game's folder: it gets the engine and .NET, builds, and
+opens the editor (`Docs/Editor.md`, "What is got by itself"). `PLAY` there builds the game.
 
 ## How it works
 

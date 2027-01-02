@@ -10,46 +10,79 @@ public sealed class ProjectCommand : IDisposable
 {
     const int MostLines = 5000;
 
-    readonly Process process;
+    readonly string root;
+    readonly IReadOnlyDictionary<string, string> environment;
     readonly List<string> lines = new();
-    readonly TaskCompletionSource outputs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    int open = 2;
-    volatile bool done;
+    /// <summary>Guards what a step that ends on another thread changes.</summary>
+    readonly Lock step = new();
+    Process process;
+    bool stopped, let;
+    int exitCode;
+    volatile bool done, preparing;
 
     /// <summary>The command as it was run.</summary>
     public string Line { get; }
     public bool Running => !done;
+    /// <summary>What has to come before the command is still at work.</summary>
+    public bool Preparing => preparing && !done;
     /// <summary>It ended and said that all went well.</summary>
-    public bool Succeeded => done && process.ExitCode == 0;
-    public int ExitCode => process.ExitCode;
+    public bool Succeeded => done && exitCode == 0;
+    public int ExitCode => done ? exitCode : throw new InvalidOperationException("it still runs");
 
-    ProjectCommand(string line, string root, bool read, IReadOnlyDictionary<string, string> environment)
+    ProjectCommand(string line, string root, bool read, IReadOnlyDictionary<string, string> environment, (string Line, Action Then)? first)
     {
-        Line = line;
+        Line = line; this.root = root; this.environment = environment;
+        if (first is not { } before) { Begin(line, read, End); return; }
+        preparing = true;
+        Begin(before.Line, true, code =>
+        {
+            lock (step)
+            {
+                if (code != 0 || stopped || let) { End(code != 0 ? code : -1); return; }
+                try { before.Then?.Invoke(); process.Dispose(); Begin(line, read, End); preparing = false; }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Take(e.Message); End(-1); }
+            }
+        });
+    }
+
+    void End(int code) { exitCode = code; done = true; }
+
+    void Begin(string line, bool read, Action<int> then)
+    {
         var (program, arguments) = Split(line);
         if (File.Exists(Path.Combine(root, program))) program = Path.GetFullPath(Path.Combine(root, program));
-        process = new Process
+        var its = new Process
         {
             StartInfo = new(program, arguments) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = read, RedirectStandardOutput = read, RedirectStandardError = read },
             EnableRaisingEvents = true,
         };
-        if (environment != null) foreach (var (name, value) in environment) process.StartInfo.Environment[name] = value;
-        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        process.Exited += (_, _) => exited.TrySetResult();
-        if (read) { process.OutputDataReceived += (_, e) => Take(e.Data); process.ErrorDataReceived += (_, e) => Take(e.Data); }
+        if (environment != null) foreach (var (name, value) in environment) its.StartInfo.Environment[name] = value;
+        TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously), outputs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int open = 2;
+        void Hear(string said) { if (said != null) Take(said); else if (Interlocked.Decrement(ref open) == 0) outputs.TrySetResult(); }
+        its.Exited += (_, _) => exited.TrySetResult();
+        if (read) { its.OutputDataReceived += (_, e) => Hear(e.Data); its.ErrorDataReceived += (_, e) => Hear(e.Data); }
         else outputs.TrySetResult();
-        process.Start();
-        if (read) { process.BeginOutputReadLine(); process.BeginErrorReadLine(); }
+        its.Start();
+        process = its;
+        if (read) { its.BeginOutputReadLine(); its.BeginErrorReadLine(); }
         // (what it started itself may keep its output open for good)
-        exited.Task.ContinueWith(_ => Task.WhenAny(outputs.Task, Task.Delay(2000)).ContinueWith(_ => done = true));
+        exited.Task.ContinueWith(_ => Task.WhenAny(outputs.Task, Task.Delay(2000)).ContinueWith(_ =>
+        {
+            int code;
+            // (let go of meanwhile: nobody asks)
+            try { code = its.ExitCode; } catch (InvalidOperationException) { code = -1; }
+            then(code);
+        }));
     }
 
     /// <summary>Starts a command.</summary>
     /// <param name="read">Its output is kept (<see cref="Lines"/>); else it has none here and is left alone, as a game that plays is.</param>
     /// <param name="environment">Variables it gets besides the editor's own; what is private goes here and not on the line, which any program can read.</param>
-    public static ProjectCommand Start(string line, string root, bool read, IReadOnlyDictionary<string, string> environment = null)
+    /// <param name="first">A command that has to go well before this one, in the same output, and what is done between the two (on another thread; an <see cref="InvalidOperationException"/> ends it).</param>
+    public static ProjectCommand Start(string line, string root, bool read, IReadOnlyDictionary<string, string> environment = null, (string Line, Action Then)? first = null)
     {
-        try { return new(line, root, read, environment); }
+        try { return new(line, root, read, environment, first); }
         catch (System.ComponentModel.Win32Exception e) { throw new InvalidOperationException($"{line}: {e.Message}", e); }
     }
 
@@ -67,7 +100,6 @@ public sealed class ProjectCommand : IDisposable
 
     void Take(string line)
     {
-        if (line == null) { if (Interlocked.Decrement(ref open) == 0) outputs.TrySetResult(); return; }
         lock (lines) { if (lines.Count == MostLines) lines.RemoveRange(0, MostLines / 10); lines.Add(line); said++; }
     }
 
@@ -78,8 +110,8 @@ public sealed class ProjectCommand : IDisposable
     /// <summary>What it has said so far.</summary>
     public string[] Lines { get { lock (lines) return lines.ToArray(); } }
 
-    public void Stop() { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } }
+    public void Stop() { lock (step) { stopped = true; try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } } }
 
-    /// <summary>Lets go of it; it runs on.</summary>
-    public void Dispose() => process.Dispose();
+    /// <summary>Lets go of it; it runs on. What waits for a first command to end is not started any more.</summary>
+    public void Dispose() { lock (step) { let = true; process.Dispose(); } }
 }

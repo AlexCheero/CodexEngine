@@ -41,6 +41,7 @@ sealed class ExportPanel(EditorProject project, EditorUi ui, Action<string, bool
         int head = Math.Min(at.Height / 2, ui.Row * 16);
         ui.BeginPanel("export", new Rectangle(at.X, at.Y, at.Width, head));
         ui.Label("EXPORT: the game for players on the platforms chosen below (Docs/Export.md)", EditorUi.Ink);
+        if (project.IsBundle) ui.Label("This copy came built and cannot be exported: ask a programmer", EditorUi.Amber);
         if (error != null) ui.Paragraph(error, EditorUi.Red);
         if (settings != null)
         {
@@ -56,7 +57,7 @@ sealed class ExportPanel(EditorProject project, EditorUi ui, Action<string, bool
             if (ui.Toggle("zip", zip, "Also packs the folder into a file beside it")) zip = !zip;
             if (ui.Toggle("symbols", symbols, "Keeps the debug symbols, in a folder beside the game")) symbols = !symbols;
             ui.Columns(4);
-            if (ui.Button(Running ? "EXPORTING" : "EXPORT", Running, "Builds the game as players get it. What is not saved here is not in it", enabled: !Running && settings.Project != null && platforms.Contains(true))) Start();
+            if (ui.Button(Running ? "EXPORTING" : "EXPORT", Running, "Builds the game as players get it. What is not saved here is not in it", enabled: !Running && !project.IsBundle && settings.Project != null && platforms.Contains(true))) Start();
             if (ui.Button("STOP", help: "Ends the export; the last one stays as it was", enabled: Running)) run.Stop();
             if (ui.Button("READ AGAIN", help: "Reads codex.project.json again", enabled: !Running)) Read();
         }

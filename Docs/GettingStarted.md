@@ -1,13 +1,13 @@
 # A new game
 
-Needs Windows with git; a missing .NET 10 SDK is downloaded into the engine's `.tools`. The game builds on Linux too, and runs on Windows.
+Needs Windows with git; a missing .NET 10 SDK is downloaded (`Docs/Editor.md`, "What is got by itself"). The game builds on Linux too, and runs on Windows.
 
 1. Get the engine once: `git clone https://github.com/AlexCheero/CodexEngine.git`
 2. `CodexEngine/Tools/NewGame.ps1 -Name Kite -Path C:\Games\Kite` (Linux: `CodexEngine/Tools/NewGame.sh Kite ~/Kite`). It makes the game from
    `Templates/CodexGame`, a git repository, and the engine as its submodule `Engine`. Nothing is installed.
    `-Engine <folder>` uses a checkout that is there already instead, for trying things out.
 3. In the game's folder, `./Run.ps1`: builds, imports `Art/`, bakes the scenes, starts it.
-4. `./Edit.ps1` opens the editor (`Docs/Editor.md`); so does `Launcher.cmd` of the engine, for any game, from a window. PLAY there runs the game (`Docs/PlayInEditor.md`).
+4. `./Edit.ps1`, or a double click on `Edit.cmd`, opens the editor (`Docs/Editor.md`); so does `Launcher.cmd` of the engine, for any game, from a window. PLAY there runs the game (`Docs/PlayInEditor.md`).
 5. `git add -A; git commit`.
 6. `./Export.ps1 -Version 0.1.0` makes a folder and a zip for players (`Docs/Export.md`).
 
